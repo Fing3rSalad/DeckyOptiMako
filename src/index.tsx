@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { callable, definePlugin } from "@decky/api";
-import { ButtonItem, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { useQuickAccessVisible, ButtonItem, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { BelowDropdown as Picker } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
@@ -23,17 +23,23 @@ const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performanc
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [games,setGames] = useState<Game[]>([]);
-  const [picked,pick] = useState<string|null>(()=>{
-    try {return localStorage.getItem(PICKED)} catch {return null}
-  });
+  const visible = useQuickAccessVisible();
+  const [picked,pick] = useState<string|null>(null);
   const [choosing,choose] = useState(false);
-  function selectGame(value:string){
-    try {localStorage.setItem(PICKED,value)} catch { /* Session only */ }
+  function selectGame(value:string|null){
     pick(value);
     choose(false);
   }
   const selected = useSelectedGame(picked);
-  const id = selected?.source==="picked" && !games.some(g=>g.id===picked) ? undefined : selected?.appid;
+  useEffect(()=>{
+    try { localStorage.removeItem(PICKED); } catch { /* Older selection ignored */ }
+  },[]);
+  useEffect(()=>{
+    if(!visible || selected?.source==="running" || selected?.source==="library"){
+      selectGame(null);
+    }
+  },[visible,selected?.source]);
+  const id = !visible || (selected?.source==="picked" && !games.some(g=>g.id===picked)) ? undefined : selected?.appid;
   const running = selected?.source === "running";
   const selectedRecord=games.find(g=>g.id===id);
   const native=selectedRecord?.native ?? Number(id)>=0x80000000;
@@ -93,6 +99,9 @@ function Content(){
           if(!choosing) library().then(setGames).catch(error);
           choose(!choosing);
         }}>{showPicker?"Fermer la liste":gameName || "Choisir un jeu"}</ButtonItem></Row>}
+      {selected?.source==="picked" && !showPicker && <Row>
+        <ButtonItem layout="below" disabled={pending} onClick={()=>selectGame(null)}>Fermer le profil</ButtonItem>
+      </Row>}
       {showPicker && games.map(g=><Row key={g.id}>
         <ButtonItem layout="below" onClick={()=>selectGame(g.id)}>
           {g.id===picked?"✓ ":""}{g.name}{g.shortcut?" · Hors Steam":""}

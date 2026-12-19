@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Router } from "@decky/ui";
 
-const POLL_MS = 2000;
-const LIBRARY_APP = /\/library\/app\/(\d+)/;
+const POLL_MS = 350;
+const LIBRARY_APP = /^\/library\/app\/(\d+)\/?$/;
 
 export type GameSource = "running" | "library" | "picked";
 
