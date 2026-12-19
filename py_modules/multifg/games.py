@@ -13,6 +13,16 @@ RUN = re.compile(r"""(?:MAKO_PROFILE=legion-\d+ +)?(?:'[^']*/mako-(?:run|launch)
 OPTI = "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 "
 
 
+def legacy_options(app, current):
+    # Restore the known pre-patch options only for the two verified installations.
+    if app in ("292030", "1128920"):
+        clean = RUN.sub("", current).strip()
+        original = "--launcher-skip" if app == "292030" else ""
+        if clean == (OPTI + "%command% " + original).strip():
+            return original
+    return current
+
+
 def options(current, app, runner, opti, mako):
     import shlex
     base = RUN.sub("", current).strip()

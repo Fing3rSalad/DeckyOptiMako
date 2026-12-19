@@ -27,6 +27,14 @@ class LegionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 releases.select(kind,items)
 
+    def test_legacy(self):
+        old = games.OPTI + "/home/user/.local/bin/mako-run %command% --launcher-skip"
+        self.assertEqual(games.legacy_options("292030",old),"--launcher-skip")
+        self.assertEqual(games.legacy_options("1128920",""),"")
+        self.assertEqual(games.legacy_options("1128920",games.OPTI+"%command%"),"")
+        self.assertEqual(games.legacy_options("292030",old+" -custom"),old+" -custom")
+        self.assertEqual(games.legacy_options("123",old),old)
+
     def test_options(self):
         base="MANGOHUD=1 %command% -dx12"
         both=games.options(base,"123","/bin/mako-launch",True,True)

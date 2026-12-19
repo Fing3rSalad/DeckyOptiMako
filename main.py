@@ -54,6 +54,8 @@ def apply(app, current, opti, mako, factor, mode):
     if opti and not versions()["opti"]:
         raise ValueError("Installe OptiScaler.")
     original = old["original"] if old and current == old["written"] else current
+    if not old:
+        original = games.legacy_options(app, original)
     base = games.RUN.sub("",original)
     if old and current != old["written"] and old.get("opti"):
         base = base.removeprefix(games.OPTI)
