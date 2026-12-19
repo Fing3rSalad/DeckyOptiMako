@@ -45,7 +45,7 @@ def state(app):
     return file, json.loads(file.read_text()) if file.exists() else {}
 
 
-def apply(app, current, opti, mako, factor, mode):
+def apply(app, current, opti, mako, factor, mode, hdr=False):
     file, old = state(app)
     game = records().get(app)
     if not game:
@@ -61,14 +61,23 @@ def apply(app, current, opti, mako, factor, mode):
     if old and current != old["written"] and old.get("opti"):
         base = base.removeprefix(games.OPTI)
     base = re.sub(r"\bMAKO_PROFILE=legion-\d+ +","",base)
-    launch = games.options(base,app,runner(),opti,mako)
+    import shlex
+    config_path = HOME / ".config/mako-render" / f"legion-{app}.conf"
+    base = base.replace("MAKO_LAUNCH_CONFIG="+shlex.quote(str(config_path))+" ","")
+    config = None
+    if mako:
+        if Path(runner()).name == "mako-launch":
+            config = games.launcher_config(HOME,app,hdr)
+        elif hdr:
+            raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
+    launch = games.options(base,app,runner(),opti,mako,config)
     SETTINGS.mkdir(parents=True,exist_ok=True)
     if mako:
         games.profile(HOME,app,factor,mode)
     patch = old.get("opti")
     if opti or patch:
         patch = games.deploy(game,CACHE/"opti",patch,opti)
-    data = dict(opti=patch,mako=mako,factor=factor,mode=mode,original=base,written=launch)
+    data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,original=base,written=launch)
     tmp = file.with_suffix(".tmp")
     tmp.write_text(json.dumps(data))
     tmp.replace(file)
@@ -108,7 +117,7 @@ class Plugin:
         data = state(app)[1]
         return dict(opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
-                    factor=data.get("factor",2),mode=data.get("mode","balanced"))
+                    hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
 
     async def update(self, kind:str):
         if kind not in ("check","opti","mako") or LOCK.locked() or JOB["busy"]:
@@ -117,12 +126,12 @@ class Plugin:
         self.job = asyncio.create_task(perform(kind))
         return True
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode)
+                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr)
             except Exception as exc:
                 decky.logger.exception("Profil")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}

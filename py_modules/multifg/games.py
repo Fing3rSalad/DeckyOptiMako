@@ -23,7 +23,26 @@ def legacy_options(app, current):
     return current
 
 
-def options(current, app, runner, opti, mako):
+def launcher_config(home, app, hdr):
+    """Override only HDR in a game-specific copy of MAKO's launcher settings."""
+    if not re.fullmatch(r"[0-9]{1,10}",app):
+        raise ValueError("Jeu invalide.")
+    folder = home / ".config/mako-render"
+    folder.mkdir(parents=True,exist_ok=True)
+    source = folder / "launcher.conf"
+    lines = source.read_text().splitlines() if source.exists() else []
+    lines = [line for line in lines if not re.match(r"^\s*disable_hdr_exposure\s*=",line)]
+    if not any(re.match(r"^\s*version\s*=",line) for line in lines):
+        lines.insert(0,"version=1")
+    lines.append("disable_hdr_exposure=" + ("0" if hdr else "1"))
+    target = folder / f"legion-{app}.conf"
+    with tempfile.NamedTemporaryFile("w",dir=folder,delete=False) as tmp:
+        tmp.write("\n".join(lines)+"\n")
+    Path(tmp.name).replace(target)
+    return target
+
+
+def options(current, app, runner, opti, mako, config=None):
     import shlex
     base = RUN.sub("", current).strip()
     if opti and "WINEDLLOVERRIDES=" in base:
@@ -34,6 +53,8 @@ def options(current, app, runner, opti, mako):
         base = ("%command% " + base).strip()
     if mako:
         prefix = f"MAKO_PROFILE=legion-{app} "
+        if config:
+            prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
         base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
     return (OPTI if opti else "") + base
 
@@ -93,7 +114,16 @@ def deploy(game, bundle, old, enable):
         if (folder/"OptiScaler").exists() and not (folder/"OptiScaler/.legion-owned").is_file():
             raise ValueError("Le dossier OptiScaler a changé.")
         support = folder / "OptiScaler"
+        # A MAKO-only change must leave a healthy OptiScaler installation intact.
+        if (enable and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
+                and old["version"] == (bundle/"version").read_text().strip()
+                and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
+                and all((support/n).is_file() for n in old["files"])):
+            return old
         for path in support.rglob("*"):
+            if not path.is_symlink() and path.parent == support and path.name.lower() in (
+                    "fakenvapi.log", "optiscaler.log"):
+                continue
             if path.is_symlink() or (path.is_file() and str(path.relative_to(support)) not in old["files"]):
                 raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
         if (folder / "OptiScaler.ini").is_file():

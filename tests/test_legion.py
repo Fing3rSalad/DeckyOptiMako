@@ -73,9 +73,43 @@ class LegionTests(unittest.TestCase):
             self.assertEqual(proxy.read_text(),"original")
             proxy.unlink()
             info=games.deploy(game,bundle,None,True)
+            log=root/"OptiScaler/fakenvapi.log"
+            log.write_text("runtime")
+            with patch.object(games.shutil,"copytree",side_effect=AssertionError("unnecessary redeploy")):
+                self.assertEqual(games.deploy(game,bundle,info,True),info)
+            self.assertEqual(log.read_text(),"runtime")
+            extra=root/"OptiScaler/other-mod.dll"
+            extra.write_text("preserve")
+            with self.assertRaises(ValueError):
+                games.deploy(game,bundle,info,False)
+            self.assertTrue(extra.exists())
+            extra.unlink()
             (bundle/"dxgi.dll").write_text("v2")
             info=games.deploy(game,bundle,info,True)
             self.assertEqual(proxy.read_text(),"v2")
             games.deploy(game,bundle,info,False)
             self.assertFalse(proxy.exists())
             self.assertTrue((root/"Demo.exe").exists())
+
+    def test_witcher_mako_switch(self):
+        opts=games.options("--launcher-skip","292030","/home/jean-pierre/.local/bin/mako-launch",True,True)
+        self.assertEqual(opts, games.OPTI+"MAKO_PROFILE=legion-292030 /home/jean-pierre/.local/bin/mako-launch %command% --launcher-skip")
+
+    def test_hdr_per_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp)
+            folder=home/".config/mako-render"
+            folder.mkdir(parents=True)
+            original="version=1\ndisable_hdr_exposure = 1\ndisable_steam_overlay=0\n"
+            (folder/"launcher.conf").write_text(original)
+            on=games.launcher_config(home,"292030",True)
+            off=games.launcher_config(home,"1128920",False)
+            self.assertIn("disable_hdr_exposure=0",on.read_text())
+            self.assertIn("disable_hdr_exposure=1",off.read_text())
+            self.assertEqual(on.read_text().count("disable_hdr_exposure"),1)
+            self.assertIn("disable_steam_overlay=0",on.read_text())
+            self.assertEqual((folder/"launcher.conf").read_text(),original)
+            opts=games.options("--launcher-skip","292030","/bin/mako-launch",True,True,on)
+            self.assertIn("MAKO_LAUNCH_CONFIG=",opts)
+            self.assertTrue(opts.endswith("/bin/mako-launch %command% --launcher-skip"))
+            self.assertNotIn("MAKO_LAUNCH_CONFIG",games.options("","292030",None,True,False,on))

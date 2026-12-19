@@ -9,13 +9,13 @@ import { useTouchScroll } from "./touchScroll";
 
 type Part = "opti" | "mako";
 type Game = { id:string; name:string };
-type Profile = { opti:boolean; mako:boolean; factor:number; mode:string; version:string };
+type Profile = { opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 type Status = { busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[],Game[]>("library");
 const status = callable<[],Status>("status");
 const update = callable<[string],boolean>("update");
 const game = callable<[string],Profile>("game");
-const configure = callable<[string,string,boolean,boolean,number,string],{launch?:string;error?:string}>("configure");
+const configure = callable<[string,string,boolean,boolean,number,string,boolean],{launch?:string;error?:string}>("configure");
 const parts = {opti:"OptiScaler",mako:"MAKO"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
 
@@ -57,9 +57,15 @@ function Content(){
     try {
       const current=await readLaunchOptions(Number(id));
       if(current===null) return say("Impossible de lire les options de lancement Steam.");
-      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode);
+      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
       if(!writeLaunchOptions(Number(id),r.launch)) return say("Options Steam à saisir manuellement : "+(r.launch || "laisser vide"));
+      let saved=false;
+      for(let attempt=0;attempt<5;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,300));
+        if(await readLaunchOptions(Number(id))===r.launch){saved=true;break;}
+      }
+      if(!saved) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       set({...profile,version:profile.opti?info?.installed.opti || "":""});
       say("Profil appliqué. Relance le jeu pour l’utiliser.");
     } catch { error(); } finally { wait(false); }
@@ -78,6 +84,9 @@ function Content(){
         <Row><ToggleField label="MAKO" description="Génération d’images" checked={profile.mako}
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
         {profile.mako && <>
+          <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
+            description="Autorise le HDR avec MAKO. Active aussi le HDR dans Steam et dans le jeu."
+            disabled={busy||running} onChange={hdr=>set({...profile,hdr})}/></Row>
           <Row><Picker label="Multiplicateur" selectedOption={profile.factor} disabled={busy||running}
             rgOptions={[2,3,4].map(data=>({data,label:"× "+data}))} onChange={o=>set({...profile,factor:Number(o.data)})}/></Row>
           <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy||running}
