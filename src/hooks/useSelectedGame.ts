@@ -32,7 +32,7 @@ export function useSelectedGame(picked: string | null): SelectedGame {
       const running = Router.MainRunningApp;
       let next: SelectedGame = null;
       if (running) {
-        next = { appid: String(running.appid), name: running.display_name, source: "running" };
+        next = { appid: String(Number(running.appid) >>> 0), name: running.display_name, source: "running" };
       } else {
         const appid = libraryAppId();
         if (appid) next = { appid, source: "library" };

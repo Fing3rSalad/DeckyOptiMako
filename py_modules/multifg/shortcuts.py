@@ -404,9 +404,14 @@ def record(home: Path, sc: dict, picked: str | None = None) -> dict:
             "browse_start": prefix_drive_c(sc) or folder or str(home)}
 
 
-def listed(home: Path, sc: dict, picked: str | None = None) -> bool:
-    """Whether a shortcut belongs in the game picker: it has a game folder, or it starts a game through a launcher
-    (its folder can then be chosen). Apps and emulators stay out."""
-    if picked:
-        return True
-    return bool(resolve(home, sc)["folder"]) or launcher(sc) is not None
+def picker_record(home: Path, sc: dict) -> dict:
+    """A native shortcut needs its Steam ID and original arguments, not a Windows game folder."""
+    exe = sc["exe"].strip()
+    combined = (exe + " " + sc["launch"]).casefold()
+    windows = exe.lower().endswith(".exe") or bool(re.search(r"\.exe\b", combined))
+    if windows or launcher(sc):
+        item = record(home, sc)
+        if item["install_found"] and (windows or _exe_names(item["install_path"])):
+            return {**item, "native": False}
+    return {"appid": sc["appid"], "name": sc["name"] or Path(exe).name or sc["appid"],
+            "non_steam": True, "native": True, "install_path": "", "install_found": False}

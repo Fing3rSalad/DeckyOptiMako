@@ -10,6 +10,8 @@ Plugin Decky en français pour Legion Go 2 sous Bazzite. Cette adaptation privé
 4. Jeu fermé, ouvre sa fiche Steam ou choisis-le dans le panneau. Active les composants souhaités, puis sélectionne **Appliquer au jeu**. Pour le premier essai, privilégie un jeu solo DirectX 12 sans anti-triche. Active la mise à l’échelle compatible dans les paramètres du jeu. Le modèle utilisé doit encore être confirmé dans le menu ou les journaux d’OptiScaler.
 5. Pour retirer le patch, désactive les deux interrupteurs puis applique à nouveau. Fais-le avant de désinstaller Legion FrameGen. Les profils MAKO et le moteur partagé restent sur le disque.
 
+Depuis l’accueil, **Choisir un jeu** ouvre la liste dans le panneau. Le dernier choix est mémorisé. Les raccourcis hors Steam sont inclus, même les AppImages lancées via env. Les raccourcis sans jeu Windows identifié proposent MAKO seul. Son fonctionnement dépend de Vulkan et du lanceur utilisé.
+
 ## Versions et réglages
 
 - [OptiScaler](https://github.com/optiscaler/OptiScaler/releases/latest) suit uniquement les versions stables officielles. La 0.9.5 fournit directement le modèle INT8 Lite. Le plugin vérifie l’empreinte de la bibliothèque FSR 4.1.2 et refuse les mises à jour incompatibles. Les réglages DirectX 12 sont Dx12Upscaler=fsr31, UpscalerIndex=0, Fsr4Update=true, Fsr4ForceEnableInt8=3, OptiDllPath=OptiScaler et FGOutput=nofg. Le proxy est dxgi.dll. Un conflit de fichiers bloque l’application.

@@ -16,10 +16,7 @@ LATEST = {}
 def records():
     result = [g for g in steam_library.installed_games(HOME) if g["install_found"]]
     for shortcut in shortcuts.all_shortcuts(HOME):
-        if shortcuts.listed(HOME, shortcut):
-            g = shortcuts.record(HOME, shortcut)
-            if g["install_found"]:
-                result.append(g)
+        result.append(shortcuts.picker_record(HOME,shortcut))
     return {str(g["appid"]):g for g in result}
 
 
@@ -50,6 +47,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False):
     game = records().get(app)
     if not game:
         raise ValueError("Jeu introuvable.")
+    if game.get("native") and opti:
+        raise ValueError("OptiScaler nécessite un jeu Windows compatible.")
     if mako and not runner():
         raise ValueError("Installe MAKO.")
     if opti and not versions()["opti"]:
@@ -75,7 +74,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False):
     if mako:
         games.profile(HOME,app,factor,mode)
     patch = old.get("opti")
-    if opti or patch:
+    if (opti or patch) and not game.get("native"):
         patch = games.deploy(game,CACHE/"opti",patch,opti)
     data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,original=base,written=launch)
     tmp = file.with_suffix(".tmp")
@@ -108,7 +107,7 @@ async def perform(kind):
 class Plugin:
     async def library(self):
         items = await asyncio.to_thread(records)
-        return sorted([dict(id=i,name=g["name"]) for i,g in items.items()], key=lambda g:g["name"].casefold())
+        return sorted([dict(id=i,name=g["name"],native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self):
         return dict(**JOB, installed=versions(), latest=LATEST.copy())

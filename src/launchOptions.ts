@@ -18,8 +18,7 @@ export function readLaunchOptions(appId: number): Promise<string | null> {
     try {
       reg = SteamClient.Apps.RegisterForAppDetails(appId, (d: Details) =>
         finish(
-          (isShortcut(appId) ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions) : d?.strLaunchOptions) ??
-            "",
+          isShortcut(appId) ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions ?? null) : (d?.strLaunchOptions ?? ""),
         ),
       );
     } catch {

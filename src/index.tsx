@@ -8,7 +8,8 @@ import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
 
 type Part = "opti" | "mako";
-type Game = { id:string; name:string };
+type Game = { id:string; name:string; native:boolean; shortcut:boolean };
+const PICKED="legion-framegen:selected";
 type Profile = { opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 type Status = { busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[],Game[]>("library");
@@ -22,11 +23,23 @@ const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performanc
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [games,setGames] = useState<Game[]>([]);
-  const [picked,pick] = useState<string|null>(null);
+  const [picked,pick] = useState<string|null>(()=>{
+    try {return localStorage.getItem(PICKED)} catch {return null}
+  });
+  const [choosing,choose] = useState(false);
+  function selectGame(value:string){
+    try {localStorage.setItem(PICKED,value)} catch { /* Session only */ }
+    pick(value);
+    choose(false);
+  }
   const selected = useSelectedGame(picked);
-  const id = selected?.appid;
+  const id = selected?.source==="picked" && !games.some(g=>g.id===picked) ? undefined : selected?.appid;
   const running = selected?.source === "running";
-  const [profile,set] = useState<Profile>();
+  const selectedRecord=games.find(g=>g.id===id);
+  const native=selectedRecord?.native ?? Number(id)>=0x80000000;
+  const [loaded,set] = useState<(Profile & {id:string})>();
+  const profile=loaded && loaded.id===id ? loaded : undefined;
+  const showPicker=choosing && (!selected || selected.source==="picked");
   const [info,refresh] = useState<Status>();
   const [pending,wait] = useState(false);
   const [msg,say] = useState("");
@@ -43,9 +56,9 @@ function Content(){
   useEffect(()=>{
     let active=true;
     set(undefined); say("");
-    if(id) game(id).then(p=>{if(active)set(p)}).catch(error);
+    if(id) game(id).then(p=>{if(active)set({...p,id,opti:!native && p.opti})}).catch(error);
     return ()=>{active=false};
-  },[id]);
+  },[id,native]);
   async function install(kind:Part|"check"){
     wait(true); say("");
     try { await update(kind); refresh(await status()); }
@@ -71,16 +84,24 @@ function Content(){
     } catch { error(); } finally { wait(false); }
   }
   const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
-  const gameName=selected?.name || games.find(g=>g.id===id)?.name;
+  const gameName=selected?.name || selectedRecord?.name;
   return <div ref={ref}>
     <PanelSection title="Profil du jeu">
-      <Row>{selected && selected.source!=="picked" ?
-        <Field label={gameName || "Jeu Steam "+id} description={running?"Ferme le jeu pour modifier son profil.":"Détecté dans la bibliothèque"}/> :
-        <Picker label="Jeu" strDefaultLabel="Choisir un jeu" selectedOption={picked} disabled={pending}
-          rgOptions={games.map(g=>({label:g.name,data:g.id}))} onChange={o=>pick(String(o.data))}/>}</Row>
-      {profile && <>
-        <Row><ToggleField label="OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DirectX 12"} checked={profile.opti}
-          disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>
+      {selected && selected.source!=="picked" ?
+        <Row><Field label={gameName || "Jeu Steam "+id} description={running?"Ferme le jeu pour modifier son profil.":native?"Linux · MAKO":"Détecté dans la bibliothèque"}/></Row> :
+        <Row><ButtonItem layout="below" disabled={pending} onClick={()=>{
+          if(!choosing) library().then(setGames).catch(error);
+          choose(!choosing);
+        }}>{showPicker?"Fermer la liste":gameName || "Choisir un jeu"}</ButtonItem></Row>}
+      {showPicker && games.map(g=><Row key={g.id}>
+        <ButtonItem layout="below" onClick={()=>selectGame(g.id)}>
+          {g.id===picked?"✓ ":""}{g.name}{g.shortcut?" · Hors Steam":""}
+        </ButtonItem>
+      </Row>)}
+      {!showPicker && profile && <>
+        {native && <Row><Field label="Linux · MAKO" description="Génération d’images pour les jeux Vulkan compatibles."/></Row>}
+        {!native && <Row><ToggleField label="OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DirectX 12"} checked={profile.opti}
+          disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>}
         <Row><ToggleField label="MAKO" description="Génération d’images" checked={profile.mako}
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
         {profile.mako && <>
@@ -98,12 +119,12 @@ function Content(){
       </>}
       {msg && <Row><Field label={msg}/></Row>}
     </PanelSection>
-    <PanelSection title="Composants">
+    {!showPicker && <PanelSection title="Composants">
       <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
         disabled={!!missing} onChange={expand}/></Row>
       {(open||missing) && <>
         <Row><ButtonItem layout="below" disabled={busy} onClick={()=>install("check")}>Vérifier les versions</ButtonItem></Row>
-        {(Object.keys(parts) as Part[]).map(k=>{
+        {(Object.keys(parts) as Part[]).filter(k=>!native||k==="mako").map(k=>{
           const v=info?.installed[k], next=info?.latest[k];
           return <Row key={k}><ButtonItem layout="below" disabled={busy||running}
             label={parts[k]+" · "+(v||"Non installé")}
@@ -112,7 +133,7 @@ function Content(){
         })}
       </>}
       {info?.message && <Row><Field label={info.message}/></Row>}
-    </PanelSection>
+    </PanelSection>}
   </div>
 }
 export default definePlugin(()=>({

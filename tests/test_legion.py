@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"py_modules"))
 sys.modules.setdefault("decky",types.SimpleNamespace())
-from multifg import games, releases
+from multifg import games, releases, shortcuts
 
 
 class LegionTests(unittest.TestCase):
@@ -113,3 +113,22 @@ class LegionTests(unittest.TestCase):
             self.assertIn("MAKO_LAUNCH_CONFIG=",opts)
             self.assertTrue(opts.endswith("/bin/mako-launch %command% --launcher-skip"))
             self.assertNotIn("MAKO_LAUNCH_CONFIG",games.options("","292030",None,True,False,on))
+
+    def test_native_shortcuts(self):
+        for exe,args in [("env",'DESKTOPINTEGRATION=0 "/games/Native Game.AppImage"'),
+                         ("/games/play.appimage","--fullscreen"),("/games/linux-game","")]:
+            sc=dict(appid="3999999999",name="Demo",exe=exe,launch=args,start_dir="")
+            rec=shortcuts.picker_record(Path("/tmp"),sc)
+            self.assertTrue(rec["native"])
+            self.assertTrue(rec["non_steam"])
+            line=games.options(args,sc["appid"],"/bin/mako-launch",False,True)
+            self.assertIn("MAKO_PROFILE=legion-3999999999",line)
+            self.assertTrue(line.endswith(("%command% "+args).strip()))
+            self.assertNotIn("WINEDLLOVERRIDES",line)
+
+    def test_windows_shortcut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/"Demo.exe"
+            exe.touch()
+            sc=dict(appid="3999999998",name="Demo",exe=str(exe),launch="",start_dir=tmp)
+            self.assertFalse(shortcuts.picker_record(Path(tmp),sc)["native"])
