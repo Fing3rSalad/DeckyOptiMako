@@ -3,14 +3,14 @@ import json
 import re
 from pathlib import Path
 import decky
-from multifg import games, releases, shortcuts, steam_library
+from multifg import daily, games, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
 SETTINGS = Path(decky.DECKY_PLUGIN_SETTINGS_DIR)
 LOCK = asyncio.Lock()
 JOB = {"busy":False, "message":""}
-LATEST = {}
+DAILY = daily.Daily(SETTINGS/"component-versions.json")
 
 
 def records():
@@ -86,20 +86,20 @@ def apply(app, current, opti, mako, factor, mode, hdr=False):
 async def perform(kind):
     async with LOCK:
         try:
-            errors = []
-            for key in releases.SOURCES if kind == "check" else [kind]:
-                try:
-                    asset = await asyncio.to_thread(releases.latest,key)
-                    LATEST[key] = asset["version"]
-                    if kind != "check":
-                        await asyncio.to_thread(releases.install,key,asset,HOME,CACHE)
-                        if versions()[key] != asset["version"]:
-                            raise ValueError("Installation à vérifier.")
-                except Exception as exc:
-                    decky.logger.exception(key)
-                    errors.append(("OptiScaler" if key=="opti" else "MAKO")+" · "+
-                                  (str(exc) if isinstance(exc,ValueError) else "Échec de la vérification ou de l’installation. Consulte le journal Decky."))
-            JOB["message"] = " ".join(errors) or ("Vérification terminée." if kind=="check" else "Installation terminée.")
+            # Revalidate the release and checksum at download time.
+            asset = await asyncio.to_thread(releases.latest,kind)
+            DAILY.latest[kind] = asset["version"]
+            DAILY.save()
+            if daily.action(versions()[kind],asset["version"],False) not in ("install","update"):
+                JOB["message"] = "Aucune mise à jour nécessaire."
+                return
+            await asyncio.to_thread(releases.install,kind,asset,HOME,CACHE)
+            if versions()[kind] != asset["version"]:
+                raise ValueError("Installation à vérifier.")
+            JOB["message"] = "Installation terminée."
+        except Exception as exc:
+            decky.logger.exception(kind)
+            JOB["message"] = str(exc) if isinstance(exc,ValueError) else "Échec de l’installation. Consulte le journal Decky."
         finally:
             JOB["busy"] = False
 
@@ -110,7 +110,10 @@ class Plugin:
         return sorted([dict(id=i,name=g["name"],native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self):
-        return dict(**JOB, installed=versions(), latest=LATEST.copy())
+        if not JOB["busy"]:
+            DAILY.ensure()
+        installed = versions()
+        return dict(**JOB, installed=installed, **DAILY.status(installed))
 
     async def game(self, app:str):
         data = state(app)[1]
@@ -119,9 +122,12 @@ class Plugin:
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
 
     async def update(self, kind:str):
-        if kind not in ("check","opti","mako") or LOCK.locked() or JOB["busy"]:
+        if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:
             return False
-        JOB.update(busy=True,message="Recherche des versions…" if kind=="check" else "Téléchargement et vérification…")
+        DAILY.ensure()
+        if DAILY.running() or DAILY.status(versions())["actions"][kind] not in ("install","update"):
+            return False
+        JOB.update(busy=True,message="Téléchargement et vérification…")
         self.job = asyncio.create_task(perform(kind))
         return True
 
@@ -143,5 +149,7 @@ class Plugin:
         decky.logger.info("Legion FrameGen prêt")
 
     async def _unload(self):
+        if DAILY.running():
+            await DAILY.task
         if getattr(self,"job",None):
             await self.job

@@ -11,7 +11,8 @@ type Part = "opti" | "mako";
 type Game = { id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Profile = { opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
-type Status = { busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
+const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
+type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; checked:string; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[],Game[]>("library");
 const status = callable<[],Status>("status");
 const update = callable<[string],boolean>("update");
@@ -65,7 +66,7 @@ function Content(){
     if(id) game(id).then(p=>{if(active)set({...p,id,opti:!native && p.opti})}).catch(error);
     return ()=>{active=false};
   },[id,native]);
-  async function install(kind:Part|"check"){
+  async function install(kind:Part){
     wait(true); say("");
     try { await update(kind); refresh(await status()); }
     catch { error(); } finally { wait(false); }
@@ -132,13 +133,16 @@ function Content(){
       <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
         disabled={!!missing} onChange={expand}/></Row>
       {(open||missing) && <>
-        <Row><ButtonItem layout="below" disabled={busy} onClick={()=>install("check")}>Vérifier les versions</ButtonItem></Row>
+        <Row><Field label={info?.checking || !info?.checked ? "Vérification des versions…" :
+          "Vérification du jour à "+info.checked.slice(11,16)}
+          description="Une fois par jour à la première ouverture du panneau."/></Row>
         {(Object.keys(parts) as Part[]).filter(k=>!native||k==="mako").map(k=>{
           const v=info?.installed[k], next=info?.latest[k];
-          return <Row key={k}><ButtonItem layout="below" disabled={busy||running}
+          const action=info?.actions[k] ?? "checking";
+          return <Row key={k}><ButtonItem layout="below" disabled={busy||running||info?.checking||(action!=="install" && action!=="update")}
             label={parts[k]+" · "+(v||"Non installé")}
-            description={(next?"Dernière version : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
-            onClick={()=>install(k)}>{!v?"Installer":next===v?"Réinstaller":"Mettre à jour"}</ButtonItem></Row>
+            description={action==="unknown"?"Vérification impossible. Nouvelle tentative demain.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
+            onClick={()=>install(k)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
       {info?.message && <Row><Field label={info.message}/></Row>}
