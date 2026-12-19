@@ -1,29 +1,25 @@
 {
-  "name": "decky-multi-framegen",
-  "version": "1.8.0",
-  "description": "Install and pick OptiScaler, HelixSR or MAKO frame generation per game from one Decky plugin.",
+  "name": "legion-framegen",
+  "version": "0.1.0",
+  "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Legion Go 2",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
-    "package": "rollup -c && node scripts/package.mjs",
+    "package": "rollup -c && python build.py",
     "typecheck": "tsc --noEmit",
     "test": "python3 -m unittest discover -s tests -v"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MWGIH/DeckyMultiFrameGen.git"
+    "url": "https://github.com/Fing3rSalad/DeckyMultiFrameGen-Legion.git"
   },
   "keywords": [
     "decky",
-    "plugin",
-    "steam-deck",
-    "framegen",
     "optiscaler",
-    "helixsr",
     "mako"
   ],
-  "author": "MWGIH",
+  "author": "Fing3rSalad / MWGIH",
   "license": "GPL-3.0-or-later",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",

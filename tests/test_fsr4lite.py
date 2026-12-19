@@ -5,9 +5,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import support  # noqa: F401
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"py_modules"))
 
-import main
+
 from multifg import fsr4lite
 
 
@@ -45,69 +46,5 @@ class DecodeTests(unittest.TestCase):
             reuse.write_bytes(b"amd")
             with mock.patch.object(fsr4lite, "amd_dll_valid", side_effect=lambda p: p.is_file()), \
                     mock.patch.object(fsr4lite, "_curl", side_effect=AssertionError("downloaded")):
-                self.assertEqual(fsr4lite.fetch_amd_dll(dest, reuse), "fsr4injector")
+                self.assertEqual(fsr4lite.fetch_amd_dll(dest, reuse), "local")
             self.assertEqual(dest.read_bytes(), b"amd")
-
-    def test_amd_recipe_matches_fsr4_injectors(self):
-        fixtures = Path(__file__).parent / "fixtures" / "fsr4injector" / "fsr4_dll.py"
-        if not fixtures.is_file():
-            self.skipTest("no FSR4 Injector fixture")
-        text = fixtures.read_text()
-        for key in ("packed_offset", "packed_size", "unpacked_offset", "dll_offset", "dll_size"):
-            if f'"{key}": {fsr4lite.AMD_DLL[key]}' not in text:
-                self.skipTest(f"fixture is another FSR4 Injector version ({key})")
-        self.assertIn(fsr4lite.AMD_DLL["sha256"], text)
-
-
-class GameSettingTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.settings = mock.patch.object(main, "SETTINGS", main.Settings(Path(self.tmp.name) / "s.json"))
-        self.settings.start()
-
-    def tearDown(self):
-        self.settings.stop()
-        self.tmp.cleanup()
-
-    def test_default_is_the_deck_build_and_lite_is_picked_per_game(self):
-        import asyncio
-        p = main.Plugin()
-        self.assertEqual(main._opti_variant("10"), main.FSR4_VARIANT)
-        self.assertEqual(asyncio.run(p.optiscaler_fsr4_files("10", "lite"))["files"], "lite")
-        self.assertEqual(main._opti_variant("10"), fsr4lite.VARIANT)
-        self.assertFalse(asyncio.run(p.optiscaler_plain("10")))
-
-    def test_phantom_blade_zero_still_defaults_to_plain(self):
-        self.assertEqual(main._opti_fsr4("4115450"), "plain")
-
-    def test_old_plain_setting_is_kept(self):
-        main.SETTINGS.set_game_value("11", "opti_plain", True)
-        self.assertEqual(main._opti_fsr4("11"), "plain")
-
-
-class CompatibilityTests(unittest.TestCase):
-    def test_needs_an_upscaler_optiscaler_can_take_over(self):
-        from multifg import game_files
-        self.assertIn("FSR 2", game_files.lite_unfit(set(), True))
-        self.assertIn("FSR 2", game_files.lite_unfit({"fsr31_vk"}, None))
-        self.assertIsNone(game_files.lite_unfit({"dlss"}, True))
-        self.assertIsNone(game_files.lite_unfit(None, None))   # unknown never hides it
-
-    def test_needs_directx_12(self):
-        from multifg import game_files
-        self.assertIn("DirectX 12", game_files.lite_unfit({"xess"}, False))
-        with tempfile.TemporaryDirectory() as d:
-            exe = Path(d) / "Game.exe"
-            exe.write_bytes(b"MZ vulkan-1.dll")
-            self.assertFalse(game_files.uses_dx12(d, str(exe)))
-            (Path(d) / "amd_fidelityfx_dx12.dll.b").write_bytes(b"")
-            self.assertTrue(game_files.uses_dx12(d, str(exe)))
-        with tempfile.TemporaryDirectory() as d:
-            exe = Path(d) / "Game.exe"
-            exe.write_bytes(b"MZ\0D3D12.DLL\0")
-            self.assertTrue(game_files.uses_dx12(d, str(exe)))
-            self.assertIsNone(game_files.uses_dx12(d + "/missing", None))
-
-
-if __name__ == "__main__":
-    unittest.main()

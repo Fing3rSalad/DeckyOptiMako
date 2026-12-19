@@ -1,11 +1,15 @@
 {
-  "name": "Decky MultiFrameGen",
-  "author": "MWGIH",
+  "name": "Legion FrameGen",
+  "author": "Fing3rSalad / MWGIH",
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["framegen", "upscaling", "optiscaler", "helixsr", "mako", "fsr4", "anr"],
-    "description": "Install OptiScaler, HelixSR, MAKO, FSR4 Injector and ANR FG from their own releases and choose which one each game uses.",
+    "tags": [
+      "decky",
+      "optiscaler",
+      "mako"
+    ],
+    "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Legion Go 2",
     "image": ""
   }
 }

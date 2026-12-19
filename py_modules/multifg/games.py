@@ -1,0 +1,132 @@
+"""Profils MAKO et déploiement réversible d’OptiScaler."""
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from . import fsr4lite as amd
+from .target import Target
+
+FILES = ("dxgi.dll", "OptiScaler.ini", "OptiScaler")
+MODES = ("quality", "balanced", "performance", "extra-performance")
+RUN = re.compile(r"""(?:MAKO_PROFILE=legion-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
+OPTI = "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 "
+
+
+def options(current, app, runner, opti, mako):
+    import shlex
+    base = RUN.sub("", current).strip()
+    if opti and "WINEDLLOVERRIDES=" in base:
+        raise ValueError("Conflit avec les options DLL existantes. Vérifie les propriétés Steam.")
+    if not (opti or mako):
+        return current
+    if "%command%" not in base:
+        base = ("%command% " + base).strip()
+    if mako:
+        prefix = f"MAKO_PROFILE=legion-{app} "
+        base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
+    return (OPTI if opti else "") + base
+
+
+def profile(home, app, factor, mode):
+    if mode not in MODES or factor not in (2,3,4):
+        raise ValueError("Profil MAKO invalide.")
+    path = home / ".config/mako-render/conf.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = f"legion-{app}"
+    before = path.read_text() if path.exists() else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
+    section = f'''[[profile]]
+name = "{name}"
+frame_generation_model = "mako-fg"
+mako_fg_mode = "{mode}"
+frame_generation_enabled = true
+frame_generation_provisioned = true
+scaling_enabled = false
+multiplier = {factor}
+adaptive = false
+'''
+    parts = re.split(r"(?m)(?=^\[\[profile\]\])", before)
+    parts = [s for s in parts if not re.search(rf'(?m)^name\s*=\s*"{name}"\s*$',s)]
+    content = "".join(parts).rstrip()+"\n\n"+section
+    cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
+    if not cli:
+        raise ValueError("Réinstalle MAKO pour valider les profils.")
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".toml", delete=False) as f:
+        f.write(content)
+    tmp = Path(f.name)
+    try:
+        if subprocess.run([str(cli),"validate","-c",str(tmp)], env=amd._env(), capture_output=True, timeout=15).returncode:
+            raise ValueError("MAKO a refusé le profil. Configuration inchangée.")
+        if path.exists():
+            if before != path.read_text():
+                raise ValueError("Le profil a changé. Réessaie.")
+            shutil.copy2(path,path.with_suffix(".toml.legion.bak"))
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def deploy(game, bundle, old, enable):
+    root = Path(game["install_path"]).resolve()
+    target = Target()
+    if not game["install_found"] or not root.is_dir() or target._is_game_running(game):
+        raise ValueError("Ferme le jeu et vérifie son dossier.")
+    if old:
+        folder = Path(old["folder"]).resolve()
+        if not folder.is_relative_to(root) or not folder.is_dir():
+            raise ValueError("Le jeu a changé de dossier.")
+        if any((folder/n).is_symlink() for n in FILES):
+            raise ValueError("Lien symbolique inattendu.")
+        proxy = folder / "dxgi.dll"
+        if proxy.exists() and amd.sha256_file(proxy) != old["proxy"]:
+            raise ValueError("Le fichier dxgi.dll a changé. Vérifie le dossier du jeu.")
+        if (folder/"OptiScaler").exists() and not (folder/"OptiScaler/.legion-owned").is_file():
+            raise ValueError("Le dossier OptiScaler a changé.")
+        support = folder / "OptiScaler"
+        for path in support.rglob("*"):
+            if path.is_symlink() or (path.is_file() and str(path.relative_to(support)) not in old["files"]):
+                raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
+        if (folder / "OptiScaler.ini").is_file():
+            backup = folder / "OptiScaler.ini.legion.bak"
+            if amd.sha256_file(folder / "OptiScaler.ini") != old["ini"]:
+                if backup.exists() or backup.is_symlink():
+                    raise ValueError("Déplace la sauvegarde OptiScaler.ini.legion.bak avant de continuer.")
+                shutil.copyfile(folder / "OptiScaler.ini", backup)
+    else:
+        folder, exe = target._guess_patch_target(game)
+        folder = folder.resolve()
+        if not exe or not folder.is_relative_to(root):
+            raise ValueError("Exécutable Windows introuvable.")
+        names = {n.casefold() for n in FILES + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
+        if any(p.name.casefold() in names for p in folder.iterdir()):
+            raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
+    with tempfile.TemporaryDirectory(dir=folder,prefix=".legion-") as work:
+        work = Path(work)
+        staged = work/"new"
+        staged.mkdir()
+        if enable:
+            shutil.copytree(bundle/"OptiScaler",staged/"OptiScaler")
+            (staged/"OptiScaler/.legion-owned").touch()
+            for n in FILES[:2]:
+                shutil.copy2(bundle/n,staged/n)
+            info = dict(folder=str(folder),files=[str(p.relative_to(staged/"OptiScaler"))
+                        for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
+                        ini=amd.sha256_file(staged/"OptiScaler.ini"),proxy=amd.sha256_file(staged/"dxgi.dll"),
+                        version=(bundle/"version").read_text().strip())
+        moved, created = [], []
+        try:
+            for n in FILES:
+                if (folder/n).exists():
+                    (folder/n).rename(work/n)
+                    moved.append(n)
+            if enable:
+                for n in FILES:
+                    (staged/n).rename(folder/n)
+                    created.append(n)
+        except Exception:
+            for n in created:
+                (folder/n).rename(staged/n)
+            for n in moved:
+                (work/n).rename(folder/n)
+            raise
+    return info if enable else None

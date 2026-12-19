@@ -1,30 +1,10 @@
-"""FSR 4.1.2 Lite for OptiScaler: AMD's FSR 4.1.2 library with OptiScaler told to run its INT8 Lite model, the small
-model AMD made for handheld chips (the Steam Deck's Van Gogh is one of the GPUs AMD's own library picks it for).
-
-Nothing here is re-hosted. The two pieces come from their makers:
-- AMD's amdxcffx64.dll (FSR 4.1.2, FidelityFX 2.4.0.4370) is cut out of AMD's own Adrenalin 26.10.1 installer on
-  drivers.amd.com: only the ~43 MB packed range holding it is downloaded, decoded and kept when its SHA-256 matches.
-  This is FSR4 Injector's method (github.com/Rayekkk/FSR4Injector, BSD-3-Clause, fsr4_dll.py), and its recipe. When
-  FSR4 Injector already fetched the file, that copy is used. Using AMD's file means accepting AMD's EULA.
-- OptiScaler.dll comes from OptiScaler's official nightly releases (github.com/optiscaler/OptiScaler-nightly, GPL-3.0):
-  older builds can't pick the Lite model (Fsr4GpuSupport/Fsr4Model). A known nightly is pinned with its SHA-256;
-  nightlies are deleted after about three months, so when it's gone the newest nightly is used.
-
-prepare() puts both into ~/fgmod/fsr4-lite-412/ (wiped by an OptiScaler reinstall, so it is redone before patching);
-the downloads are kept in the runtime folder so that costs nothing.
-"""
+"""Extraction AMD 4.1.2 adaptée de FSR4 Injector (BSD-3-Clause)."""
 import hashlib
 import os
-import re
 import shutil
 import subprocess
-import tempfile
+
 from pathlib import Path
-
-from . import updates
-
-VARIANT = "deck-lite-412"
-DIR_NAME = "fsr4-lite-412"
 
 AMD_DLL = {
     "name": "amdxcffx64.dll",
@@ -42,26 +22,6 @@ AMD_DLL = {
     "sha256": "c33a287f3048bf02311cae430b6a977500b94ca7b315cd7bff751e6b03e483e3",
 }
 EULA_URL = "https://www.amd.com/en/legal/eula/amd-software-eula.html"
-
-NIGHTLY_REPO = "optiscaler/OptiScaler-nightly"
-NIGHTLY = {
-    "tag": "nightly-20261108",
-    "name": "OptiScaler_v10.0.0-pre1_20261108.7z",
-    "url": "https://github.com/optiscaler/OptiScaler-nightly/releases/download/nightly-20261108/"
-           "OptiScaler_v10.0.0-pre1_20261108.7z",
-    "size": 72359584,
-    "sha256": "e068504b84c892507602688bba357f7f66fad6a43c661ad60c15bb4947ac6417",
-}
-_NIGHTLY_NAME = re.compile(r"^OptiScaler_[^/]*\.7z$", re.I)
-
-# What OptiScaler.ini gets for Lite: FSR 4 support forced to INT8 Lite and the Lite model picked (Proton doesn't let
-# OptiScaler read the GPU's family, so it can't tell by itself), the Valve 4.1.1 build's settings switched back off
-CONFIG = {
-    "FSR.Fsr4GpuSupport": "4",
-    "FSR.Fsr4Model": "3",
-    "FSR.Fsr4ForceModel": "auto",
-    "Plugins.LoadCustomAmdxc64OnRdna2": "false",
-}
 
 USER_AGENT = "Mozilla/5.0"
 CHUNK = 1 << 20
@@ -97,7 +57,7 @@ def amd_dll_valid(path: Path) -> bool:
 
 
 def _curl(url: str, dest: Path, extra: list[str], timeout: int = 1800) -> None:
-    result = subprocess.run(["curl", "-fL", "--retry", "3", "-A", USER_AGENT, *extra, "-o", str(dest), url],
+    result = subprocess.run(["curl", "-fL", "--max-filesize", str(AMD_DLL["packed_size"]), "--retry", "3", "-A", USER_AGENT, *extra, "-o", str(dest), url],
                             capture_output=True, text=True, env=_env(), timeout=timeout)
     if result.returncode != 0:
         dest.unlink(missing_ok=True)
@@ -151,7 +111,7 @@ def fetch_amd_dll(dest: Path, reuse: Path | None = None) -> str:
         tmp = dest.with_name(dest.name + ".part")
         shutil.copyfile(reuse, tmp)
         tmp.replace(dest)
-        return "fsr4injector"
+        return "local"
     first, size = AMD_DLL["packed_offset"], AMD_DLL["packed_size"]
     packed = dest.with_name(dest.name + ".packed")
     try:
@@ -162,85 +122,3 @@ def fetch_amd_dll(dest: Path, reuse: Path | None = None) -> str:
     finally:
         packed.unlink(missing_ok=True)
     return "amd"
-
-
-def _newest_nightly() -> dict:
-    """The newest OptiScaler nightly's archive: {tag, name, url, sha256 (from GitHub's page, may be None)}."""
-    for rel in updates.release_list(NIGHTLY_REPO):
-        for asset in updates.release_assets(NIGHTLY_REPO, rel["tag"]):
-            if _NIGHTLY_NAME.match(asset["name"]):
-                digest = asset.get("digest") or ""
-                return {"tag": rel["tag"], "name": asset["name"], "url": asset["browser_download_url"],
-                        "sha256": digest.removeprefix("sha256:") or None}
-    raise LiteError("No OptiScaler nightly found on GitHub")
-
-
-def fetch_nightly(cache: Path) -> Path:
-    """The OptiScaler nightly archive in cache: the pinned one, or the newest when the pinned one is gone."""
-    cache.mkdir(parents=True, exist_ok=True)
-    pinned = cache / NIGHTLY["name"]
-    if _valid(pinned, NIGHTLY["size"], NIGHTLY["sha256"]):
-        return pinned
-    part = pinned.with_name(pinned.name + ".part")
-    try:
-        _curl(NIGHTLY["url"], part, [])
-        if sha256_file(part) == NIGHTLY["sha256"]:
-            part.replace(pinned)
-            return pinned
-    except LiteError:
-        pass
-    part.unlink(missing_ok=True)
-    newest = _newest_nightly()
-    archive = cache / newest["name"]
-    if archive.is_file() and (not newest["sha256"] or sha256_file(archive) == newest["sha256"]):
-        return archive
-    part = archive.with_name(archive.name + ".part")
-    _curl(newest["url"], part, [])
-    if newest["sha256"] and sha256_file(part) != newest["sha256"]:
-        part.unlink(missing_ok=True)
-        raise LiteError(f"{newest['name']} doesn't match GitHub's checksum")
-    part.replace(archive)
-    return archive
-
-
-def extract_optiscaler_dll(archive: Path, dest: Path) -> None:
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        result = subprocess.run(["7z", "e", "-y", f"-o{tmp}", str(archive), "OptiScaler.dll"],
-                                capture_output=True, text=True, env={**_env(), "LD_LIBRARY_PATH": ""})
-        found = Path(tmp) / "OptiScaler.dll"
-        if result.returncode != 0 or not found.is_file():
-            raise LiteError(f"Couldn't unpack OptiScaler.dll from {archive.name}: "
-                            f"{(result.stderr or result.stdout or '').strip()[-200:]}")
-        found.replace(dest)
-
-
-def prepared(fgmod: Path) -> bool:
-    folder = fgmod / DIR_NAME
-    return (folder / "OptiScaler.dll").is_file() and (folder / "renames").is_dir() \
-        and amd_dll_valid(folder / AMD_DLL["name"]) and (folder / "amd_fidelityfx_upscaler_dx12.dll").is_file()
-
-
-def prepare(fgmod: Path, cache: Path, native_upscaler: Path, make_renames, reuse_amd: Path | None = None) -> dict:
-    """~/fgmod/fsr4-lite-412 with OptiScaler.dll (+ its renamed copies, made by make_renames(src, dir)), AMD's
-    amdxcffx64.dll and the FidelityFX upscaler the other Deck build uses. Returns {amd_source, optiscaler}."""
-    if not native_upscaler.is_file():
-        raise LiteError("OptiScaler isn't fully installed: reinstall it in Backends")
-    cache.mkdir(parents=True, exist_ok=True)
-    amd_source = fetch_amd_dll(cache / AMD_DLL["name"], reuse_amd)
-    archive = fetch_nightly(cache)
-    folder = fgmod / DIR_NAME
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    try:
-        extract_optiscaler_dll(archive, folder / "OptiScaler.dll")
-        if not make_renames(folder / "OptiScaler.dll", folder / "renames"):
-            raise LiteError("Couldn't prepare OptiScaler's proxy DLL copies")
-        shutil.copy2(cache / AMD_DLL["name"], folder / AMD_DLL["name"])
-        shutil.copy2(native_upscaler, folder / "amd_fidelityfx_upscaler_dx12.dll")
-        (folder / "source.txt").write_text(f"OptiScaler {archive.name}\nAMD FSR {AMD_DLL['fsr']} from "
-                                           f"{AMD_DLL['driver']}\n", encoding="utf-8")
-    except Exception:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
-    return {"amd_source": amd_source, "optiscaler": archive.name}

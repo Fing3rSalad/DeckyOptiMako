@@ -1,202 +1,112 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  PanelSection,
-  ToggleField,
-  PanelSectionRow,
-  staticClasses,
-} from "@decky/ui";
-import { addEventListener, definePlugin, removeEventListener, toaster } from "@decky/api";
+import { useEffect, useState } from "react";
+import { callable, definePlugin } from "@decky/api";
+import { ButtonItem, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
-import {
-  getBackends,
-  listInstalledGames,
-  logError,
-  type Backend,
-  type GameSummary,
-} from "./api";
+import { BelowDropdown as Picker } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
-import { BackendsSection } from "./components/BackendsSection";
-import { GameSection } from "./components/GameSection";
-import { useHelixStatus } from "./components/HelixSRSetup";
-import { useOptiStatus } from "./components/OptiScaler";
-import { useFsr4Status } from "./components/FSR4Injector";
-import { useAnrStatus } from "./components/ANRFG";
-import {
-  fsr4Status,
-  anrStatus,
-  helixsrStatus,
-  optiscalerStatus,
-  type GameChoice,
-} from "./api";
-import { Content as MakoContent } from "./mako/components/Content";
-import { startDailyUpdateCheck } from "./dailyUpdateCheck";
-import { PLUGIN_NAME, reopenAfterUpdate } from "./reopenAfterUpdate";
+import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
 
-const PICKED_KEY = "multifg:picked";
-const MAKO_HIDDEN_KEY = "multifg:makoHidden";
-const MAKO_FULL_KEY = "multifg:makoFull";
+type Part = "opti" | "mako";
+type Game = { id:string; name:string };
+type Profile = { opti:boolean; mako:boolean; factor:number; mode:string; version:string };
+type Status = { busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
+const library = callable<[],Game[]>("library");
+const status = callable<[],Status>("status");
+const update = callable<[string],boolean>("update");
+const game = callable<[string],Profile>("game");
+const configure = callable<[string,string,boolean,boolean,number,string],{launch?:string;error?:string}>("configure");
+const parts = {opti:"OptiScaler",mako:"MAKO"};
+const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
 
-// A boolean kept in localStorage, so the panel opens the way it was left
-function usePersisted(key: string, initial: boolean) {
-  const [value, setValue] = useState(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      return saved === null ? initial : saved === "1";
-    } catch {
-      return initial;
-    }
-  });
-  const set = (next: boolean) => {
-    setValue(next);
-    try {
-      localStorage.setItem(key, next ? "1" : "0");
-    } catch {
-      // just not remembered
-    }
-  };
-  return [value, set] as const;
-}
-const BACKEND_POLL_MS = 5000;
-
-function readPicked(): string | null {
-  try {
-    return localStorage.getItem(PICKED_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function Content() {
-  const [backends, setBackends] = useState<Backend[] | null>(null);
-  const [games, setGames] = useState<GameSummary[]>([]);
-  const [picked, setPicked] = useState<string | null>(readPicked);
+function Content(){
+  const ref = useTouchScroll<HTMLDivElement>();
+  const [games,setGames] = useState<Game[]>([]);
+  const [picked,pick] = useState<string|null>(null);
   const selected = useSelectedGame(picked);
-  const touchRef = useTouchScroll<HTMLDivElement>();
-  const [helix, setHelix] = useHelixStatus();
-  const refreshHelix = () => helixsrStatus().then(setHelix);
-  const [opti, setOpti] = useOptiStatus();
-  const [fsr4, setFsr4] = useFsr4Status();
-  const [anr, setAnr] = useAnrStatus();
-  const refreshAnr = () => {
-    anrStatus().then(setAnr);
-    refreshBackends();
-  };
-  const refreshFsr4 = () => {
-    fsr4Status().then(setFsr4);
-    refreshBackends();
-  };
-  const [choice, setChoice] = useState<GameChoice | null>(null);
-  const makoGame = Boolean(choice?.split("+").includes("mako"));
-  // MAKO's controls: shown for a MAKO game unless hidden; light or full
-  const [makoHidden, setMakoHidden] = usePersisted(MAKO_HIDDEN_KEY, false);
-  const [makoFull, setMakoFull] = usePersisted(MAKO_FULL_KEY, false);
-  const makoShown = makoGame && !makoHidden;
-  const toggleMako = () => setMakoHidden(!makoHidden);
-  // once MAKO is first installed (from Backends or its own panel), its settings open in the light view
-  const makoInstalled = backends?.find((b) => b.id === "mako")?.installed;
-  const makoWasInstalled = useRef<boolean | undefined>(undefined);
-  useEffect(() => {
-    if (makoWasInstalled.current === false && makoInstalled) {
-      setMakoFull(false);
-      setMakoHidden(false);
-    }
-    if (makoInstalled !== undefined) makoWasInstalled.current = makoInstalled;
-  }, [makoInstalled]);
-  const refreshOpti = () => optiscalerStatus().then(setOpti);
-
-  const refreshBackends = () =>
-    getBackends()
-      .then(setBackends)
-      .catch((e) => logError(`get_backends: ${e}`));
-  useEffect(() => {
-    refreshBackends();
-    const id = setInterval(refreshBackends, BACKEND_POLL_MS);
-    listInstalledGames()
-      .then((r) => setGames(r.games))
-      .catch((e) => logError(`list_installed_games: ${e}`));
-    return () => clearInterval(id);
-  }, []);
-
-  const pick = (appid: string) => {
-    setPicked(appid);
+  const id = selected?.appid;
+  const running = selected?.source === "running";
+  const [profile,set] = useState<Profile>();
+  const [info,refresh] = useState<Status>();
+  const [pending,wait] = useState(false);
+  const [msg,say] = useState("");
+  const [open,expand] = useState(false);
+  const busy = pending || !info || info.busy;
+  const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
+  useEffect(()=>{
+    library().then(setGames).catch(error);
+    const poll=()=>status().then(refresh).catch(error);
+    poll();
+    const timer=setInterval(poll,2500);
+    return ()=>clearInterval(timer);
+  },[]);
+  useEffect(()=>{
+    let active=true;
+    set(undefined); say("");
+    if(id) game(id).then(p=>{if(active)set(p)}).catch(error);
+    return ()=>{active=false};
+  },[id]);
+  async function install(kind:Part|"check"){
+    wait(true); say("");
+    try { await update(kind); refresh(await status()); }
+    catch { error(); } finally { wait(false); }
+  }
+  async function apply(){
+    if(!id || !profile || running || busy) return;
+    wait(true); say("Application en cours…");
     try {
-      localStorage.setItem(PICKED_KEY, appid);
-    } catch {
-      // the pick just isn't remembered
-    }
-  };
-
-  return (
-    // touch-action: none, so a swipe is scrolled once, by useTouchScroll
-    <div ref={touchRef} style={{ touchAction: "none" }}>
-      <BackendsSection
-        backends={backends}
-        helix={helix}
-        onHelixChange={refreshHelix}
-        opti={opti}
-        onOptiChange={refreshOpti}
-        onMakoChange={refreshBackends}
-        fsr4={fsr4}
-        onFsr4Change={refreshFsr4}
-        anr={anr}
-        onAnrChange={refreshAnr}
-      />
-      <GameSection
-        selected={selected}
-        games={games}
-        backends={backends}
-        helix={helix}
-        opti={opti}
-        fsr4={fsr4}
-        anr={anr}
-        onPick={pick}
-        onChoice={setChoice}
-      />
-      {/* MAKO Decky's own controls (vendored, GPL-3.0) for a MAKO game, with ours to switch view or hide below */}
-      {makoShown && <MakoContent variant={makoFull ? "full" : "light"} />}
-      {makoGame && (
-        <PanelSection title={makoShown ? undefined : "MAKO"}>
-          {makoShown && (
-            <PanelSectionRow>
-              <ToggleField
-                label="Show all MAKO settings"
-                checked={makoFull}
-                onChange={setMakoFull}
-              />
-            </PanelSectionRow>
-          )}
-          <PanelSectionRow>
-            <ToggleField
-              label="Show MAKO settings"
-              checked={makoShown}
-              onChange={toggleMako}
-            />
-          </PanelSectionRow>
-        </PanelSection>
-      )}
-    </div>
-  );
+      const current=await readLaunchOptions(Number(id));
+      if(current===null) return say("Impossible de lire les options de lancement Steam.");
+      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode);
+      if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
+      if(!writeLaunchOptions(Number(id),r.launch)) return say("Options Steam à saisir manuellement : "+(r.launch || "laisser vide"));
+      set({...profile,version:profile.opti?info?.installed.opti || "":""});
+      say("Profil appliqué. Relance le jeu pour l’utiliser.");
+    } catch { error(); } finally { wait(false); }
+  }
+  const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
+  const gameName=selected?.name || games.find(g=>g.id===id)?.name;
+  return <div ref={ref}>
+    <PanelSection title="Profil du jeu">
+      <Row>{selected && selected.source!=="picked" ?
+        <Field label={gameName || "Jeu Steam "+id} description={running?"Ferme le jeu pour modifier son profil.":"Détecté dans la bibliothèque"}/> :
+        <Picker label="Jeu" strDefaultLabel="Choisir un jeu" selectedOption={picked} disabled={pending}
+          rgOptions={games.map(g=>({label:g.name,data:g.id}))} onChange={o=>pick(String(o.data))}/>}</Row>
+      {profile && <>
+        <Row><ToggleField label="OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DirectX 12"} checked={profile.opti}
+          disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>
+        <Row><ToggleField label="MAKO" description="Génération d’images" checked={profile.mako}
+          disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
+        {profile.mako && <>
+          <Row><Picker label="Multiplicateur" selectedOption={profile.factor} disabled={busy||running}
+            rgOptions={[2,3,4].map(data=>({data,label:"× "+data}))} onChange={o=>set({...profile,factor:Number(o.data)})}/></Row>
+          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy||running}
+            rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>set({...profile,mode:String(o.data)})}/></Row>
+        </>}
+        {!running && <Row><ButtonItem layout="below" disabled={busy||!!missing}
+          description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
+          onClick={apply}>{pending?"Patiente…":"Appliquer au jeu"}</ButtonItem></Row>}
+      </>}
+      {msg && <Row><Field label={msg}/></Row>}
+    </PanelSection>
+    <PanelSection title="Composants">
+      <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
+        disabled={!!missing} onChange={expand}/></Row>
+      {(open||missing) && <>
+        <Row><ButtonItem layout="below" disabled={busy} onClick={()=>install("check")}>Vérifier les versions</ButtonItem></Row>
+        {(Object.keys(parts) as Part[]).map(k=>{
+          const v=info?.installed[k], next=info?.latest[k];
+          return <Row key={k}><ButtonItem layout="below" disabled={busy||running}
+            label={parts[k]+" · "+(v||"Non installé")}
+            description={(next?"Dernière version : "+next+". ":"")+(k==="opti"?"Nightly officielle et FSR Lite. L’installation implique l’acceptation de la licence AMD. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
+            onClick={()=>install(k)}>{!v?"Installer":next===v?"Réinstaller":"Mettre à jour"}</ButtonItem></Row>
+        })}
+      </>}
+      {info?.message && <Row><Field label={info.message}/></Row>}
+    </PanelSection>
+  </div>
 }
-
-// the backend patched OptiScaler back into a game Steam had just updated (the update put the game's files over it)
-const GAME_REPATCHED = "multifg_game_repatched";
-const onGameRepatched = (name: string) =>
-  toaster.toast({ title: "MultiFrameGen", body: `${name} was updated: OptiScaler is patched in again` });
-
-export default definePlugin(() => {
-  const stopUpdateCheck = startDailyUpdateCheck();
-  const repatched = addEventListener<[string]>(GAME_REPATCHED, onGameRepatched);
-  reopenAfterUpdate().catch(() => {});
-  return {
-    name: PLUGIN_NAME,
-    titleView: <div className={staticClasses.Title}>MultiFrameGen</div>,
-    alwaysRender: true,
-    content: <Content />,
-    icon: <LuGalleryHorizontalEnd />,
-    onDismount: () => {
-      stopUpdateCheck();
-      removeEventListener(GAME_REPATCHED, repatched);
-    },
-  };
-});
+export default definePlugin(()=>({
+  name:"Legion FrameGen",titleView:<div className={staticClasses.Title}>Legion FrameGen</div>,
+  content:<Content/>,icon:<LuGalleryHorizontalEnd/>
+}));
