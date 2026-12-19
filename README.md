@@ -12,6 +12,12 @@ Plugin Decky en français pour Legion Go 2 sous Bazzite. Cette adaptation privé
 
 Depuis l’accueil, **Choisir un jeu** ouvre la liste dans le panneau. Le choix manuel est temporaire. Fermer le panneau ou revenir d’une fiche de jeu réinitialise la sélection sans effacer les réglages. Les raccourcis hors Steam sont inclus, même les AppImages lancées via env. Les raccourcis sans jeu Windows identifié proposent MAKO seul. Son fonctionnement dépend de Vulkan et du lanceur utilisé.
 
+## DirectX 11 expérimental
+
+OptiScaler sélectionne automatiquement le chemin DX11 vers DX12 avec Dx11Upscaler=fsr31_12. Ce réglage ne force pas le jeu à changer de moteur de rendu. Réapplique les profils existants pour mettre à jour leur INI. Les réglages DX11 personnalisés sont conservés. Le fonctionnement sous Proton dépend du jeu et de son intégration temporelle.
+
+Pour Baldur’s Gate 3, utilise la version Windows via Proton et le mode DirectX 11. Le plugin recherche bg3_dx11.exe et active UseFsr2Dx11Inputs pour cette entrée FSR 2.2. Vérifie le modèle actif dans OptiScaler avant de conclure que Lite fonctionne.
+
 ## Versions et réglages
 
 - [OptiScaler](https://github.com/optiscaler/OptiScaler/releases/latest) suit uniquement les versions stables officielles. La 0.9.5 fournit directement le modèle INT8 Lite. Le plugin vérifie l’empreinte de la bibliothèque FSR 4.1.2 et refuse les mises à jour incompatibles. Les réglages DirectX 12 sont Dx12Upscaler=fsr31, UpscalerIndex=0, Fsr4Update=true, Fsr4ForceEnableInt8=3, OptiDllPath=OptiScaler et FGOutput=nofg. Le proxy est dxgi.dll. Un conflit de fichiers bloque l’application.

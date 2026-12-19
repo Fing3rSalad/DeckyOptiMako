@@ -109,7 +109,7 @@ function Content(){
       </Row>)}
       {!showPicker && profile && <>
         {native && <Row><Field label="Linux · MAKO" description="Génération d’images pour les jeux Vulkan compatibles."/></Row>}
-        {!native && <Row><ToggleField label="OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DirectX 12"} checked={profile.opti}
+        {!native && <Row><ToggleField label="OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DirectX 12 et DirectX 11 (expérimental)"} checked={profile.opti}
           disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>}
         <Row><ToggleField label="MAKO" description="Génération d’images" checked={profile.mako}
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>

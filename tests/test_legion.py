@@ -48,9 +48,9 @@ class LegionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as wd:
             wd=Path(wd)
             ini=wd/"OptiScaler.ini"
-            ini.write_text("Dx12Upscaler=auto\nUpscalerIndex=auto\nFsr4Update=auto\nFsr4ForceEnableInt8=auto\nOptiDllPath=auto\nFGOutput=auto")
+            ini.write_text("Dx11Upscaler=auto\nDx12Upscaler=auto\nUpscalerIndex=auto\nFsr4Update=auto\nFsr4ForceEnableInt8=auto\nOptiDllPath=auto\nFGOutput=auto")
             releases.configure(wd)
-            for s in ("Fsr4Update=true","Fsr4ForceEnableInt8=3","Dx12Upscaler=fsr31","OptiDllPath=OptiScaler","UpscalerIndex=0","FGOutput=nofg"):
+            for s in ("Dx11Upscaler=fsr31_12","Fsr4Update=true","Fsr4ForceEnableInt8=3","Dx12Upscaler=fsr31","OptiDllPath=OptiScaler","UpscalerIndex=0","FGOutput=nofg"):
                 self.assertIn(s,ini.read_text())
             ini.write_text("Fsr4Model=auto")
             with self.assertRaises(ValueError):
@@ -132,3 +132,28 @@ class LegionTests(unittest.TestCase):
             exe.touch()
             sc=dict(appid="3999999998",name="Demo",exe=str(exe),launch="",start_dir=tmp)
             self.assertFalse(shortcuts.picker_record(Path(tmp),sc)["native"])
+
+    def test_existing_dx11(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ini=root/"OptiScaler.ini"
+            ini.write_bytes(b"Dx11Upscaler=auto\r\nDx12Upscaler=fsr31\r\nUseFsr2Dx11Inputs=auto\r\n")
+            self.assertTrue(releases.enable_dx11(root))
+            self.assertEqual(ini.read_bytes(),b"Dx11Upscaler=fsr31_12\r\nDx12Upscaler=fsr31\r\nUseFsr2Dx11Inputs=auto\r\n")
+            self.assertFalse(releases.enable_dx11(root))
+            ini.write_text("Dx11Upscaler=xess")
+            self.assertFalse(releases.enable_dx11(root))
+
+    def test_bg3_dx11(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"bin").mkdir()
+            (root/"Launcher.exe").touch()
+            (root/"bin/bg3_dx11.exe").touch()
+            game=dict(appid="1086940",install_path=tmp,name="Baldur",install_found=True)
+            folder,exe=games.Target()._guess_patch_target(game)
+            self.assertEqual(exe.name,"bg3_dx11.exe")
+            ini=folder/"OptiScaler.ini"
+            ini.write_text("Dx11Upscaler=auto\nUseFsr2Dx11Inputs=auto")
+            releases.enable_dx11(folder,True)
+            self.assertIn("UseFsr2Dx11Inputs=true",ini.read_text())

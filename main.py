@@ -136,6 +136,10 @@ class Plugin:
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}
 
     async def _main(self):
+        try:
+            await asyncio.to_thread(releases.enable_dx11, CACHE/"opti")
+        except OSError:
+            decky.logger.exception("Mise à jour du modèle DirectX 11")
         decky.logger.info("Legion FrameGen prêt")
 
     async def _unload(self):

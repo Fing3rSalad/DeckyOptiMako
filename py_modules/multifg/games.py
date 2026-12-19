@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from . import fsr4lite as amd
 from .target import Target
+from .releases import enable_dx11
 
 FILES = ("dxgi.dll", "OptiScaler.ini", "OptiScaler")
 MODES = ("quality", "balanced", "performance", "extra-performance")
@@ -100,6 +101,7 @@ adaptive = false
 def deploy(game, bundle, old, enable):
     root = Path(game["install_path"]).resolve()
     target = Target()
+    bg3 = str(game.get("appid")) == "1086940"
     if not game["install_found"] or not root.is_dir() or target._is_game_running(game):
         raise ValueError("Ferme le jeu et vérifie son dossier.")
     if old:
@@ -119,6 +121,10 @@ def deploy(game, bundle, old, enable):
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all((support/n).is_file() for n in old["files"])):
+            ini = folder / "OptiScaler.ini"
+            unchanged = amd.sha256_file(ini) == old["ini"]
+            if enable_dx11(folder, bg3) and unchanged:
+                return {**old, "ini": amd.sha256_file(ini)}
             return old
         for path in support.rglob("*"):
             if not path.is_symlink() and path.parent == support and path.name.lower() in (
@@ -149,6 +155,7 @@ def deploy(game, bundle, old, enable):
             (staged/"OptiScaler/.legion-owned").touch()
             for n in FILES[:2]:
                 shutil.copy2(bundle/n,staged/n)
+            enable_dx11(staged, bg3)
             info = dict(folder=str(folder),files=[str(p.relative_to(staged/"OptiScaler"))
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),proxy=amd.sha256_file(staged/"dxgi.dll"),

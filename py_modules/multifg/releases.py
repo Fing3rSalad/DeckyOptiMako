@@ -116,10 +116,34 @@ def latest(kind):
     return select(kind,json.loads(_page(f"https://api.github.com/repos/{repo}/releases?per_page=15")))
 
 
+def enable_dx11(folder, bg3=False):
+    """Update an existing template or managed game without resetting other keys."""
+    ini = folder / "OptiScaler.ini"
+    if not ini.is_file() or ini.is_symlink():
+        return False
+    before = ini.read_bytes()
+    after = re.sub(rb"(?mi)^Dx11Upscaler[ \t]*=[ \t]*auto[ \t]*(?=\r?$)",
+                   b"Dx11Upscaler=fsr31_12", before)
+    if bg3:
+        after = re.sub(rb"(?mi)^UseFsr2Dx11Inputs[ \t]*=[ \t]*auto[ \t]*(?=\r?$)",
+                       b"UseFsr2Dx11Inputs=true", after)
+    if after == before:
+        return False
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        tmp.write(after)
+    temp = Path(tmp.name)
+    try:
+        shutil.copymode(ini, temp)
+        temp.replace(ini)
+    finally:
+        temp.unlink(missing_ok=True)
+    return True
+
+
 def configure(folder):
     ini = folder / "OptiScaler.ini"
     text = ini.read_text(encoding="utf-8-sig")
-    for key, value in {"Dx12Upscaler":"fsr31", "UpscalerIndex":"0", "OptiDllPath":"OptiScaler",
+    for key, value in {"Dx11Upscaler":"fsr31_12", "Dx12Upscaler":"fsr31", "UpscalerIndex":"0", "OptiDllPath":"OptiScaler",
                        "Fsr4Update":"true", "Fsr4ForceEnableInt8":"3", "FGOutput":"nofg"}.items():
         text, count = re.subn(rf"(?mi)^{key}[ \t]*=.*$", f"{key}={value}", text)
         if count != 1:

@@ -97,6 +97,10 @@ class Target:
         candidates = self._candidate_executables(install_root)
         if not candidates:
             return install_root, None
+        if str(game_info.get("appid")) == "1086940":
+            dx11 = next((exe for exe in candidates if exe.name.lower() == "bg3_dx11.exe"), None)
+            if dx11:
+                return dx11.parent, dx11
         # A running launcher isn't the game (Soulframe: Tools/Launcher.exe stays open next to the game and failed
         # with OptiScaler in its folder), so only a running exe that doesn't look like a launcher/updater wins
         running_exe = self._best_running_executable(
