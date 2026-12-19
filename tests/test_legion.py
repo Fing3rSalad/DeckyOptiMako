@@ -13,7 +13,7 @@ from multifg import games, releases
 class LegionTests(unittest.TestCase):
     def test_components(self):
         for kind, tag, name in [
-            ("opti","nightly-20261219","OptiScaler_v10.0.0-pre1_20261219_b5b4ec1c.7z"),
+            ("opti","v0.9.5","Optiscaler_0.9.5-final.20261116.7z"),
             ("mako","render-v5.8.0","MAKO-Renderer-v5.8.0-linux.tar.xz")
         ]:
             url=f"https://github.com/{releases.SOURCES[kind]}/releases/download/{tag}/{name}"
@@ -48,9 +48,9 @@ class LegionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as wd:
             wd=Path(wd)
             ini=wd/"OptiScaler.ini"
-            ini.write_text("Dx12Upscaler=auto\nUpscalerIndex=auto\nFsr4GpuSupport=auto\nFsr4Model=auto\nFGOutput=auto")
+            ini.write_text("Dx12Upscaler=auto\nUpscalerIndex=auto\nFsr4Update=auto\nFsr4ForceEnableInt8=auto\nOptiDllPath=auto\nFGOutput=auto")
             releases.configure(wd)
-            for s in ("Fsr4GpuSupport=4","Fsr4Model=3","Dx12Upscaler=ffx","UpscalerIndex=0","FGOutput=nofg"):
+            for s in ("Fsr4Update=true","Fsr4ForceEnableInt8=3","Dx12Upscaler=fsr31","OptiDllPath=OptiScaler","UpscalerIndex=0","FGOutput=nofg"):
                 self.assertIn(s,ini.read_text())
             ini.write_text("Fsr4Model=auto")
             with self.assertRaises(ValueError):

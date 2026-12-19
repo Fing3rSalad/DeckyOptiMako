@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import fsr4lite as amd
 
-SOURCES = {"opti": "optiscaler/OptiScaler-nightly", "mako": "eugeniosegala/MAKO"}
+SOURCES = {"opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
 
 
 def select(kind, releases):
@@ -26,10 +26,10 @@ def select(kind, releases):
             version = tag[8:]
             pattern = re.escape(f"MAKO-Renderer-v{version}-linux.tar.xz")
         else:
-            if not re.fullmatch(r"nightly-\d{8}", tag):
+            if release.get("prerelease") or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
                 continue
-            version = tag[8:]
-            pattern = r"OptiScaler_[\w.-]+\.7z"
+            version = tag[1:]
+            pattern = rf"OptiScaler_{re.escape(version)}-final[.\w-]*\.7z"
         for a in release["assets"]:
             name = a["name"]
             if not re.fullmatch(pattern, name, re.I):
@@ -108,7 +108,7 @@ def latest(kind):
     try:
         for rel in release_list(repo):
             tag = rel["tag"]
-            if re.fullmatch(r"render-v[0-9.]+|nightly-[0-9]+", tag):
+            if not rel["prerelease"] and re.fullmatch(r"render-v[0-9.]+" if kind=="mako" else r"v\d+\.\d+\.\d+", tag):
                 return select(kind,[dict(tag_name=tag, prerelease=rel["prerelease"],
                                          assets=release_assets(repo,tag))])
     except (RuntimeError, ValueError, subprocess.SubprocessError):
@@ -119,26 +119,23 @@ def latest(kind):
 def configure(folder):
     ini = folder / "OptiScaler.ini"
     text = ini.read_text(encoding="utf-8-sig")
-    for key, value in {"Dx12Upscaler":"ffx", "UpscalerIndex":"0", "Fsr4GpuSupport":"4",
-                       "Fsr4Model":"3", "FGOutput":"nofg"}.items():
+    for key, value in {"Dx12Upscaler":"fsr31", "UpscalerIndex":"0", "OptiDllPath":"OptiScaler",
+                       "Fsr4Update":"true", "Fsr4ForceEnableInt8":"3", "FGOutput":"nofg"}.items():
         text, count = re.subn(rf"(?mi)^{key}[ \t]*=.*$", f"{key}={value}", text)
         if count != 1:
             raise ValueError(f"OptiScaler incompatible avec le profil Lite ({key}).")
     ini.write_text(text, encoding="utf-8")
 
 
-def prepare_opti(archive, folder, home, cache):
-    folder.mkdir()
-    subprocess.run(["7z","x","-y",f"-o{folder}",str(archive),"OptiScaler.dll","OptiScaler.ini",
-                    "OptiScaler/*"], env=amd._env(), check=True, stdout=subprocess.DEVNULL, timeout=180)
+def prepare_opti(archive, folder):
     support = folder / "OptiScaler"
-    if not (support / "amd_fidelityfx_upscaler_dx12.dll").is_file():
-        raise ValueError("Structure de l’archive OptiScaler incompatible.")
+    support.mkdir(parents=True)
+    subprocess.run(["7z","x","-y",f"-o{support}",str(archive),"*.dll","*.ini","D3D12_Optiscaler/*"],
+                   env=amd._env(), check=True, stdout=subprocess.DEVNULL, timeout=180)
+    amd.verify_lite(support)
+    (support / "OptiScaler.ini").rename(folder / "OptiScaler.ini")
+    (support / "OptiScaler.dll").rename(folder / "dxgi.dll")
     configure(folder)
-    (folder / "OptiScaler.dll").rename(folder / "dxgi.dll")
-    dll = amd.AMD_DLL["name"]
-    amd.fetch_amd_dll(cache / dll, home / "fgmod/fsr4-lite-412" / dll)
-    shutil.copyfile(cache / dll, support / dll)
 
 
 def install_mako(archive, tmp, home, version):
@@ -171,7 +168,7 @@ def install(kind, asset, home, cache):
             install_mako(archive, tmp, home, asset["version"])
             return
         folder = tmp / "bundle"
-        prepare_opti(archive, folder, home, cache)
+        prepare_opti(archive, folder)
         (folder / "version").write_text(asset["version"])
         old = cache / "opti"
         if old.exists():

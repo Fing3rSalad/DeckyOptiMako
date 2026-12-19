@@ -34,7 +34,8 @@ def versions():
         version = json.loads(mako.read_text())["version"] if runner() else ""
     except (OSError,ValueError,KeyError):
         version = ""
-    return {"opti":opti.read_text().strip() if opti.exists() else "", "mako":version}
+    stable = opti.read_text().strip() if opti.exists() else ""
+    return {"opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
 
 
 def state(app):

@@ -98,7 +98,7 @@ function Content(){
           const v=info?.installed[k], next=info?.latest[k];
           return <Row key={k}><ButtonItem layout="below" disabled={busy||running}
             label={parts[k]+" · "+(v||"Non installé")}
-            description={(next?"Dernière version : "+next+". ":"")+(k==="opti"?"Nightly officielle et FSR Lite. L’installation implique l’acceptation de la licence AMD. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
+            description={(next?"Dernière version : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
             onClick={()=>install(k)}>{!v?"Installer":next===v?"Réinstaller":"Mettre à jour"}</ButtonItem></Row>
         })}
       </>}
