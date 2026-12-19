@@ -1,0 +1,54 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"py_modules"))
+from multifg import games
+
+
+class LiveTests(unittest.TestCase):
+    def test_active_profile_and_pid_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            folder = home/".config/mako-render/runtime-state"
+            folder.mkdir(parents=True)
+            proc = home/"proc"
+            (proc/"42").mkdir(parents=True)
+            (proc/"42/stat").write_text("42 (Game (test)) S "+"0 "*18+"123")
+            state = dict(pid=42,process_start_ticks=123,applied=dict(name="legion-692890"))
+            f = folder/"42-frame-generation-1.json"
+            f.write_text(json.dumps(state))
+            self.assertEqual(games.live_session(home,"692890",proc),state)
+            self.assertFalse(games.live_session(home,"292030",proc))
+            state["process_start_ticks"]=124
+            f.write_text(json.dumps(state))
+            self.assertFalse(games.live_session(home,"692890",proc))
+
+    def test_pause_resume_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(games.subprocess,"run") as run:
+            home = Path(tmp)
+            cli = home/".local/bin/mako-cli"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            run.return_value.returncode=0
+            path = home/".config/mako-render/conf.toml"
+            games.profile(home,"1",2,"balanced")
+            other=path.read_text().strip()
+            games.profile(home,"2",0,"performance")
+            self.assertIn("frame_generation_enabled = false",path.read_text())
+            self.assertIn("frame_generation_provisioned = true",path.read_text().split("legion-2")[1])
+            games.profile(home,"2",5,"quality")
+            self.assertIn(other,path.read_text())
+            self.assertIn("multiplier = 5",path.read_text())
+            self.assertNotIn("frame_generation_enabled = false",path.read_text())
+            saved=path.read_text()
+            for factor,mode in [(1,"quality"),(6,"quality"),(2,"invalid"),(False,"quality")]:
+                with self.assertRaises(ValueError):
+                    games.profile(home,"2",factor,mode)
+            run.return_value.returncode=1
+            with self.assertRaises(ValueError):
+                games.profile(home,"2",2,"balanced")
+            self.assertEqual(path.read_text(),saved)

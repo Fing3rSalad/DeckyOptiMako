@@ -140,6 +140,47 @@ class Plugin:
         self.job = asyncio.create_task(perform(kind))
         return True
 
+    async def live_mako(self, app:str, factor:int, mode:str):
+        if LOCK.locked() or JOB["busy"]:
+            return {"error":"Patiente pendant la modification."}
+        async with LOCK:
+            try:
+                file, data = state(app)
+                session = games.live_session(HOME,app)
+                if not data.get("mako") or not session:
+                    return {"error":"Aucune session MAKO détectée pour ce jeu."}
+                previous = data["factor"], data["mode"]
+                data.update(factor=factor,mode=mode)
+                tmp = file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data))
+                try:
+                    await asyncio.to_thread(games.profile,HOME,app,factor,mode)
+                    try:
+                        tmp.replace(file)
+                    except OSError:
+                        await asyncio.to_thread(games.profile,HOME,app,*previous)
+                        raise
+                finally:
+                    tmp.unlink(missing_ok=True)
+                for _ in range(12):
+                    await asyncio.sleep(0.12)
+                    current = games.live_session(HOME,app)
+                    if current.get("state_revision") != session.get("state_revision") and not (
+                            current.get("pending") or {}).get("frame_generation_private"):
+                        break
+                pending = current.get("pending") or {}
+                if pending.get("process_restart"):
+                    return {"message":"Réglage enregistré. Relance le jeu pour l’activer."}
+                applied = current.get("applied",{})
+                if (not current or current.get("error") or pending.get("swapchain_recreation")
+                        or applied.get("frame_generation_enabled") != bool(factor)
+                        or (factor and applied.get("multiplier") != factor)):
+                    return {"message":"Réglage enregistré. Application en jeu non confirmée."}
+                return {}
+            except Exception as exc:
+                decky.logger.exception("Réglage MAKO en jeu")
+                return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
+
     async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}

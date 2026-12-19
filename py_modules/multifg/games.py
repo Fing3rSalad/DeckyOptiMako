@@ -1,5 +1,6 @@
 """Profils MAKO et déploiement réversible d’OptiScaler."""
 import re
+import json
 import shutil
 import subprocess
 import tempfile
@@ -60,8 +61,24 @@ def options(current, app, runner, opti, mako, config=None):
     return (OPTI if opti else "") + base
 
 
+def live_session(home, app, proc=Path("/proc")):
+    folder = home / ".config/mako-render/runtime-state"
+    for path in folder.glob("*-frame-generation-*.json"):
+        try:
+            state = json.loads(path.read_text())
+            pid = int(state["pid"])
+            if pid <= 0 or state["applied"]["name"] != f"legion-{app}":
+                continue
+            stat = (proc / str(pid) / "stat").read_text().rsplit(")",1)[1].split()
+            if stat[0] != "Z" and int(stat[19]) == state["process_start_ticks"]:
+                return state
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+    return {}
+
+
 def profile(home, app, factor, mode):
-    if mode not in MODES or factor not in (2,3,4):
+    if mode not in MODES or type(factor) is not int or factor not in (0,2,3,4,5):
         raise ValueError("Profil MAKO invalide.")
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,10 +88,10 @@ def profile(home, app, factor, mode):
 name = "{name}"
 frame_generation_model = "mako-fg"
 mako_fg_mode = "{mode}"
-frame_generation_enabled = true
+frame_generation_enabled = {"true" if factor else "false"}
 frame_generation_provisioned = true
 scaling_enabled = false
-multiplier = {factor}
+multiplier = {factor or 2}
 adaptive = false
 '''
     parts = re.split(r"(?m)(?=^\[\[profile\]\])", before)

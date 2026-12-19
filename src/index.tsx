@@ -30,6 +30,7 @@ async function status(){
 }
 const update = callable<[string],boolean>("update");
 const game = callable<[string],Profile>("game");
+const liveMako = callable<[string,number,string],{error?:string;message?:string}>("live_mako");
 const configure = callable<[string,string,boolean,boolean,number,string,boolean],{launch?:string;error?:string}>("configure");
 const parts = {opti:"OptiScaler",mako:"MAKO"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
@@ -78,11 +79,23 @@ function Content(){
     set(undefined); say("");
     if(id) game(id).then(p=>{if(active)set({...p,id,opti:!native && p.opti})}).catch(error);
     return ()=>{active=false};
-  },[id,native]);
+  },[id,native,running]);
   async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
     try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
     catch { error(); } finally { wait(false); }
+  }
+  async function changeMako(factor:number,mode:string){
+    if(!id || !profile?.mako || busy) return;
+    const next={...profile,factor,mode};
+    if(!running) return set(next);
+    wait(true); say("");
+    try {
+      const result=await liveMako(id,factor,mode);
+      if(result.error) return say(result.error);
+      set(current=>current?.id===id ? next : current);
+      say(result.message || "");
+    } catch { error(); } finally { wait(false); }
   }
   async function apply(){
     if(!id || !profile || running || busy) return;
@@ -108,7 +121,7 @@ function Content(){
   return <div ref={ref}>
     <PanelSection title="Profil du jeu">
       {selected && selected.source!=="picked" ?
-        <Row><Field label={gameName || "Jeu Steam "+id} description={running?"Ferme le jeu pour modifier son profil.":native?"Linux · MAKO":"Détecté dans la bibliothèque"}/></Row> :
+        <Row><Field label={gameName || "Jeu Steam "+id} description={running?(profile?.mako?"Multiplicateur et mode modifiables en jeu.":"Jeu en cours"):native?"Linux · MAKO":"Détecté dans la bibliothèque"}/></Row> :
         <Row><ButtonItem layout="below" disabled={pending} onClick={()=>{
           if(!choosing) library().then(setGames).catch(error);
           choose(!choosing);
@@ -129,12 +142,12 @@ function Content(){
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
         {profile.mako && <>
           <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
-            description="Autorise le HDR avec MAKO. Active aussi le HDR dans Steam et dans le jeu."
+            description={running?"Nécessite de relancer le jeu.":"Active aussi le HDR dans Steam et dans le jeu."}
             disabled={busy||running} onChange={hdr=>set({...profile,hdr})}/></Row>
-          <Row><Picker label="Multiplicateur" selectedOption={profile.factor} disabled={busy||running}
-            rgOptions={[2,3,4].map(data=>({data,label:"× "+data}))} onChange={o=>set({...profile,factor:Number(o.data)})}/></Row>
-          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy||running}
-            rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>set({...profile,mode:String(o.data)})}/></Row>
+          <Row><Picker label="Multiplicateur" selectedOption={profile.factor} disabled={busy}
+            rgOptions={[0,2,3,4,5].map(data=>({data,label:data?"× "+data:"Pause"}))} onChange={o=>changeMako(Number(o.data),profile.mode)}/></Row>
+          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
+            rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako(profile.factor,String(o.data))}/></Row>
         </>}
         {!running && <Row><ButtonItem layout="below" disabled={busy||!!missing}
           description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
