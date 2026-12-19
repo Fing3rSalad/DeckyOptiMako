@@ -115,6 +115,15 @@ class Plugin:
         installed = versions()
         return dict(**JOB, installed=installed, **DAILY.status(installed))
 
+    async def claim_updates(self):
+        return {} if JOB["busy"] else DAILY.claim(versions())
+
+    async def check_component(self, kind:str):
+        if JOB["busy"] or kind not in releases.SOURCES:
+            return False
+        DAILY.ensure()
+        return DAILY.manual(kind)
+
     async def game(self, app:str):
         data = state(app)[1]
         return dict(opti=bool(data.get("opti")), mako=data.get("mako",False),

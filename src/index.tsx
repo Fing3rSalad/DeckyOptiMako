@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { callable, definePlugin } from "@decky/api";
+import { callable, definePlugin, toaster } from "@decky/api";
 import { useQuickAccessVisible, ButtonItem, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { BelowDropdown as Picker } from "./components/BelowDropdown";
@@ -12,9 +12,22 @@ type Game = { id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Profile = { opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
-type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; checked:string; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
+type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[],Game[]>("library");
-const status = callable<[],Status>("status");
+const readStatus = callable<[],Status>("status");
+const checkComponent = callable<[Part],boolean>("check_component");
+const claimUpdates = callable<[],Status["alerts"]>("claim_updates");
+
+async function status(){
+  const state=await readStatus();
+  if(Object.keys(state.alerts ?? {}).length){
+    const alerts=await claimUpdates();
+    const names=(Object.keys(alerts) as Part[]).map(k=>parts[k]+" "+alerts[k]);
+    if(names.length) toaster.toast({title:"Legion FrameGen",body:
+      (names.length===1?"Mise à jour disponible pour ":"Mises à jour disponibles pour ")+names.join(" et ")});
+  }
+  return state;
+}
 const update = callable<[string],boolean>("update");
 const game = callable<[string],Profile>("game");
 const configure = callable<[string,string,boolean,boolean,number,string,boolean],{launch?:string;error?:string}>("configure");
@@ -66,9 +79,9 @@ function Content(){
     if(id) game(id).then(p=>{if(active)set({...p,id,opti:!native && p.opti})}).catch(error);
     return ()=>{active=false};
   },[id,native]);
-  async function install(kind:Part){
+  async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
-    try { await update(kind); refresh(await status()); }
+    try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
     catch { error(); } finally { wait(false); }
   }
   async function apply(){
@@ -133,16 +146,14 @@ function Content(){
       <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
         disabled={!!missing} onChange={expand}/></Row>
       {(open||missing) && <>
-        <Row><Field label={info?.checking || !info?.checked ? "Vérification des versions…" :
-          "Vérification du jour à "+info.checked.slice(11,16)}
-          description="Une fois par jour à la première ouverture du panneau."/></Row>
         {(Object.keys(parts) as Part[]).filter(k=>!native||k==="mako").map(k=>{
           const v=info?.installed[k], next=info?.latest[k];
           const action=info?.actions[k] ?? "checking";
-          return <Row key={k}><ButtonItem layout="below" disabled={busy||running||info?.checking||(action!=="install" && action!=="update")}
+          const checkOnly=action==="current" || action==="unknown";
+          return <Row key={k}><ButtonItem layout="below" disabled={busy||info?.checking||(running&&!checkOnly)}
             label={parts[k]+" · "+(v||"Non installé")}
-            description={action==="unknown"?"Vérification impossible. Nouvelle tentative demain.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
-            onClick={()=>install(k)}>{labels[action]}</ButtonItem></Row>
+            description={action==="unknown"?"Clique pour réessayer.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
+            onClick={()=>componentAction(k,checkOnly)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
       {info?.message && <Row><Field label={info.message}/></Row>}

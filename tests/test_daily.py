@@ -54,3 +54,37 @@ class DailyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fetch.call_count,2)
             self.assertEqual(b.status({"opti":"0.9.5","mako":"5.9.0"})["actions"],
                              {"opti":"current","mako":"unknown"})
+
+    async def test_manual_check_and_persistent_notifications(self):
+        installed={"opti":"0.9.5","mako":"5.9.0"}
+        remote=dict(installed)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(daily.releases,"latest") as fetch:
+            path=Path(tmp)/"versions.json"
+            fetch.side_effect=lambda k:dict(version=remote[k])
+            cache=daily.Daily(path)
+            now=datetime(2026,12,19,10)
+            cache.ensure(now)
+            await cache.task
+            self.assertEqual(cache.claim(installed),{})
+            fetch.reset_mock()
+            remote["opti"]="0.9.6"
+            self.assertTrue(cache.manual("opti"))
+            self.assertFalse(cache.manual("mako"))
+            self.assertEqual(cache.status(installed)["actions"],{"opti":"checking","mako":"current"})
+            await cache.task
+            cache.ensure(now+timedelta(hours=1))
+            fetch.assert_called_once_with("opti")
+            self.assertEqual(cache.stamp,"2026-12-19T10:00")
+            self.assertEqual(cache.claim({"opti":""}),{})
+            self.assertEqual(cache.claim(installed),{"opti":"0.9.6"})
+            self.assertEqual(cache.claim(installed),{})
+            cache=daily.Daily(path)
+            self.assertEqual(cache.claim(installed),{})
+            remote["mako"]="5.10.0"
+            cache.ensure(now+timedelta(days=1))
+            await cache.task
+            self.assertEqual(cache.claim(installed),{"mako":"5.10.0"})
+            remote.update(opti="0.9.7",mako="5.11.0")
+            cache.ensure(now+timedelta(days=2))
+            await cache.task
+            self.assertEqual(cache.claim(installed),remote)

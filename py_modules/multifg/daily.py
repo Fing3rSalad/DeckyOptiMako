@@ -32,6 +32,8 @@ class Daily:
     def __init__(self, path: Path):
         self.path = path
         self.task = None
+        self.keys = ()
+        self.notified = {}
         self.stamp = ""
         self.latest = {}
         try:
@@ -39,6 +41,7 @@ class Daily:
             stamp = datetime.fromisoformat(data["checked"])
             self.latest = {k:v for k,v in data["latest"].items() if k in releases.SOURCES and number(v)}
             self.stamp = stamp.isoformat(timespec="minutes")
+            self.notified = {k:v for k,v in data.get("notified",{}).items() if k in releases.SOURCES and number(v)}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
 
@@ -46,7 +49,7 @@ class Daily:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(dict(checked=self.stamp,latest=self.latest)))
+            tmp.write_text(json.dumps(dict(checked=self.stamp,latest=self.latest,notified=self.notified)))
             tmp.replace(self.path)
         except OSError:
             log.exception("Enregistrement de la vérification quotidienne")
@@ -59,7 +62,18 @@ class Daily:
         if self.running() or self.stamp[:10] == now.date().isoformat():
             return
         self.stamp = now.isoformat(timespec="minutes")
-        self.latest = {}
+        self.start(tuple(releases.SOURCES))
+
+    def manual(self, key):
+        if self.running() or key not in releases.SOURCES:
+            return False
+        self.start((key,))
+        return True
+
+    def start(self, keys):
+        self.keys = keys
+        for key in keys:
+            self.latest.pop(key, None)
         # Reserve today's attempt before network I/O, even if Decky restarts.
         self.save()
         self.task = asyncio.create_task(self.check())
@@ -73,9 +87,19 @@ class Daily:
                     self.save()
             except Exception:
                 log.exception("Vérification indisponible pour %s",key)
-        await asyncio.gather(*(fetch(key) for key in releases.SOURCES))
+        await asyncio.gather(*(fetch(key) for key in self.keys))
 
     def status(self, installed):
         checking = self.running()
+        actions = {k:action(v,self.latest.get(k),checking and k in self.keys) for k,v in installed.items()}
+        alerts = {k:self.latest[k] for k,a in actions.items()
+                  if a == "update" and number(self.latest[k]) != number(self.notified.get(k))}
         return dict(latest=self.latest.copy(), checking=checking, checked=self.stamp,
-                    actions={k:action(v,self.latest.get(k),checking) for k,v in installed.items()})
+                    actions=actions, alerts=alerts)
+
+    def claim(self, installed):
+        alerts = self.status(installed)["alerts"]
+        if alerts:
+            self.notified.update(alerts)
+            self.save()
+        return alerts
