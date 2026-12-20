@@ -1,0 +1,127 @@
+"""Retrait ciblé des fichiers produits au premier lancement, sans parcourir les mods."""
+import shutil
+import tempfile
+from pathlib import Path
+
+from . import fsr4lite as amd, reframework as ref
+
+LOG = "re2_framework_log.txt"
+TEXT = {
+    LOG: (b"[REFramework]",),
+    "re2_framework_log.prev.txt": (b"[REFramework]",),
+    "ref_ui.ini": (b"[Window][REFramework",),
+    "reframework_accessed_files.txt": (b"[LooseFileLoader]",),
+    "reframework_loose_files.txt": (b"[LooseFileLoader2]",),
+    ref.CONFIG: (b"REFrameworkConfig_MenuOpen=", b"REFrameworkConfig_MenuKey_V2="),
+}
+OPTI = ("OptiScaler.log","fakenvapi.log")
+DIRS = ("reframework/autorun","reframework/plugins","reframework/fonts","reframework",
+        "_storage_/D3D12","_storage_")
+NATIVE = ("amd_ags_x64.dll","CrashReportDll.dll","nvngx_dlss.dll","D3D12/D3D12Core.dll","steam_api64.dll")
+# Rise can expose this DLL only while running. Pinned to the observed temporary copy.
+RISE_STEAM = "0f16cef53bba8ce21056ecb49aa254eb407759a7ab1095452730695d7d8199a4"
+
+
+def safe(folder, name):
+    rel = Path(name)
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        return False
+    path = folder
+    for part in rel.parts:
+        path = path/part
+        if path.is_symlink():
+            return False
+    return True
+
+
+def regular(folder, name):
+    if not safe(folder,name):
+        return False
+    path = folder/name
+    return path.is_file() and path.stat().st_nlink==1
+
+
+def snapshot(folder, hooks):
+    names = [*TEXT,*OPTI,*DIRS]
+    names.extend("_storage_/"+n for n in (*hooks,"dinput8.dll","ReShade64.dll",*NATIVE))
+    return sorted(n for n in names if not safe(folder,n) or (folder/n).exists())
+
+
+def header(path):
+    with path.open("rb") as f:
+        return f.read(65536)
+
+
+def plan(folder, old, hooks):
+    # Old manifests cannot establish ownership of runtime files.
+    if "preexisting" not in old:
+        return [], []
+    protected = set(old["preexisting"])
+    def eligible(name):
+        return name not in protected and regular(folder,name)
+
+    files = []
+    for name in OPTI:
+        if eligible(name) and name[:-4].lower().encode() in header(folder/name).lower():
+            files.append(name)
+    info = old.get("reframework")
+    if not info:
+        return files, []
+    for name, markers in TEXT.items():
+        if name==ref.CONFIG and not info.get("config"):
+            continue
+        if eligible(name):
+            data = header(folder/name)
+            if all(marker in data for marker in markers):
+                files.append(name)
+    log = header(folder/LOG).lower() if LOG in files else b""
+    copies = {ref.filename(info["mode"]):[info["sha"]]}
+    for hook in hooks:
+        copies[hook] = list(old.get("proxies",{}).get(hook,[]))
+        if hook==old.get("hook","dxgi.dll"):
+            copies[hook].append(old["proxy"])
+    for name, hashes in copies.items():
+        rel = "_storage_/"+name
+        if hashes and eligible(rel) and amd.sha256_file(folder/rel) in hashes:
+            files.append(rel)
+    for name in NATIVE:
+        rel = "_storage_/"+name
+        marker = (b"copying d3d12core.dll" if name=="D3D12/D3D12Core.dll"
+                  else b"copying dll file: "+name.lower().encode())
+        if not eligible(rel) or marker not in log:
+            continue
+        digest = amd.sha256_file(folder/rel)
+        if ((regular(folder,name) and digest==amd.sha256_file(folder/name)) or
+                (info["mode"]=="rise" and name=="steam_api64.dll" and digest==RISE_STEAM)):
+            files.append(rel)
+    dirs = [n for n in DIRS if n not in protected and safe(folder,n)]
+    return files, dirs
+
+
+def archive(folder, names, cache, app):
+    """Keep generated settings and diagnostics outside the game before removal."""
+    if not names:
+        return None
+    base = cache/"recovery"
+    base.mkdir(parents=True,exist_ok=True)
+    tag = str(app) if str(app).isdigit() else "game"
+    dest = Path(tempfile.mkdtemp(prefix=tag+"-",dir=base))
+    for name in names:
+        if not regular(folder,name):
+            raise ValueError(f"Fichier inattendu ({name}).")
+        target = dest/name
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(folder/name,target)
+        if amd.sha256_file(target)!=amd.sha256_file(folder/name):
+            raise ValueError(f"Sauvegarde impossible ({name}).")
+    return dest
+
+
+def prune(folder, dirs):
+    # rmdir cannot remove any content, including new files created after planning.
+    for name in dirs:
+        try:
+            if safe(folder,name):
+                (folder/name).rmdir()
+        except OSError:
+            pass

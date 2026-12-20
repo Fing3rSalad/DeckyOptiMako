@@ -94,6 +94,91 @@ class RefTests(unittest.TestCase):
         self.assertFalse((self.root/"ReShade64.dll").exists())
 
 
+    def runtime(self):
+        cache=self.root/"_storage_"
+        cache.mkdir(exist_ok=True)
+        for name in ("d3d12.dll","ReShade64.dll"):
+            (cache/name).write_bytes((self.root/name).read_bytes())
+        for name in ("plugins","autorun","fonts"):
+            (self.root/"reframework"/name).mkdir(parents=True,exist_ok=True)
+        (self.root/"re2_framework_log.txt").write_text("[REFramework] Copying DLL file: nvngx_dlss.dll")
+        (self.root/"ref_ui.ini").write_text("[Window][REFramework [version]]")
+        (self.root/ref.CONFIG).write_text("REFrameworkConfig_MenuOpen=false\nREFrameworkConfig_MenuKey_V2=45")
+        for parent in (self.root,cache):
+            (parent/"nvngx_dlss.dll").write_bytes(b"native")
+        return cache
+
+    def test_runtime_cleanup(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()),["MonsterHunterRise.exe","nvngx_dlss.dll"])
+        self.assertEqual(len(list((self.bundle.parent/"recovery").glob("*/re2_fw_config.txt"))),1)
+
+    def test_personal_mods(self):
+        (self.root/"ref_ui.ini").write_text("my settings")
+        old=self.deploy()
+        cache=self.runtime()
+        (cache/"ReShade64.dll").write_bytes(b"personal")
+        mod=self.root/"reframework/autorun/custom.lua"
+        mod.write_bytes(b"mine")
+        self.deploy(old,False)
+        self.assertTrue((self.root/"ref_ui.ini").exists())
+        self.assertEqual(mod.read_bytes(),b"mine")
+        self.assertEqual((cache/"ReShade64.dll").read_bytes(),b"personal")
+        self.assertFalse((cache/"d3d12.dll").exists())
+
+    def test_preexisting_storage(self):
+        cache=self.root/"_storage_"
+        cache.mkdir()
+        (cache/"d3d12.dll").write_bytes(b"proxy")
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        self.assertEqual((cache/"d3d12.dll").read_bytes(),b"proxy")
+
+    def test_runtime_failure_rolls_back(self):
+        old=self.deploy()
+        self.runtime()
+        def fail(info):
+            raise OSError("disk full")
+        def snapshot():
+            return {p.relative_to(self.root):p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        before=snapshot()
+        with self.assertRaises(OSError):
+            games.deploy(self.game,self.bundle,old,False,commit=fail)
+        self.assertEqual(snapshot(),before)
+
+    def test_legacy_manifest_keeps_unattributed_files(self):
+        old=self.deploy()
+        old.pop("preexisting")
+        self.runtime()
+        self.deploy(old,False)
+        self.assertTrue((self.root/"ref_ui.ini").is_file())
+
+    def test_personal_ini_backed_up_outside_game(self):
+        old=self.deploy()
+        (self.root/"OptiScaler.ini").write_bytes(b"custom ini")
+        (self.root/"OptiScaler/fakenvapi.log").write_bytes(b"log")
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        self.assertEqual((backup/"OptiScaler.ini").read_bytes(),b"custom ini")
+        self.assertEqual((backup/"OptiScaler/fakenvapi.log").read_bytes(),b"log")
+        self.assertEqual([p.name for p in self.root.iterdir()],["MonsterHunterRise.exe"])
+
+    def test_no_follow(self):
+        old=self.deploy()
+        outside=self.bundle.parent/"external"
+        outside.mkdir()
+        (outside/"d3d12.dll").write_bytes(b"proxy")
+        try:
+            (self.root/"_storage_").symlink_to(outside,target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        self.deploy(old,False)
+        self.assertTrue((outside/"d3d12.dll").exists())
+
+
 class ProtonTests(unittest.TestCase):
     def test_proton_drive(self):
         from multifg.target import Target

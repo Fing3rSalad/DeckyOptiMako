@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from . import fsr4lite as amd, reframework as ref
+from . import cleanup, fsr4lite as amd, reframework as ref
 from .target import Target
 from .releases import enable_dx11
 
@@ -227,6 +227,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
     previous = old.get("hook","dxgi.dll") if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
+    dirs, archive = [], []
     old_files = (previous,) + SUPPORT if old else ()
     new_files = (hook,) + SUPPORT
     root = Path(game["install_path"]).resolve()
@@ -267,7 +268,9 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                     old = {**old, "ini": amd.sha256_file(ini)}
                 if hook != previous:
                     proxy.rename(folder/hook)
-                    old = {**old, "hook":hook}
+                    proxies = dict(old.get("proxies",{}))
+                    proxies[previous] = sorted(set(proxies.get(previous,[])+[old["proxy"]]))
+                    old = {**old, "hook":hook, "proxies":proxies}
                 try:
                     if commit:
                         commit(old)
@@ -278,28 +281,47 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
             return old
         hashes = old.get("hashes",{})
         same_bundle = (bundle/"version").is_file() and (bundle/"version").read_text().strip()==old["version"]
+        owned, subdirs = [], []
+        listed = {n.replace("\\","/") for n in old["files"]}
         for path in support.rglob("*"):
-            if path.is_file() and not path.is_symlink() and path.parent == support and path.name.lower() in (
-                    "fakenvapi.log", "optiscaler.log"):
+            rel = path.relative_to(support).as_posix()
+            name = "OptiScaler/"+rel
+            known = rel in listed
+            if not path.is_symlink() and path.is_dir() and any(
+                    n.startswith(rel+"/") for n in listed):
+                subdirs.append(name)
                 continue
-            rel = str(path.relative_to(support))
-            if (path.is_symlink() or (path.is_dir() and not any(n.startswith(rel+"/") for n in old["files"]))
-                    or (not path.is_dir() and (not path.is_file() or rel not in old["files"]))):
-                raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
-            if path.is_file():
-                expected = hashes.get(rel)
-                source = bundle/"OptiScaler"/rel
-                if not expected and same_bundle and source.is_file():
-                    expected = amd.sha256_file(source)
-                if expected and amd.sha256_file(path)!=expected:
+            log = rel.lower() in ("fakenvapi.log","optiscaler.log")
+            if not cleanup.regular(folder,name) or not (known or log):
+                if enable:
+                    raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
+                continue
+            expected = hashes.get(rel) or hashes.get(rel.replace("/","\\"))
+            source = bundle/"OptiScaler"/rel
+            if not expected and same_bundle and source.is_file():
+                expected = amd.sha256_file(source)
+            if expected and amd.sha256_file(path)!=expected:
+                if rel.lower().endswith(".ini"):
+                    archive.append(name)
+                else:
                     raise ValueError(f"{rel} a été modifié. Déplace-le avant de continuer.")
+            if not expected and not log and rel not in (".optimako-owned",".legion-owned"):
+                raise ValueError(f"Origine de {rel} inconnue. Vérifie le dossier OptiScaler.")
+            if log:
+                archive.append(name)
+            owned.append(name)
+        if not enable:
+            # Move only listed files. A user's mod may share this folder.
+            old_files = tuple(n for n in old_files if n!="OptiScaler")+tuple(owned)
+            dirs = sorted(subdirs,key=lambda name:name.count("/"),reverse=True)+["OptiScaler"]
         if (folder / "OptiScaler.ini").is_file():
-            backup = folder / "OptiScaler.ini.optimako.bak"
             if amd.sha256_file(folder / "OptiScaler.ini") != old["ini"]:
-                if backup.is_symlink() or (backup.exists() and (not backup.is_file() or amd.sha256_file(backup)!=amd.sha256_file(folder / "OptiScaler.ini"))):
-                    raise ValueError("Déplace la sauvegarde OptiScaler.ini.optimako.bak avant de continuer.")
-                if not backup.exists():
-                    atomic_write(backup,(folder/"OptiScaler.ini").read_bytes())
+                archive.append("OptiScaler.ini")
+        if not enable:
+            extra, empty = cleanup.plan(folder,old,HOOKS)
+            dirs.extend(empty)
+            archive.extend(extra)
+            old_files += tuple(n for n in extra if n not in old_files)
     else:
         folder, exe = target._guess_patch_target(game)
         folder = folder.resolve()
@@ -326,20 +348,38 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                 new_files += (ref.filename(mode),)
                 if ref_info.get("config"):
                     new_files += (ref.CONFIG,)
-            info = dict(folder=str(folder),files=[str(p.relative_to(staged/"OptiScaler"))
+            info = dict(folder=str(folder),files=[p.relative_to(staged/"OptiScaler").as_posix()
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
             info["hashes"] = {n:amd.sha256_file(staged/"OptiScaler"/n) for n in info["files"]}
+            if old:
+                if "preexisting" in old:
+                    info["preexisting"] = old["preexisting"]
+                if mode:
+                    proxies = dict(old.get("proxies",{}))
+                    proxies[previous] = sorted(set(proxies.get(previous,[])+[old["proxy"]]))
+                    info["proxies"] = proxies
+            else:
+                info["preexisting"] = cleanup.snapshot(folder,HOOKS)
             if ref_info:
+                prior = (old or {}).get("reframework") or {}
+                if "config" not in ref_info and prior.get("config"):
+                    ref_info["config"] = prior["config"]
                 info["reframework"] = ref_info
+        backup = cleanup.archive(folder,archive,bundle.parent,game.get("appid"))
         # Downloads and copying can take long enough for Steam to start the game.
         if target._is_game_running(game):
             raise ValueError("Le jeu a démarré. Installation annulée.")
+        if backup:
+            for n in archive:
+                if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=amd.sha256_file(backup/n):
+                    raise ValueError(f"{n} a changé. Réessaie une fois le jeu fermé.")
         moved, created = [], []
         try:
             for n in old_files:
                 if (folder/n).exists():
+                    (work/n).parent.mkdir(parents=True,exist_ok=True)
                     (folder/n).rename(work/n)
                     moved.append(n)
             if enable:
@@ -356,4 +396,5 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
             for n in moved:
                 (work/n).rename(folder/n)
             raise
+    cleanup.prune(folder,dirs)
     return info if enable else None

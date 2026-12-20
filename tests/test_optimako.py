@@ -121,10 +121,12 @@ class OptiMakoTests(unittest.TestCase):
             self.assertEqual(log.read_text(),"runtime")
             extra=root/"OptiScaler/other-mod.dll"
             extra.write_text("preserve")
-            with self.assertRaises(ValueError):
-                games.deploy(game,bundle,info,False)
-            self.assertTrue(extra.exists())
+            games.deploy(game,bundle,info,False)
+            self.assertEqual(extra.read_text(),"preserve")
+            self.assertFalse(proxy.exists())
             extra.unlink()
+            extra.parent.rmdir()
+            info=games.deploy(game,bundle,None,True)
             (bundle/"dxgi.dll").write_text("v2")
             info=games.deploy(game,bundle,info,True)
             self.assertEqual(proxy.read_text(),"v2")
