@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
   DialogButton,
   DialogHeader,
@@ -18,6 +18,7 @@ type Props = {
   disabled?: boolean;
   onChange?(o: SingleDropdownOption): void;
   menuLabel?: string;
+  onDialog?(open:boolean):void;
   strDefaultLabel?: string;
 };
 
@@ -37,6 +38,7 @@ export function PickerModal({
   options,
   selected,
   onPick,
+  onDialog,
   closeModal,
 }: {
   title: ReactNode;
@@ -44,7 +46,12 @@ export function PickerModal({
   selected: unknown;
   onPick(o: SingleDropdownOption): void;
   closeModal?(): void;
+  onDialog?(open:boolean):void;
 }) {
+  useEffect(()=>{
+    onDialog?.(true);
+    return ()=>onDialog?.(false);
+  },[onDialog]);
   return (
     <ModalRoot onCancel={closeModal} closeModal={closeModal}>
       <DialogHeader>{title}</DialogHeader>
@@ -91,19 +98,23 @@ export function BelowDropdown({
   disabled,
   onChange,
   menuLabel,
+  onDialog,
   strDefaultLabel,
 }: Props) {
   const options = flat(rgOptions);
   const current = options.find((o) => o.data === selectedOption);
-  const open = () =>
+  const open = () => {
+    onDialog?.(true);
     showModal(
       <PickerModal
+        onDialog={onDialog}
         title={menuLabel ?? label}
         options={options}
         selected={selectedOption}
         onPick={(o) => onChange?.(o)}
       />,
     );
+  };
   return (
     <Field
       label={label}

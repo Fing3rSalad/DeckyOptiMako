@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
@@ -81,7 +81,18 @@ function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [games,setGames] = useState<Game[]>([]);
   const [ready,setReady] = useState(false);
-  const visible = useQuickAccessVisible();
+  // Steam hides the QAM while a Steam dialog is open. Keep the current
+  // profile until the dialog has handed focus back to the panel.
+  const qamVisible = useQuickAccessVisible();
+  const [dialog,setDialog]=useState(false);
+  const closeTimer=useRef<ReturnType<typeof setTimeout>>();
+  const onDialog=useCallback((open:boolean)=>{
+    clearTimeout(closeTimer.current);
+    if(open) setDialog(true);
+    else closeTimer.current=setTimeout(()=>setDialog(false),600);
+  },[]);
+  useEffect(()=>()=>clearTimeout(closeTimer.current),[]);
+  const visible=qamVisible || dialog;
   const [picked,pick] = useState<string|null>(null);
   const [baseline,remember]=useState<LiveProfile>();
   const [saving,setSaving]=useState(false);
@@ -115,11 +126,12 @@ function Content(){
     return ()=>{active=false};
   },[visible]);
   useEffect(()=>{
+    if(!visible) return;
     const poll=()=>status().then(refresh).catch(error);
     poll();
     const timer=setInterval(poll,2500);
     return ()=>clearInterval(timer);
-  },[]);
+  },[visible]);
   useEffect(()=>{
     let active=true;
     set(undefined); remember(undefined); setSaving(false); say("");
@@ -158,7 +170,8 @@ function Content(){
     }
   }
   function chooseGame(){
-    showModal(<PickerModal title="Choisir un jeu" selected={null}
+    onDialog(true);
+    showModal(<PickerModal onDialog={onDialog} title="Choisir un jeu" selected={null}
       options={games.map(g=>({data:g.id,label:g.name+(g.shortcut?" · Hors Steam":"")}))}
       onPick={o=>pick(String(o.data))}/>);
   }
@@ -213,7 +226,7 @@ function Content(){
           {profile.settings.adaptive && <Row><SliderField label="Cible après génération"
             min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
             disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
-          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
+          <Row><Picker onDialog={onDialog} label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
           <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
             min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
@@ -255,5 +268,5 @@ function Content(){
 }
 export default definePlugin(()=>({
   name:"Legion FrameGen",titleView:<div className={staticClasses.Title}>Legion FrameGen</div>,
-  content:<Content/>,icon:<LuGalleryHorizontalEnd/>
+  alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));
