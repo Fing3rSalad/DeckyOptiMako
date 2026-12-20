@@ -166,6 +166,44 @@ class RefTests(unittest.TestCase):
         self.assertEqual((backup/"OptiScaler/fakenvapi.log").read_bytes(),b"log")
         self.assertEqual([p.name for p in self.root.iterdir()],["MonsterHunterRise.exe"])
 
+    def test_rotate_only_same_game_after_success(self):
+        base=self.bundle.parent/"recovery"
+        for name in ("1446780-abcdefgh","14467801-abcdefgh","1446780-personal"):
+            (base/name).mkdir(parents=True)
+            (base/name/"OptiScaler.ini").write_text("old")
+        (base/"1446780-abcdefgh/re2_framework_log.txt").write_text("[REFramework] loaded")
+        for value in ("one","two"):
+            old=self.deploy()
+            self.runtime()
+            (self.root/"OptiScaler.ini").write_text(value)
+            self.deploy(old,False)
+            self.assertTrue((base/"14467801-abcdefgh").exists())
+            self.assertTrue((base/"1446780-personal").exists())
+            current=[p for p in base.iterdir() if p.name not in ("14467801-abcdefgh","1446780-personal")]
+            self.assertEqual(len(current),1)
+            self.assertEqual((current[0]/"OptiScaler.ini").read_text(),value)
+
+    def test_failed_or_empty_backup_keeps_last(self):
+        base=self.bundle.parent/"recovery"
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        last=next(base.iterdir())
+        old=self.deploy()
+        self.deploy(old,False)
+        self.assertEqual(list(base.iterdir()),[last])
+        old=self.deploy()
+        self.runtime()
+        with patch.object(games.cleanup.shutil,"copy2",side_effect=OSError("disk full")),self.assertRaises(OSError):
+            self.deploy(old,False)
+        self.assertEqual(list(base.iterdir()),[last])
+        def fail(info):
+            raise OSError("manifest")
+        with self.assertRaises(OSError):
+            games.deploy(self.game,self.bundle,old,False,commit=fail)
+        self.assertEqual(list(base.iterdir()),[last])
+        self.assertTrue((last/"re2_fw_config.txt").exists())
+
     def test_no_follow(self):
         old=self.deploy()
         outside=self.bundle.parent/"external"

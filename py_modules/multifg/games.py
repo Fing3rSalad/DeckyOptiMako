@@ -367,34 +367,34 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                 if "config" not in ref_info and prior.get("config"):
                     ref_info["config"] = prior["config"]
                 info["reframework"] = ref_info
-        backup = cleanup.archive(folder,archive,bundle.parent,game.get("appid"))
-        # Downloads and copying can take long enough for Steam to start the game.
-        if target._is_game_running(game):
-            raise ValueError("Le jeu a démarré. Installation annulée.")
-        if backup:
-            for n in archive:
-                if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=amd.sha256_file(backup/n):
-                    raise ValueError(f"{n} a changé. Réessaie une fois le jeu fermé.")
-        moved, created = [], []
-        try:
-            for n in old_files:
-                if (folder/n).exists():
-                    (work/n).parent.mkdir(parents=True,exist_ok=True)
-                    (folder/n).rename(work/n)
-                    moved.append(n)
-            if enable:
-                for n in new_files:
-                    if (folder/n).exists() or (folder/n).is_symlink():
-                        raise ValueError(f"{n} existe déjà. Installation annulée.")
-                    (staged/n).rename(folder/n)
-                    created.append(n)
-            if commit:
-                commit(info if enable else None)
-        except Exception:
-            for n in created:
-                (folder/n).rename(staged/n)
-            for n in moved:
-                (work/n).rename(folder/n)
-            raise
+        with cleanup.archive(folder,archive,bundle.parent,game.get("appid")) as backup:
+            # Downloads and copying can take long enough for Steam to start the game.
+            if target._is_game_running(game):
+                raise ValueError("Le jeu a démarré. Installation annulée.")
+            if backup:
+                for n in archive:
+                    if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=amd.sha256_file(backup/n):
+                        raise ValueError(f"{n} a changé. Réessaie une fois le jeu fermé.")
+            moved, created = [], []
+            try:
+                for n in old_files:
+                    if (folder/n).exists():
+                        (work/n).parent.mkdir(parents=True,exist_ok=True)
+                        (folder/n).rename(work/n)
+                        moved.append(n)
+                if enable:
+                    for n in new_files:
+                        if (folder/n).exists() or (folder/n).is_symlink():
+                            raise ValueError(f"{n} existe déjà. Installation annulée.")
+                        (staged/n).rename(folder/n)
+                        created.append(n)
+                if commit:
+                    commit(info if enable else None)
+            except Exception:
+                for n in created:
+                    (folder/n).rename(staged/n)
+                for n in moved:
+                    (work/n).rename(folder/n)
+                raise
     cleanup.prune(folder,dirs)
     return info if enable else None

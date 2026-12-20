@@ -1,5 +1,8 @@
 """Retrait ciblé des fichiers produits au premier lancement, sans parcourir les mods."""
+import logging
+import re
 import shutil
+from contextlib import contextmanager
 import tempfile
 from pathlib import Path
 
@@ -98,23 +101,74 @@ def plan(folder, old, hooks):
     return files, dirs
 
 
+MARKER = ".optimako-recovery"
+
+
+def _owned_archive(path, tag):
+    marker = path/MARKER
+    if marker.is_symlink() or marker.exists():
+        return regular(path,MARKER) and marker.stat().st_size<=10 and marker.read_bytes()==tag.encode()
+    for name, markers in TEXT.items():
+        if regular(path,name):
+            data = header(path/name)
+            if all(m in data for m in markers):
+                return True
+    for name in (*OPTI,"OptiScaler.ini","OptiScaler/fakenvapi.log","OptiScaler/OptiScaler.log"):
+        if regular(path,name):
+            data = header(path/name).lower()
+            if b"optiscaler" in data or b"fakenvapi" in data or b"dx12upscaler=" in data:
+                return True
+    return False
+
+
+def _discard(path):
+    try:
+        if not path.is_symlink() and path.is_dir() and not path.is_mount():
+            shutil.rmtree(path)
+    except OSError:
+        # The game operation has already completed. Retry on the next rotation.
+        logging.getLogger(__name__).exception("Nettoyage de la sauvegarde %s",path)
+
+
+@contextmanager
 def archive(folder, names, cache, app):
-    """Keep generated settings and diagnostics outside the game before removal."""
+    """Retire the preceding backup only after the caller commits successfully."""
     if not names:
-        return None
+        yield None
+        return
     base = cache/"recovery"
+    if base.is_symlink():
+        raise ValueError("Lien inattendu dans le dossier de sauvegarde.")
     base.mkdir(parents=True,exist_ok=True)
-    tag = str(app) if str(app).isdigit() else "game"
-    dest = Path(tempfile.mkdtemp(prefix=tag+"-",dir=base))
-    for name in names:
-        if not regular(folder,name):
-            raise ValueError(f"Fichier inattendu ({name}).")
-        target = dest/name
-        target.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(folder/name,target)
-        if amd.sha256_file(target)!=amd.sha256_file(folder/name):
-            raise ValueError(f"Sauvegarde impossible ({name}).")
-    return dest
+    tag = str(app) if re.fullmatch(r"[0-9]{1,10}",str(app)) else None
+    previous = []
+    if tag:
+        for path in base.iterdir():
+            if (not re.fullmatch(tag+r"-[a-z0-9_]{8}",path.name)
+                    or path.is_symlink() or not path.is_dir()):
+                continue
+            # 0.1.23 had no marker. Require a recognizable generated file.
+            if _owned_archive(path,tag):
+                previous.append(path)
+    dest = Path(tempfile.mkdtemp(prefix=(tag or "game")+"-",dir=base))
+    try:
+        for name in names:
+            if not regular(folder,name):
+                raise ValueError(f"Fichier inattendu ({name}).")
+            target = dest/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(folder/name,target)
+            if amd.sha256_file(target)!=amd.sha256_file(folder/name):
+                raise ValueError(f"Sauvegarde impossible ({name}).")
+        if tag:
+            (dest/MARKER).write_text(tag)
+        yield dest
+    except BaseException:
+        _discard(dest)
+        raise
+    else:
+        for path in previous:
+            _discard(path)
 
 
 def prune(folder, dirs):
