@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Router } from "@decky/ui";
 
-const POLL_MS = 350;
 const LIBRARY_APP = /^\/library\/app\/(\d+)\/?$/;
 
 export type GameSource = "running" | "library" | "picked";
@@ -9,13 +8,17 @@ export type GameSource = "running" | "library" | "picked";
 export type SelectedGame = { appid: string; name?: string; source: GameSource } | null;
 
 // The game page open in Steam's library, read from the main window's router history.
-function libraryAppId(): string | null {
+function steamHistory() {
   const router = Router as unknown as {
     WindowStore?: {
-      GamepadUIMainWindowInstance?: { m_history?: { location?: { pathname?: string } } };
+      GamepadUIMainWindowInstance?: { m_history?: { location?: { pathname?: string }; listen?(fn:()=>void):()=>void } };
     };
   };
-  const path = router.WindowStore?.GamepadUIMainWindowInstance?.m_history?.location?.pathname ?? "";
+  return router.WindowStore?.GamepadUIMainWindowInstance?.m_history;
+}
+
+function libraryAppId(): string | null {
+  const path = steamHistory()?.location?.pathname ?? "";
   const match = LIBRARY_APP.exec(path);
   return match ? match[1] : null;
 }
@@ -24,10 +27,14 @@ function libraryAppId(): string | null {
  * The game the panel is about: the running game first, then the game page open in the library,
  * then whatever the user picked from the list.
  */
-export function useSelectedGame(picked: string | null): SelectedGame {
+export function useSelectedGame(picked: string | null, visible:boolean): SelectedGame {
   const [detected, setDetected] = useState<SelectedGame>(null);
 
   useEffect(() => {
+    if(!visible){
+      setDetected(null);
+      return;
+    }
     const check = () => {
       const running = Router.MainRunningApp;
       let next: SelectedGame = null;
@@ -42,9 +49,19 @@ export function useSelectedGame(picked: string | null): SelectedGame {
       );
     };
     check();
-    const id = setInterval(check, POLL_MS);
-    return () => clearInterval(id);
-  }, []);
+    const stop = steamHistory()?.listen?.(check);
+    // Steam updates MainRunningApp shortly after the game lifetime event.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sub = SteamClient.GameSessions?.RegisterForAppLifetimeNotifications?.(()=>{
+      clearTimeout(timer);
+      timer=setTimeout(check,350);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      sub?.unregister();
+    };
+  }, [visible]);
 
   if (detected) return detected;
   return picked ? { appid: picked, source: "picked" } : null;

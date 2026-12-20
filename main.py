@@ -18,6 +18,8 @@ def records(app=None):
     result = [g for g in steam_library.installed_games(HOME,app) if g["install_found"]]
     for g in result:
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""))
+    if app is not None and result:
+        return {app:result[0]}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
         if app is None or key == app:
@@ -112,12 +114,19 @@ async def perform(kind):
 
 
 class Plugin:
-    async def library(self):
-        items = await asyncio.to_thread(records)
+    async def library(self, app:str=""):
+        if app and not re.fullmatch(r"[0-9]{1,10}",app):
+            return []
+        items = await asyncio.to_thread(records,app or None)
         return sorted([dict(id=i,name=g["name"],native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
-    async def status(self):
-        if not JOB["busy"]:
+    async def status(self, wait:bool=False):
+        if wait:
+            # Await the existing operation once, without starting a second check.
+            task = getattr(self,"job",None) if JOB["busy"] else DAILY.task
+            if task and not task.done():
+                await asyncio.shield(task)
+        elif not JOB["busy"]:
             DAILY.ensure()
         installed = versions()
         return dict(**JOB, installed=installed, **DAILY.status(installed))

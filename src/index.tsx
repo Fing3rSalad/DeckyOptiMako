@@ -14,13 +14,13 @@ type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
 type Profile = { hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
 type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
-const library = callable<[],Game[]>("library");
-const readStatus = callable<[],Status>("status");
+const library = callable<[string],Game[]>("library");
+const readStatus = callable<[boolean],Status>("status");
 const checkComponent = callable<[Part],boolean>("check_component");
 const claimUpdates = callable<[],Status["alerts"]>("claim_updates");
 
-async function status(){
-  const state=await readStatus();
+async function status(wait=false){
+  const state=await readStatus(wait);
   if(Object.keys(state.alerts ?? {}).length){
     const alerts=await claimUpdates();
     const names=(Object.keys(alerts) as Part[]).map(k=>parts[k]+" "+alerts[k]);
@@ -95,6 +95,28 @@ function store<T>(initial:T){
     used:()=>listeners.size>0
   };
 }
+// One request per opening, shared by Decky and Quick Tab. No idle timers.
+const viewed=store(false);
+const components=store<Status|undefined>(undefined);
+let reading:Promise<void>|undefined;
+function loadComponents(){
+  if(!reading) reading=(async()=>{
+    const initial=await status();
+    components.write(initial);
+    if(initial.busy || initial.checking) components.write(await status(true));
+  })().finally(()=>{reading=undefined});
+  return reading;
+}
+const entries=new Map<string,Promise<Game[]>>();
+function lookup(id:string){
+  let pending=entries.get(id);
+  if(!pending){
+    pending=library(id);
+    entries.set(id,pending);
+    pending.catch(()=>{if(entries.get(id)===pending) entries.delete(id)});
+  }
+  return pending;
+}
 const picker=store<string|null>(null);
 const pick=picker.write;
 const dialog=store(false);
@@ -168,15 +190,32 @@ function usePanel(id:string,native:boolean,running:boolean){
 
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
-  const [games,setGames] = useState<Game[]>([]);
-  const [ready,setReady] = useState(false);
+  const [record,setRecord]=useState<Game>();
+  const [listing,setListing]=useState(false);
   // Steam hides the QAM while a Steam dialog is open. Keep the current
   // profile until the dialog has handed focus back to the panel.
   const qamVisible = useQuickAccessVisible();
   const modalOpen=useSyncExternalStore(dialog.subscribe,dialog.read);
-  const visible=qamVisible || modalOpen;
+  const shown=qamVisible || modalOpen;
+  const opened=useSyncExternalStore(viewed.subscribe,viewed.read);
+  const visible=shown && opened;
+  useEffect(()=>{
+    if(!shown){
+      viewed.write(false);
+      entries.clear();
+      return;
+    }
+    if(opened || !ref.current) return;
+    const Observer=ref.current.ownerDocument.defaultView?.IntersectionObserver;
+    if(!Observer){viewed.write(true);return}
+    const observer=new Observer(items=>{
+      if(items.some(i=>i.isIntersecting)) viewed.write(true);
+    });
+    observer.observe(ref.current);
+    return ()=>observer.disconnect();
+  },[shown,opened,ref]);
   const picked=useSyncExternalStore(picker.subscribe,picker.read);
-  const selected = useSelectedGame(picked);
+  const selected = useSelectedGame(picked,visible);
   useEffect(()=>{
     try { localStorage.removeItem(PICKED); } catch { /* Older selection ignored */ }
   },[]);
@@ -186,42 +225,52 @@ function Content(){
   useEffect(()=>{
     if(selected?.source==="running" || selected?.source==="library") pick(null);
   },[selected?.source]);
-  const id = !visible || !ready || (selected?.source==="picked" && !games.some(g=>g.id===picked)) ? undefined : selected?.appid;
-  const running = selected?.source === "running";
-  const selectedRecord=games.find(g=>g.id===id);
-  const native=selectedRecord?.native ?? (Number(id)>=0x80000000 || (!!selected && !ready));
+  const app=visible ? selected?.appid : undefined;
+  const selectedRecord=record?.id===app ? record : undefined;
+  const id=selectedRecord?.id;
+  const running=selected?.source==="running";
+  const native=selectedRecord?.native ?? !!app;
   const {profile,baseline,saving,pending,msg,say,wait,edit,reset}=usePanel(id||"",native,running);
-  const [info,refresh] = useState<Status>();
+  const info=useSyncExternalStore(components.subscribe,components.read);
   const [open,expand] = useState(false);
   const busy = pending || !info || info.busy;
   const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
   useEffect(()=>{
-    if(!visible) return;
+    if(!app){setRecord(undefined);return}
     let active=true;
-    library().then(items=>{if(active){setGames(items);setReady(true)}}).catch(error);
+    lookup(app).then(items=>{
+      if(active) setRecord(items[0] ?? {id:app,name:"Jeu Steam "+app,native:Number(app)>=0x80000000,shortcut:false});
+    }).catch(error);
     return ()=>{active=false};
-  },[visible]);
+  },[app]);
   useEffect(()=>{
-    if(!visible) return;
-    const poll=()=>status().then(refresh).catch(error);
-    poll();
-    const timer=setInterval(poll,2500);
-    return ()=>clearInterval(timer);
+    if(visible) loadComponents().catch(error);
   },[visible]);
   async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
-    try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
+    try { await (checkOnly ? checkComponent(kind) : update(kind)); await loadComponents(); }
     catch { error(); } finally { wait(false); }
   }
   function changeMako(changes:Partial<Pick<Profile,"factor"|"mode">>, settings:Partial<Tuning>={}){
     if(!id || !profile?.mako || busy) return;
     edit(changes,settings,true);
   }
-  function chooseGame(){
-    onDialog(true);
-    showModal(<PickerModal onDialog={onDialog} title="Choisir un jeu" selected={null}
-      options={games.map(g=>({data:g.id,label:g.name+(g.shortcut?" · Hors Steam":"")}))}
-      onPick={o=>pick(String(o.data))}/>);
+  async function chooseGame(){
+    setListing(true);
+    try {
+      const games=await lookup("");
+      if(!viewed.read() || !ref.current?.isConnected) return;
+      onDialog(true);
+      showModal(<PickerModal onDialog={onDialog} title="Choisir un jeu" selected={null}
+        options={games.map(g=>({data:g.id,label:g.name+(g.shortcut?" · Hors Steam":"")}))}
+        onPick={o=>{
+          const chosen=games.find(g=>g.id===String(o.data));
+          if(chosen){
+            entries.set(chosen.id,Promise.resolve([chosen]));
+            pick(chosen.id);
+          }
+        }}/>);
+    } catch {onDialog(false);error()} finally {setListing(false)}
   }
   async function apply(){
     if(!id || !profile || running || busy || saving) return;
@@ -255,7 +304,7 @@ function Content(){
             {gameName || "Jeu Steam "+selected.appid}
           </strong>
         </span>}/></Row> :
-        <Row><ButtonItem layout="below" disabled={pending||!ready} onClick={chooseGame}>Choisir un jeu</ButtonItem></Row>}
+        <Row><ButtonItem layout="below" disabled={pending||listing} onClick={chooseGame}>{listing?"Chargement…":"Choisir un jeu"}</ButtonItem></Row>}
       {selected?.source==="picked" && <Row>
         <ButtonItem layout="below" disabled={pending} onClick={()=>pick(null)}>Fermer le profil</ButtonItem>
       </Row>}
@@ -321,6 +370,6 @@ function Content(){
 }
 export default definePlugin(()=>({
   name:"Legion FrameGen",titleView:<div className={staticClasses.Title}>Legion FrameGen</div>,
-  onDismount:()=>{clearTimeout(closeTimer);panels.clear()},
+  onDismount:()=>{clearTimeout(closeTimer);panels.clear();entries.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));

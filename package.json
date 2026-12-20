@@ -1,6 +1,6 @@
 {
   "name": "legion-framegen",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Legion Go 2",
   "type": "module",
   "scripts": {
