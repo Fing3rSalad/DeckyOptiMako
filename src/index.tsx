@@ -5,7 +5,7 @@ import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { PickerModal } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
 import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
-import { useTouchScroll } from "./touchScroll";
+import { scroller, useTouchScroll } from "./touchScroll";
 
 type Part = "opti" | "mako" | "ref";
 type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
@@ -226,6 +226,37 @@ function Content(){
   // Steam hides the QAM while a Steam dialog is open. Keep the current
   // profile until the dialog has handed focus back to the panel.
   const qamVisible = useQuickAccessVisible();
+  // Steam hides the QAM for the native dropdown. Keep this panel mounted,
+  // including its draft and expanded sections, until selection or cancel.
+  const [modeMenu,setModeMenu]=useState<{button:HTMLElement;area:HTMLElement;top:number}>();
+  function openMode(){
+    const button=ref.current?.querySelector<HTMLElement>('[role="combobox"]');
+    const area=scroller(button ?? null);
+    if(!button || !area) return;
+    onDialog(true);
+    setModeMenu({button,area,top:area.scrollTop});
+  }
+  useEffect(()=>{
+    if(!modeMenu) return;
+    const {button,area,top}=modeMenu;
+    const observer=new MutationObserver(finish);
+    function finish(){
+      if(button.getAttribute("aria-expanded")==="true") return;
+      observer.disconnect();
+      onDialog(false);
+      setModeMenu(undefined);
+      requestAnimationFrame(()=>{
+        if(!button.isConnected || !button.offsetWidth || button.getAttribute("aria-expanded")==="true") return;
+        button.focus({preventScroll:true});
+        area.scrollTop=top;
+      });
+    }
+    observer.observe(button,{attributes:true,attributeFilter:["aria-expanded"]});
+    return ()=>{
+      observer.disconnect();
+      if(button.getAttribute("aria-expanded")==="true") onDialog(false);
+    };
+  },[modeMenu]);
   const modalOpen=useSyncExternalStore(dialog.subscribe,dialog.read);
   const shown=qamVisible || modalOpen;
   const opened=useSyncExternalStore(viewed.subscribe,viewed.read);
@@ -435,7 +466,7 @@ function Content(){
           {profile.settings.adaptive && <Row><SliderField label="Cible FPS"
             min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
             disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
-          <Row><DropdownItem label="Mode MAKO" menuLabel="Mode MAKO"
+          <Row><DropdownItem label="Mode MAKO" menuLabel="Mode MAKO" onMenuOpened={openMode}
             renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value} selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
           <Fold label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>

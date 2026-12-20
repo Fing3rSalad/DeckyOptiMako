@@ -5,10 +5,10 @@ import { useEffect, useRef } from "react";
 const DRAG_PX = 8; // movement before a touch counts as a drag, not a tap
 const FRICTION = 0.95; // per frame, for the glide after a flick
 
-function scroller(el: HTMLElement | null): HTMLElement | null {
+export function scroller(el: HTMLElement | null): HTMLElement | null {
   for (let e = el?.parentElement ?? null; e; e = e.parentElement) {
     const { overflowY } = getComputedStyle(e);
-    if ((overflowY === "auto" || overflowY === "scroll") && e.scrollHeight > e.clientHeight) return e;
+    if ((overflowY === "auto" || overflowY === "scroll") && e.scrollHeight >= e.clientHeight) return e;
   }
   return null;
 }
