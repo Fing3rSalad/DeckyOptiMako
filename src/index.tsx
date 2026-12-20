@@ -1,8 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { DialogButton, ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { DropdownItem, DialogButton, ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
-import { BelowDropdown as Picker, PickerModal } from "./components/BelowDropdown";
+import { PickerModal } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
 import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
@@ -435,7 +435,8 @@ function Content(){
           {profile.settings.adaptive && <Row><SliderField label="Cible FPS"
             min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
             disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
-          <Row><Picker onDialog={onDialog} label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
+          <Row><DropdownItem label="Mode MAKO" menuLabel="Mode MAKO"
+            renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value} selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
           <Fold label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>
           {advanced && <>

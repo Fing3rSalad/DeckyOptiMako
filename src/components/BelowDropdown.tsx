@@ -1,29 +1,11 @@
 import { useEffect, type ReactNode } from "react";
 import {
   DialogButton,
-  DropdownItem,
   DialogHeader,
   Focusable,
   ModalRoot,
-  showModal,
-  type DropdownOption,
   type SingleDropdownOption,
 } from "@decky/ui";
-
-type Props = {
-  label: ReactNode;
-  rgOptions: DropdownOption[];
-  selectedOption: unknown;
-  disabled?: boolean;
-  onChange?(o: SingleDropdownOption): void;
-  menuLabel?: string;
-  onDialog?(open:boolean):void;
-  strDefaultLabel?: string;
-};
-
-function flat(options: DropdownOption[]): SingleDropdownOption[] {
-  return options.flatMap((o) => (o.options ? flat(o.options) : [o as SingleDropdownOption]));
-}
 
 // Steam hides scrollbars everywhere; a long list shows one so it's clear there are more choices below
 const LIST_CSS = `
@@ -83,38 +65,5 @@ export function PickerModal({
         ))}
       </Focusable>
     </ModalRoot>
-  );
-}
-
-// Native Steam field, with a centered chooser so long labels stay inside the QAM.
-export function BelowDropdown({
-  label,
-  rgOptions,
-  selectedOption,
-  disabled,
-  onChange,
-  menuLabel,
-  onDialog,
-  strDefaultLabel,
-}: Props) {
-  const options = flat(rgOptions);
-
-  const open = () => {
-    onDialog?.(true);
-    showModal(
-      <PickerModal
-        onDialog={onDialog}
-        title={menuLabel ?? label}
-        options={options}
-        selected={selectedOption}
-        onPick={(o) => onChange?.(o)}
-      />,
-    );
-  };
-  return (
-    <DropdownItem label={label} rgOptions={rgOptions} selectedOption={selectedOption}
-      disabled={disabled} strDefaultLabel={strDefaultLabel} onChange={onChange}
-      onMenuWillOpen={open}
-      renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value}/>
   );
 }
