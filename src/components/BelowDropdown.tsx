@@ -32,7 +32,7 @@ const LIST_CSS = `
 .multifg-picker-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.55); border-radius: 3px; }
 `;
 
-function PickerModal({
+export function PickerModal({
   title,
   options,
   selected,
@@ -61,10 +61,11 @@ function PickerModal({
           paddingRight: options.length > 6 ? "10px" : undefined,
         }}
       >
+        {!options.length && <div>Aucun jeu installé détecté.</div>}
         {options.map((o, i) => (
           <DialogButton
             key={i}
-            style={{ textAlign: "left" }}
+            style={{ textAlign:"left", whiteSpace:"normal", overflowWrap:"anywhere", height:"auto", lineHeight:1.35, paddingBlock:12, flexShrink:0 }}
             onClick={() => {
               closeModal?.();
               onPick(o);

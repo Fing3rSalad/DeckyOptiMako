@@ -143,14 +143,16 @@ class Plugin:
         self.job = asyncio.create_task(perform(kind))
         return True
 
-    async def live_mako(self, app:str, factor:int, mode:str, settings=None):
+    async def live_mako(self, app:str, factor:int, mode:str, settings=None, require_session:bool=True):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la modification."}
         async with LOCK:
             try:
                 file, data = state(app)
                 session = games.live_session(HOME,app)
-                if not data.get("mako") or not session:
+                if not data.get("mako"):
+                    return {"error":"Active MAKO et applique le profil au préalable."}
+                if require_session and not session:
                     return {"error":"Aucune session MAKO détectée pour ce jeu."}
                 previous = data["factor"], data["mode"], data.get("settings")
                 settings = games.tuning(settings if settings is not None else previous[2])
@@ -166,6 +168,8 @@ class Plugin:
                         raise
                 finally:
                     tmp.unlink(missing_ok=True)
+                if not session:
+                    return {}
                 for _ in range(12):
                     await asyncio.sleep(0.12)
                     current = games.live_session(HOME,app)

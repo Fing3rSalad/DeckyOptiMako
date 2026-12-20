@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
-import { BelowDropdown as Picker } from "./components/BelowDropdown";
+import { BelowDropdown as Picker, PickerModal } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
 import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
@@ -31,7 +31,7 @@ async function status(){
 }
 const update = callable<[string],boolean>("update");
 const game = callable<[string],Profile>("game");
-const liveMako = callable<[string,number,string,Tuning],{error?:string;message?:string}>("live_mako");
+const liveMako = callable<[string,number,string,Tuning,boolean],{error?:string;message?:string}>("live_mako");
 const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string],{launch?:string;error?:string}>("configure");
 const parts = {opti:"OptiScaler",mako:"MAKO"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
@@ -43,7 +43,13 @@ const reserves=labelsFor(["Off","5%","10%","15%","20%"]);
 
 // Keep the slider responsive and serialize changes while MAKO rebuilds its resources.
 type LiveProfile=Profile & {id:string};
-function liveQueue(saved:LiveProfile, report:(text:string,restore?:LiveProfile)=>void){
+function needsApply(saved:Profile, draft:Profile, version?:string){
+  return saved.mako!==draft.mako || saved.opti!==draft.opti
+    || (draft.mako && saved.hdr!==draft.hdr)
+    || (draft.opti && (saved.hook!==draft.hook || !!(version && saved.version && saved.version!==version)));
+}
+
+function liveQueue(saved:LiveProfile, running:boolean, report:(text:string,restore?:LiveProfile)=>void){
   let pending:LiveProfile|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined;
   let sending=false;
@@ -54,7 +60,7 @@ function liveQueue(saved:LiveProfile, report:(text:string,restore?:LiveProfile)=
     pending=undefined;
     sending=true;
     try {
-      const result=await liveMako(next.id,next.factor,next.mode,next.settings);
+      const result=await liveMako(next.id,next.factor,next.mode,next.settings,running);
       if(!result.error) saved=next;
       if(!pending) report(result.error || result.message || "",result.error?saved:undefined);
     } catch {
@@ -74,22 +80,21 @@ function liveQueue(saved:LiveProfile, report:(text:string,restore?:LiveProfile)=
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [games,setGames] = useState<Game[]>([]);
+  const [ready,setReady] = useState(false);
   const visible = useQuickAccessVisible();
   const [picked,pick] = useState<string|null>(null);
-  const [choosing,choose] = useState(false);
-  function selectGame(value:string|null){
-    pick(value);
-    choose(false);
-  }
+  const [baseline,remember]=useState<LiveProfile>();
+  const [saving,setSaving]=useState(false);
   const selected = useSelectedGame(picked);
   useEffect(()=>{
     try { localStorage.removeItem(PICKED); } catch { /* Older selection ignored */ }
   },[]);
   useEffect(()=>{
-    if(!visible || selected?.source==="running" || selected?.source==="library"){
-      selectGame(null);
-    }
-  },[visible,selected?.source]);
+    if(!visible) pick(null);
+  },[visible]);
+  useEffect(()=>{
+    if(selected?.source==="running" || selected?.source==="library") pick(null);
+  },[selected?.source]);
   const id = !visible || (selected?.source==="picked" && !games.some(g=>g.id===picked)) ? undefined : selected?.appid;
   const running = selected?.source === "running";
   const selectedRecord=games.find(g=>g.id===id);
@@ -97,7 +102,6 @@ function Content(){
   const [loaded,set] = useState<(Profile & {id:string})>();
   const queue=useRef<ReturnType<typeof liveQueue>>();
   const profile=loaded && loaded.id===id ? loaded : undefined;
-  const showPicker=choosing && (!selected || selected.source==="picked");
   const [info,refresh] = useState<Status>();
   const [pending,wait] = useState(false);
   const [msg,say] = useState("");
@@ -105,7 +109,12 @@ function Content(){
   const busy = pending || !info || info.busy;
   const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
   useEffect(()=>{
-    library().then(setGames).catch(error);
+    if(!visible) return;
+    let active=true;
+    library().then(items=>{if(active){setGames(items);setReady(true)}}).catch(error);
+    return ()=>{active=false};
+  },[visible]);
+  useEffect(()=>{
     const poll=()=>status().then(refresh).catch(error);
     poll();
     const timer=setInterval(poll,2500);
@@ -113,20 +122,27 @@ function Content(){
   },[]);
   useEffect(()=>{
     let active=true;
-    set(undefined); say("");
+    set(undefined); remember(undefined); setSaving(false); say("");
     queue.current=undefined;
     if(id) game(id).then(p=>{
       if(!active) return;
       const saved={...p,id,opti:!native && p.opti};
-      set(saved);
-      if(running) queue.current=liveQueue(saved,(text,restore)=>{
-        if(!active) return;
-        if(restore) set(restore);
-        say(text);
-      });
+      set(saved); remember(saved);
     }).catch(error);
     return ()=>{active=false};
   },[id,native,running]);
+  useEffect(()=>{
+    if(!baseline?.mako || baseline.id!==id) return;
+    let active=true;
+    queue.current=liveQueue(baseline,running,(text,restore)=>{
+        if(!active) return;
+        setSaving(false);
+        if(restore) set(current=>current?.id===id ?
+          {...current,factor:restore.factor,mode:restore.mode,settings:restore.settings}:current);
+        say(text);
+    });
+    return ()=>{active=false;queue.current=undefined};
+  },[baseline,id,running]);
   async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
     try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
@@ -136,13 +152,18 @@ function Content(){
     if(!id || !profile?.mako || busy) return;
     const next={...profile,...changes,settings:{...profile.settings,...settings}};
     set(next);
-    if(running){
-      say("");
-      queue.current?.(next);
+    if(baseline?.mako && queue.current){
+      say(""); setSaving(true);
+      queue.current(next);
     }
   }
+  function chooseGame(){
+    showModal(<PickerModal title="Choisir un jeu" selected={null}
+      options={games.map(g=>({data:g.id,label:g.name+(g.shortcut?" · Hors Steam":"")}))}
+      onPick={o=>pick(String(o.data))}/>);
+  }
   async function apply(){
-    if(!id || !profile || running || busy) return;
+    if(!id || !profile || running || busy || saving) return;
     wait(true); say("Application en cours…");
     try {
       const current=await readLaunchOptions(Number(id));
@@ -150,36 +171,34 @@ function Content(){
       const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,profile.hook);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
       if(!writeLaunchOptions(Number(id),r.launch)) return say("Options Steam à saisir manuellement : "+(r.launch || "laisser vide"));
-      let saved=false;
+      let confirmed=false;
       for(let attempt=0;attempt<5;attempt++){
         await new Promise(resolve=>setTimeout(resolve,300));
-        if(await readLaunchOptions(Number(id))===r.launch){saved=true;break;}
+        if(await readLaunchOptions(Number(id))===r.launch){confirmed=true;break;}
       }
-      if(!saved) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
-      set({...profile,version:profile.opti?info?.installed.opti || "":""});
+      if(!confirmed) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
+      const saved={...profile,version:profile.opti?info?.installed.opti || "":""};
+      set(saved); remember(saved);
       say("Profil appliqué. Relance le jeu pour l’utiliser.");
     } catch { error(); } finally { wait(false); }
   }
   const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
+  const dirty=!running && profile && baseline?.id===profile.id && needsApply(baseline,profile,info?.installed.opti);
   const gameName=selected?.name || selectedRecord?.name;
   return <div ref={ref}>
     <PanelSection>
-      {selected && selected.source!=="picked" ?
-        <Row><Field label={gameName || "Jeu Steam "+id}/></Row> :
-        <Row><ButtonItem layout="below" disabled={pending} onClick={()=>{
-          if(!choosing) library().then(setGames).catch(error);
-          choose(!choosing);
-        }}>{showPicker?"Fermer la liste":gameName || "Choisir un jeu"}</ButtonItem></Row>}
-      {selected?.source==="picked" && !showPicker && <Row>
-        <ButtonItem layout="below" disabled={pending} onClick={()=>selectGame(null)}>Fermer le profil</ButtonItem>
+      {selected ?
+        <Row><Field label={<span style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>Profil actif : {gameName || "Jeu Steam "+selected.appid}</span>}/></Row> :
+        <Row><ButtonItem layout="below" disabled={pending||!ready} onClick={chooseGame}>Choisir un jeu</ButtonItem></Row>}
+      {selected?.source==="picked" && <Row>
+        <ButtonItem layout="below" disabled={pending} onClick={()=>pick(null)}>Fermer le profil</ButtonItem>
       </Row>}
-      {showPicker && games.map(g=><Row key={g.id}>
-        <ButtonItem layout="below" onClick={()=>selectGame(g.id)}>
-          {g.id===picked?"✓ ":""}{g.name}{g.shortcut?" · Hors Steam":""}
-        </ButtonItem>
-      </Row>)}
+      {dirty && <Row><ButtonItem layout="below" disabled={busy||saving||!!missing}
+        description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
+        onClick={apply}>{pending?"Patiente…":"Appliquer au jeu"}</ButtonItem></Row>}
+      {msg && <Row><Field label={msg}/></Row>}
     </PanelSection>
-    {!showPicker && profile && <>
+    {profile && <>
       <PanelSection title="Mako FrameGen">
         <Row><ToggleField label="Activer MAKO" checked={profile.mako}
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
@@ -215,14 +234,8 @@ function Content(){
           min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
           value={hooks.indexOf(profile.hook)} onChange={n=>set({...profile,hook:hooks[n]})}/></Row>}
       </PanelSection>}
-      <PanelSection>
-        {!running && <Row><ButtonItem layout="below" disabled={busy||!!missing}
-          description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
-          onClick={apply}>{pending?"Patiente…":"Appliquer au jeu"}</ButtonItem></Row>}
-        {msg && <Row><Field label={msg}/></Row>}
-      </PanelSection>
     </>}
-    {!showPicker && <PanelSection title="Composants">
+    <PanelSection title="Composants">
       <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
         disabled={!!missing} onChange={expand}/></Row>
       {(open||missing) && <>
@@ -237,7 +250,7 @@ function Content(){
         })}
       </>}
       {info?.message && <Row><Field label={info.message}/></Row>}
-    </PanelSection>}
+    </PanelSection>
   </div>
 }
 export default definePlugin(()=>({
