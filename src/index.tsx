@@ -474,7 +474,9 @@ function Content(){
         height: auto !important;
         padding-bottom: 0 !important;
       }
-      [data-optimako-panel] > :last-child { margin: auto 0 0; }
+      [data-optimako-panel] > div > :last-child { margin-bottom: 6px; }
+      [data-optimako-panel] > footer { margin-top: auto; }
+      [data-optimako-panel] > footer > :last-child { margin-bottom: 0; }
     `}</style>
     <div style={{display:"flow-root"}}>
     <PanelSection>
@@ -551,27 +553,31 @@ function Content(){
     <PanelSection>
       <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!open)}/>
       {showParts && <>
-        {available.map(k=>{
+        {available.map((k,i)=>{
+          const last=i===available.length-1 && (!profile || running) && !info?.message;
+          const bottomSeparator=last?"none":"standard";
           const v=info?.installed[k], next=info?.latest[k];
           const action=info?.actions[k] ?? "checking";
           const checkOnly=action==="current" || action==="unknown";
-          if(running && !checkOnly) return <Row key={k}><Field label={parts[k]}
+          if(running && !checkOnly) return <Row key={k}><Field bottomSeparator={bottomSeparator} label={parts[k]}
             description={action==="checking"?labels.checking:action==="update"?"Mise à jour disponible. Ferme le jeu pour l’installer.":"Ferme le jeu pour installer ce composant."}/></Row>;
-          return <Row key={k}><ButtonItem layout="below" disabled={busy||info?.checking}
+          return <Row key={k}><ButtonItem layout="below" bottomSeparator={bottomSeparator} disabled={busy||info?.checking}
             label={parts[k]+" · "+(v||"Non installé")}
             description={action==="unknown"?"Clique pour réessayer.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":k==="ref"?"Version universelle non-VR · Réapplique ensuite les profils concernés.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
             onClick={()=>componentAction(k,checkOnly)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
       {showParts && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
-        onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
-      {info?.message && <Row><Field label={info.message}/></Row>}
+        bottomSeparator={info?.message?"standard":"none"} onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
+      {info?.message && <Row><Field bottomSeparator="none" label={info.message}/></Row>}
     </PanelSection>
-    <SectionDivider afterFold={!showParts && !info?.message}/>
     </div>
-    <PanelSection>
-      <Row><Field bottomSeparator="none" description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
-    </PanelSection>
+    <footer>
+      <hr aria-hidden style={{border:0,borderTop:"1px solid rgba(255,255,255,0.12)",margin:"0 16px 6px"}}/>
+      <PanelSection>
+        <Row><Field bottomSeparator="none" description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
+      </PanelSection>
+    </footer>
   </div>
 }
 export default definePlugin(()=>({
