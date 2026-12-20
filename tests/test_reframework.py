@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"py_modules"))
 sys.modules.setdefault("decky",types.SimpleNamespace())
-from multifg import games, reframework as ref
+from multifg import games, releases, reframework as ref
 
 
 class RefTests(unittest.TestCase):
@@ -240,6 +240,109 @@ class RefTests(unittest.TestCase):
             games.deploy(self.game,self.bundle,old,False,commit=fail)
         self.assertEqual(list(base.iterdir()),[last])
         self.assertTrue((last/"re2_fw_config.txt").exists())
+
+    def test_restore_preferences_with_current_template(self):
+        template=self.bundle/"OptiScaler.ini"
+        required="Dx11Upscaler=fsr31_12\nUpscalerIndex=0\nOptiDllPath=OptiScaler\nFsr4Update=true\nFsr4ForceEnableInt8=3\nFGOutput=nofg\n"
+        template.write_text(template.read_text()+required+"[DLSS]\nPreset=auto\n[DLSSD]\nPreset=auto\n")
+        old=self.deploy()
+        self.runtime()
+        (self.root/ref.CONFIG).write_text("REFrameworkConfig_MenuOpen=true\nREFrameworkConfig_MenuKey_V2=46\nGraphics_UltrawideFix=false\nGraphics_Ultrawide16x10Mode=true\nCamera_FOV=94\n")
+        saved="Dxgi=false\nRestoreComputeSignature=false\nLoadReshade=false\nDx12Upscaler=xess\n"
+        saved+="".join(k+"=wrong\n" for k in releases.REQUIRED)
+        saved+="[DLSS]\nPreset=one\n[DLSSD]\nPreset=two\nStale=1\n"
+        (self.root/"OptiScaler.ini").write_text(saved)
+        self.deploy(old,False)
+        template.write_text(template.read_text()+"NewSetting=new\n")
+        for _ in range(2):
+            old=self.deploy()
+            ini=(self.root/"OptiScaler.ini").read_text()
+            self.assertIn(required,ini)
+            for pair in ("Dxgi=auto","LoadReshade=true","RestoreComputeSignature=true","Dx12Upscaler=fsr31",
+                         "[DLSS]\nPreset=one","[DLSSD]\nPreset=two","NewSetting=new"):
+                self.assertIn(pair,ini)
+            self.assertNotIn("Stale=",ini)
+            cfg=(self.root/ref.CONFIG).read_text()
+            for pair in ("Graphics_UltrawideFix=true","Graphics_Ultrawide16x10Mode=false",
+                         "REFrameworkConfig_MenuOpen=false","Camera_FOV=94","REFrameworkConfig_MenuKey_V2=46"):
+                self.assertIn(pair,cfg)
+            self.assertEqual(cfg.count("Graphics_UltrawideFix="),1)
+            self.assertIn("[Window][REFramework",(self.root/"ref_ui.ini").read_text())
+            self.deploy(old,False)
+
+    def test_live_config_and_foreign_backups(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        (self.root/ref.CONFIG).write_text("mine")
+        (self.root/"ref_ui.ini").write_text("personal")
+        old=self.deploy()
+        self.assertEqual((self.root/ref.CONFIG).read_text(),"mine")
+        self.assertEqual((self.root/"ref_ui.ini").read_text(),"personal")
+        self.deploy(old,False)
+        self.assertEqual((self.root/ref.CONFIG).read_text(),"mine")
+        self.assertEqual((self.root/"ref_ui.ini").read_text(),"personal")
+
+    def test_settings_isolated_by_game(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        self.game["appid"]="999"
+        self.deploy()
+        self.assertFalse((self.root/"ref_ui.ini").exists())
+        self.assertNotIn("MenuKey_V2",(self.root/ref.CONFIG).read_text())
+
+    def test_changed_again_after_restore(self):
+        ini=self.bundle/"OptiScaler/fakenvapi.ini"
+        ini.write_text("[fakenvapi]\nQuality=default\n")
+        for value in ("one","two"):
+            old=self.deploy()
+            (self.root/"OptiScaler/fakenvapi.ini").write_text("[fakenvapi]\nQuality="+value+"\n")
+            self.deploy(old,False)
+        self.deploy()
+        self.assertIn("Quality=two",(self.root/"OptiScaler/fakenvapi.ini").read_text())
+
+    def test_failed_reactivation_keeps_backup(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        before={p.name:p.read_bytes() for p in backup.iterdir()}
+        def fail(info):
+            raise OSError("manifest")
+        with self.assertRaises(OSError):
+            games.deploy(self.game,self.bundle,None,True,"d3d12.dll",commit=fail)
+        self.assertEqual({p.name:p.read_bytes() for p in backup.iterdir()},before)
+        self.assertFalse((self.root/ref.CONFIG).exists())
+        self.assertFalse((self.root/"ref_ui.ini").exists())
+
+    def test_invalid_archive_never_installs_binaries(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        (backup/ref.CONFIG).write_bytes(b"\xff\x00")
+        (backup/"OptiScaler.ini").write_bytes(b"\xff\x00")
+        (backup/"dxgi.dll").write_bytes(b"foreign")
+        (backup/"other.lua").write_bytes(b"foreign")
+        self.deploy()
+        self.assertFalse((self.root/"other.lua").exists())
+        self.assertFalse((self.root/"dxgi.dll").exists())
+        self.assertIn("Graphics_UltrawideFix=true",(self.root/ref.CONFIG).read_text())
+        self.assertIn("LoadReshade=true",(self.root/"OptiScaler.ini").read_text())
+
+    def test_restore_windows_line_endings(self):
+        old=self.deploy()
+        self.runtime()
+        layout=b"[Window][REFramework [version]]\r\nPos=50,50\r\n"
+        (self.root/"ref_ui.ini").write_bytes(layout)
+        (self.root/ref.CONFIG).write_bytes(b"REFrameworkConfig_MenuOpen=false\r\nREFrameworkConfig_MenuKey_V2=45\r\n")
+        self.deploy(old,False)
+        self.deploy()
+        self.assertEqual((self.root/"ref_ui.ini").read_bytes(),layout)
+        cfg=(self.root/ref.CONFIG).read_bytes()
+        self.assertIn(b"MenuKey_V2=45\r\n",cfg)
+        self.assertNotIn(b"\n",cfg.replace(b"\r\n",b""))
 
     def test_no_follow(self):
         old=self.deploy()

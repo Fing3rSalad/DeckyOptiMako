@@ -140,11 +140,14 @@ def enable_dx11(folder, bg3=False):
     return True
 
 
+REQUIRED = {"Dx11Upscaler":"fsr31_12", "Dx12Upscaler":"fsr31", "UpscalerIndex":"0", "OptiDllPath":"OptiScaler",
+                       "Fsr4Update":"true", "Fsr4ForceEnableInt8":"3", "FGOutput":"nofg"}
+
+
 def configure(folder):
     ini = folder / "OptiScaler.ini"
     text = ini.read_text(encoding="utf-8-sig")
-    for key, value in {"Dx11Upscaler":"fsr31_12", "Dx12Upscaler":"fsr31", "UpscalerIndex":"0", "OptiDllPath":"OptiScaler",
-                       "Fsr4Update":"true", "Fsr4ForceEnableInt8":"3", "FGOutput":"nofg"}.items():
+    for key, value in REQUIRED.items():
         text, count = re.subn(rf"(?mi)^{key}[ \t]*=.*$", f"{key}={value}", text)
         if count != 1:
             raise ValueError(f"OptiScaler incompatible avec le profil Lite ({key}).")

@@ -34,6 +34,12 @@ Le premier déploiement télécharge uniquement sur demande la [version universe
 
 Pour les anciens profils sans inventaire initial, le nettoyage automatique se limite aux fichiers dont OptiMako peut établir la provenance. Une DLL gérée qui a été remplacée bloque le retrait afin de protéger sa nouvelle version.
 
+## Restauration automatique
+
+À la réactivation, OptiMako reprend les préférences de la dernière sauvegarde reconnue pour ce jeu. Il réutilise les clés présentes dans les mêmes sections du modèle actuel d’OptiScaler et de fakenvapi. Les chemins de chargement, plugins, filtres de processus et paramètres imposés par OptiMako restent ceux du modèle actuel. Sans sauvegarde compatible, les valeurs par défaut s’appliquent.
+
+Pour REFramework, le plugin restaure les réglages et la disposition de l’interface si les fichiers correspondants sont absents. Une configuration personnelle déjà présente reste prioritaire. Sur Rise, les réglages restaurés conservent le chargement spécial, le correctif 16:10 et le démarrage avec le menu fermé. Les options graphiques du jeu, dont le DLSS, restent indépendantes.
+
 ## DirectX 11 expérimental
 
 OptiScaler sélectionne automatiquement le chemin DX11 vers DX12 avec Dx11Upscaler=fsr31_12. Ce réglage ne force pas le jeu à changer de moteur de rendu. Réapplique les profils existants pour mettre à jour leur INI. Les réglages DX11 personnalisés sont conservés. Le fonctionnement sous Proton dépend du jeu et de son intégration temporelle.
@@ -46,7 +52,7 @@ Pour Baldur’s Gate 3, utilise la version Windows via Proton et le mode DirectX
 - [MAKO Renderer](https://github.com/eugeniosegala/MAKO/releases) utilise le programme d’installation Linux officiel partagé dans ~/.local. Le profil optimako-APPID utilise MAKO FG, un multiplicateur de 2 à 4 et l’un des quatre modes de qualité. En jeu, le multiplicateur et le mode sont enregistrés directement dans le profil MAKO. **1X** suspend la génération en laissant le moteur chargé. Sélectionne à nouveau un multiplicateur pour reprendre. Augmenter le multiplicateur peut entraîner une brève interruption ou nécessiter une relance. En mode adaptatif, le multiplicateur fixe un plafond et la cible correspond aux FPS après génération. La limite de FPS réels agit avant génération. La réserve GPU (5 à 20 %) dépend de la télémétrie AMD. Ces trois réglages sont désactivés par défaut. La compatibilité HDR est lue au démarrage. La mise à l’échelle MAKO est désactivée. Le fichier conf.toml précédent est sauvegardé avant modification.
 - **Compatibilité HDR** apparaît sous MAKO. Active le HDR dans Steam, coche cette option, applique le profil et relance le jeu. Active ensuite le HDR dans le jeu. Le réglage est désactivé par défaut. Chaque jeu utilise sa propre copie de launcher.conf, actualisée à chaque application du profil.
 - La première ouverture du panneau chaque jour vérifie les versions des deux composants en arrière-plan. Le résultat persiste après redémarrage. Decky signale chaque nouvelle version une seule fois par composant installé. Clique sur **À jour** ou **Version indisponible** pour revérifier uniquement ce composant, sans installation ni changement du calendrier automatique. **Mettre à jour** télécharge et vérifie l’archive du composant choisi. Les mises à jour sont manuelles. Pour OptiScaler, réapplique chaque profil concerné après une mise à jour. FSR reste en 4.1.2 Lite. Un changement de format chez les auteurs peut nécessiter une adaptation.
-- L’application sélectionne automatiquement le dossier de l’exécutable. Les jeux à lanceurs multiples peuvent nécessiter une adaptation. Les fichiers d’une installation étrangère ne sont pas repris. Si le jeu modifie OptiScaler.ini, une sauvegarde .optimako.bak est conservée au retrait ou à la réapplication.
+- L’application sélectionne automatiquement le dossier de l’exécutable. Les jeux à lanceurs multiples peuvent nécessiter une adaptation. Les fichiers d’une installation étrangère ne sont pas repris. Les réglages personnalisés sont sauvegardés hors du jeu au retrait ou à la réapplication.
 
 ## Compilation
 

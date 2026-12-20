@@ -85,6 +85,9 @@ def check(folder, old, mode):
     return tuple(managed)
 
 
+RISE_KEYS = {"LoadReshade":"true","RestoreComputeSignature":"true","Dxgi":"auto"}
+
+
 def stage(cache, folder, staged, mode, managed):
     name = filename(mode)
     shutil.copyfile(download(cache),staged/name)
@@ -96,7 +99,7 @@ def stage(cache, folder, staged, mode, managed):
             raise ValueError("Rise requiert fakenvapi.dll dans OptiScaler.")
         ini = staged/"OptiScaler.ini"
         text = ini.read_text(encoding="utf-8-sig")
-        for key,value in (("LoadReshade","true"),("RestoreComputeSignature","true"),("Dxgi","auto")):
+        for key,value in RISE_KEYS.items():
             text,n = re.subn(rf"(?mi)^{key}[ \t]*=.*$",f"{key}={value}",text)
             if n!=1:
                 raise ValueError(f"OptiScaler incompatible avec Rise ({key}).")

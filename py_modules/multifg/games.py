@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from . import cleanup, fsr4lite as amd, reframework as ref
+from . import cleanup, fsr4lite as amd, reframework as ref, restore
 from .target import Target
 from .releases import enable_dx11
 
@@ -373,6 +373,12 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                 if "config" not in ref_info and prior.get("config"):
                     ref_info["config"] = prior["config"]
                 info["reframework"] = ref_info
+            # Keep factory hashes in the manifest, so restored preferences are
+            # still identified as custom on the next removal.
+            new_files += restore.apply(bundle.parent,game.get("appid"),folder,staged,old,mode,bg3,info,archive)
+        if old and restore.unchanged(bundle.parent,game.get("appid"),folder,old,archive):
+            transient.update({name:(folder/name).stat() for name in archive})
+            archive = []
         with cleanup.archive(folder,archive,bundle.parent,game.get("appid")) as backup:
             # Downloads and copying can take long enough for Steam to start the game.
             if target._is_game_running(game):

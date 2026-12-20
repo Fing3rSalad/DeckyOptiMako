@@ -121,6 +121,17 @@ def _owned_archive(path, tag):
     return False
 
 
+def archives(cache, app):
+    """Only recognize this game's archives, never a similarly named directory."""
+    tag = str(app)
+    base = cache/"recovery"
+    if not re.fullmatch(r"[0-9]{1,10}",tag) or base.is_symlink() or not base.is_dir():
+        return []
+    found = [p for p in base.iterdir() if re.fullmatch(tag+r"-[a-z0-9_]{8}",p.name)
+             and not p.is_symlink() and p.is_dir() and _owned_archive(p,tag)]
+    return sorted(found,key=lambda p:p.stat().st_mtime_ns,reverse=True)
+
+
 def _discard(path):
     try:
         if not path.is_symlink() and path.is_dir() and not path.is_mount():
@@ -141,15 +152,7 @@ def archive(folder, names, cache, app):
         raise ValueError("Lien inattendu dans le dossier de sauvegarde.")
     base.mkdir(parents=True,exist_ok=True)
     tag = str(app) if re.fullmatch(r"[0-9]{1,10}",str(app)) else None
-    previous = []
-    if tag:
-        for path in base.iterdir():
-            if (not re.fullmatch(tag+r"-[a-z0-9_]{8}",path.name)
-                    or path.is_symlink() or not path.is_dir()):
-                continue
-            # 0.1.23 had no marker. Require a recognizable generated file.
-            if _owned_archive(path,tag):
-                previous.append(path)
+    previous = archives(cache,app)
     dest = Path(tempfile.mkdtemp(prefix=(tag or "game")+"-",dir=base))
     try:
         for name in names:
