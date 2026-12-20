@@ -206,12 +206,14 @@ function usePanel(id:string,native:boolean,running:boolean){
 }
 
 // Steam leaves 24px below a PanelSection. Keep 6px on either side of the rule.
-function SectionDivider(){
+function SectionDivider({afterFold}:{afterFold:boolean}){
+  // Steam fields already draw their bottom rule. Only a collapsed fold needs one.
+  if(!afterFold) return <div aria-hidden style={{marginTop:-24,height:6}}/>;
   return <hr aria-hidden style={{border:0,borderTop:"1px solid rgba(255,255,255,0.12)",margin:"-18px 16px 6px"}}/>;
 }
 
-function Fold({label,open,toggle,update=false}:{label:string;open:boolean;toggle:()=>void;update?:boolean}){
-  return <Row><div style={{display:"flex",paddingBlock:8,width:"100%"}}>
+function Fold({label,open,toggle,update=false,afterField=false}:{afterField?:boolean;label:string;open:boolean;toggle:()=>void;update?:boolean}){
+  return <Row><div style={{display:"flex",paddingTop:afterField?14:8,paddingBottom:8,width:"100%"}}>
     <DialogButton aria-expanded={open} onClick={toggle}
       aria-label={label+(update?" · Mise à jour disponible":"")}
       style={{width:"100%",minWidth:0}}>
@@ -424,6 +426,8 @@ function Content(){
   const showParts=open;
   const showMako=!running || (profile?.mako && profile.loaded?.includes("MAKO"));
   const shortcuts="Inser pour OptiScaler"+(refMode?" · F10 pour REFramework":"");
+  const showOptiSection=!!profile && !running && !native;
+  const endsWithFold=showOptiSection ? !!profile?.opti && !config : !!(showMako && profile?.mako && !advanced);
   const outdated=profile?.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti;
   return <div ref={ref}>
     {/* Quick Tab fournit un bandeau sticky transparent autour du titre. */}
@@ -475,7 +479,7 @@ function Content(){
           <Row><DropdownItem label="Mode MAKO" menuLabel="Mode MAKO" onMenuOpened={openMode}
             renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value} selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
-          <Fold label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>
+          <Fold afterField label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>
           {advanced && <>
             <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
               min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
@@ -489,11 +493,11 @@ function Content(){
           </>}
         </>}
       </PanelSection>}
-      {!running && !native && <PanelSection title="OptiScaler">
+      {showOptiSection && <PanelSection title="OptiScaler">
         <Row><ToggleField label="Activer OptiScaler" description={outdated?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite"}
           checked={profile.opti} disabled={busy} onChange={opti=>edit({opti})}/></Row>
         {profile.opti && <>
-          <Fold label="Configuration" open={config} toggle={()=>setConfig(!config)}/>
+          <Fold afterField label="Configuration" open={config} toggle={()=>setConfig(!config)}/>
           {config && <>
             {!rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy}
               min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
@@ -505,7 +509,7 @@ function Content(){
         </>}
       </PanelSection>}
     </>}
-    <SectionDivider/>
+    <SectionDivider afterFold={endsWithFold}/>
     <PanelSection>
       <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!open)}/>
       {showParts && <>
@@ -525,7 +529,7 @@ function Content(){
         onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
       {info?.message && <Row><Field label={info.message}/></Row>}
     </PanelSection>
-    <SectionDivider/>
+    <SectionDivider afterFold={!showParts && !info?.message}/>
     <PanelSection>
       <Row><Field description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
     </PanelSection>
