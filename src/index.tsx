@@ -249,7 +249,12 @@ function Content(){
   return <div ref={ref}>
     <PanelSection>
       {selected ?
-        <Row><Field label={<span style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>Profil actif : {gameName || "Jeu Steam "+selected.appid}</span>}/></Row> :
+        <Row><Field label={<span style={{display:"block",whiteSpace:"normal",overflowWrap:"anywhere"}}>
+          Profil actif
+          <strong style={{display:"block",marginTop:3,fontSize:"0.85em",fontWeight:700,lineHeight:1.3}}>
+            {gameName || "Jeu Steam "+selected.appid}
+          </strong>
+        </span>}/></Row> :
         <Row><ButtonItem layout="below" disabled={pending||!ready} onClick={chooseGame}>Choisir un jeu</ButtonItem></Row>}
       {selected?.source==="picked" && <Row>
         <ButtonItem layout="below" disabled={pending} onClick={()=>pick(null)}>Fermer le profil</ButtonItem>
