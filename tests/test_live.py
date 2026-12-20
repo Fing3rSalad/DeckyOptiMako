@@ -47,11 +47,12 @@ class LiveTests(unittest.TestCase):
             cli.touch()
             run.return_value.returncode=0
             path = home/".config/mako-render/conf.toml"
-            games.profile(home,"1",2,"balanced")
+            games.profile(home,"1",2,"balanced",legacy=True)
+            self.assertIn('name = "legion-1"',path.read_text())
             other=path.read_text().strip()
             games.profile(home,"2",0,"performance")
             self.assertIn("frame_generation_enabled = false",path.read_text())
-            self.assertIn("frame_generation_provisioned = true",path.read_text().split("legion-2")[1])
+            self.assertIn("frame_generation_provisioned = true",path.read_text().split("optimako-2")[1])
             games.profile(home,"2",5,"quality")
             self.assertIn(other,path.read_text())
             self.assertIn("multiplier = 5",path.read_text())

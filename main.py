@@ -68,10 +68,11 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     base = games.RUN.sub("",original)
     if old and current != old["written"] and old.get("opti"):
         base = base.removeprefix(games.override(old["opti"].get("hook","dxgi.dll")))
-    base = re.sub(r"\bMAKO_PROFILE=legion-\d+ +","",base)
+    base = re.sub(r"\bMAKO_PROFILE=(?:legion|optimako)-\d+ +","",base)
     import shlex
-    config_path = HOME / ".config/mako-render" / f"legion-{app}.conf"
-    base = base.replace("MAKO_LAUNCH_CONFIG="+shlex.quote(str(config_path))+" ","")
+    for prefix in ("legion","optimako"):
+        config_path = HOME / ".config/mako-render" / f"{prefix}-{app}.conf"
+        base = base.replace("MAKO_LAUNCH_CONFIG="+shlex.quote(str(config_path))+" ","")
     config = None
     if mako:
         if Path(runner()).name == "mako-launch":
@@ -168,17 +169,18 @@ class Plugin:
                     return {"error":"Active MAKO et applique le profil au préalable."}
                 if require_session and not session:
                     return {"error":"Aucune session MAKO détectée pour ce jeu."}
+                legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
                 previous = data["factor"], data["mode"], data.get("settings")
                 settings = games.tuning(settings if settings is not None else previous[2])
                 data.update(factor=factor,mode=mode,settings=settings)
                 tmp = file.with_suffix(".tmp")
                 tmp.write_text(json.dumps(data))
                 try:
-                    await asyncio.to_thread(games.profile,HOME,app,factor,mode,settings)
+                    await asyncio.to_thread(games.profile,HOME,app,factor,mode,settings,legacy=legacy)
                     try:
                         tmp.replace(file)
                     except OSError:
-                        await asyncio.to_thread(games.profile,HOME,app,*previous)
+                        await asyncio.to_thread(games.profile,HOME,app,*previous,legacy=legacy)
                         raise
                 finally:
                     tmp.unlink(missing_ok=True)
@@ -218,7 +220,7 @@ class Plugin:
             await asyncio.to_thread(releases.enable_dx11, CACHE/"opti")
         except OSError:
             decky.logger.exception("Mise à jour du modèle DirectX 11")
-        decky.logger.info("Legion FrameGen prêt")
+        decky.logger.info("OptiMako prêt")
 
     async def _unload(self):
         if DAILY.running():

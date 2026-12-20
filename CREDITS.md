@@ -1,4 +1,8 @@
-# Credits
+# OptiMako · Crédits
+
+OptiMako est une adaptation de Decky MultiFrameGen. Cette version utilise OptiScaler stable et MAKO. Les crédits et notices du projet original sont conservés ci-dessous à titre historique.
+
+## Decky MultiFrameGen
 
 Decky MultiFrameGen brings four existing projects together in one Decky plugin. All the real work is theirs:
 please star, support and report backend bugs to the original projects.

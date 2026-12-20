@@ -24,7 +24,7 @@ async function status(wait=false){
   if(Object.keys(state.alerts ?? {}).length){
     const alerts=await claimUpdates();
     const names=(Object.keys(alerts) as Part[]).map(k=>parts[k]+" "+alerts[k]);
-    if(names.length) toaster.toast({title:"Legion FrameGen",body:
+    if(names.length) toaster.toast({title:"OptiMako",body:
       (names.length===1?"Mise à jour disponible pour ":"Mises à jour disponibles pour ")+names.join(" et ")});
   }
   return state;
@@ -369,7 +369,7 @@ function Content(){
   </div>
 }
 export default definePlugin(()=>({
-  name:"Legion FrameGen",titleView:<div className={staticClasses.Title}>Legion FrameGen</div>,
+  name:"OptiMako",titleView:<div className={staticClasses.Title} style={{fontSize:"16px",whiteSpace:"normal",lineHeight:1.2}}>Framegen et Upscaling</div>,
   onDismount:()=>{clearTimeout(closeTimer);panels.clear();entries.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));

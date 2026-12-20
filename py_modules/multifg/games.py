@@ -34,7 +34,7 @@ def tuning(value=None):
 
 
 MODES = ("quality", "balanced", "performance", "extra-performance")
-RUN = re.compile(r"""(?:MAKO_PROFILE=legion-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
+RUN = re.compile(r"""(?:MAKO_PROFILE=(?:legion|optimako)-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
 OPTI = override("dxgi.dll")
 
 
@@ -60,7 +60,7 @@ def launcher_config(home, app, hdr):
     if not any(re.match(r"^\s*version\s*=",line) for line in lines):
         lines.insert(0,"version=1")
     lines.append("disable_hdr_exposure=" + ("0" if hdr else "1"))
-    target = folder / f"legion-{app}.conf"
+    target = folder / f"optimako-{app}.conf"
     with tempfile.NamedTemporaryFile("w",dir=folder,delete=False) as tmp:
         tmp.write("\n".join(lines)+"\n")
     Path(tmp.name).replace(target)
@@ -77,7 +77,7 @@ def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll"):
     if "%command%" not in base:
         base = ("%command% " + base).strip()
     if mako:
-        prefix = f"MAKO_PROFILE=legion-{app} "
+        prefix = f"MAKO_PROFILE=optimako-{app} "
         if config:
             prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
         base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
@@ -99,7 +99,7 @@ def live_session(home, app, proc=Path("/proc")):
         try:
             state = json.loads(path.read_text())
             pid = int(state["pid"])
-            if pid <= 0 or state["applied"]["name"] != f"legion-{app}":
+            if pid <= 0 or state["applied"]["name"] not in (f"legion-{app}",f"optimako-{app}"):
                 continue
             stat = (proc / str(pid) / "stat").read_text().rsplit(")",1)[1].split()
             if stat[0] != "Z" and int(stat[19]) == state["process_start_ticks"]:
@@ -109,13 +109,13 @@ def live_session(home, app, proc=Path("/proc")):
     return {}
 
 
-def profile(home, app, factor, mode, settings=None):
+def profile(home, app, factor, mode, settings=None, *, legacy=False):
     opts = tuning(settings)
     if mode not in MODES or type(factor) is not int or factor not in (0,2,3,4,5):
         raise ValueError("Profil MAKO invalide.")
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
-    name = f"legion-{app}"
+    name = f"legion-{app}" if legacy else f"optimako-{app}"
     before = path.read_text() if path.exists() else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
     section = f'''[[profile]]
 name = "{name}"
@@ -147,7 +147,7 @@ gpu_headroom_percent = {opts["reserve"]}
         if path.exists():
             if before != path.read_text():
                 raise ValueError("Le profil a changé. Réessaie.")
-            shutil.copy2(path,path.with_suffix(".toml.legion.bak"))
+            shutil.copy2(path,path.with_suffix(".toml.optimako.bak"))
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -175,7 +175,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         proxy = folder / previous
         if proxy.exists() and amd.sha256_file(proxy) != old["proxy"]:
             raise ValueError(f"Le fichier {previous} a changé. Vérifie le dossier du jeu.")
-        if (folder/"OptiScaler").exists() and not (folder/"OptiScaler/.legion-owned").is_file():
+        if (folder/"OptiScaler").exists() and not any((folder/"OptiScaler"/marker).is_file() for marker in (".optimako-owned",".legion-owned")):
             raise ValueError("Le dossier OptiScaler a changé.")
         support = folder / "OptiScaler"
         # A MAKO-only change must leave a healthy OptiScaler installation intact.
@@ -198,10 +198,10 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
             if path.is_symlink() or (path.is_file() and str(path.relative_to(support)) not in old["files"]):
                 raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
         if (folder / "OptiScaler.ini").is_file():
-            backup = folder / "OptiScaler.ini.legion.bak"
+            backup = folder / "OptiScaler.ini.optimako.bak"
             if amd.sha256_file(folder / "OptiScaler.ini") != old["ini"]:
                 if backup.exists() or backup.is_symlink():
-                    raise ValueError("Déplace la sauvegarde OptiScaler.ini.legion.bak avant de continuer.")
+                    raise ValueError("Déplace la sauvegarde OptiScaler.ini.optimako.bak avant de continuer.")
                 shutil.copyfile(folder / "OptiScaler.ini", backup)
     else:
         folder, exe = target._guess_patch_target(game)
@@ -211,13 +211,13 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
         if any(p.name.casefold() in names for p in folder.iterdir()):
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
-    with tempfile.TemporaryDirectory(dir=folder,prefix=".legion-") as work:
+    with tempfile.TemporaryDirectory(dir=folder,prefix=".optimako-") as work:
         work = Path(work)
         staged = work/"new"
         staged.mkdir()
         if enable:
             shutil.copytree(bundle/"OptiScaler",staged/"OptiScaler")
-            (staged/"OptiScaler/.legion-owned").touch()
+            (staged/"OptiScaler/.optimako-owned").touch()
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)

@@ -1,7 +1,7 @@
 {
-  "name": "legion-framegen",
-  "version": "0.1.18",
-  "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Legion Go 2",
+  "name": "decky-optimako",
+  "version": "0.1.19",
+  "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Decky Loader sous Linux",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Fing3rSalad/DeckyMultiFrameGen-Legion.git"
+    "url": "https://github.com/Fing3rSalad/DeckyOptiMako.git"
   },
   "keywords": [
     "decky",

@@ -1,5 +1,5 @@
 {
-  "name": "Legion FrameGen",
+  "name": "OptiMako",
   "author": "Fing3rSalad / MWGIH",
   "flags": [],
   "api_version": 1,
@@ -9,7 +9,7 @@
       "optiscaler",
       "mako"
     ],
-    "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Legion Go 2",
+    "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Decky Loader sous Linux",
     "image": ""
   }
 }

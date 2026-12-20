@@ -10,7 +10,7 @@ sys.modules.setdefault("decky",types.SimpleNamespace())
 from multifg import games, releases, shortcuts
 
 
-class LegionTests(unittest.TestCase):
+class OptiMakoTests(unittest.TestCase):
     def test_components(self):
         for kind, tag, name in [
             ("opti","v0.9.5","Optiscaler_0.9.5-final.20261116.7z"),
@@ -38,7 +38,7 @@ class LegionTests(unittest.TestCase):
     def test_options(self):
         base="MANGOHUD=1 %command% -dx12"
         both=games.options(base,"123","/bin/mako-launch",True,True)
-        self.assertIn("MAKO_PROFILE=legion-123",both)
+        self.assertIn("MAKO_PROFILE=optimako-123",both)
         self.assertIn("/bin/mako-launch %command% -dx12",both)
         self.assertEqual(both.count("%command%"),1)
         with self.assertRaises(ValueError):
@@ -124,7 +124,7 @@ class LegionTests(unittest.TestCase):
 
     def test_witcher_mako_switch(self):
         opts=games.options("--launcher-skip","292030","/home/jean-pierre/.local/bin/mako-launch",True,True)
-        self.assertEqual(opts, games.OPTI+"MAKO_PROFILE=legion-292030 /home/jean-pierre/.local/bin/mako-launch %command% --launcher-skip")
+        self.assertEqual(opts, games.OPTI+"MAKO_PROFILE=optimako-292030 /home/jean-pierre/.local/bin/mako-launch %command% --launcher-skip")
 
     def test_hdr_per_game(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -153,7 +153,7 @@ class LegionTests(unittest.TestCase):
             self.assertTrue(rec["native"])
             self.assertTrue(rec["non_steam"])
             line=games.options(args,sc["appid"],"/bin/mako-launch",False,True)
-            self.assertIn("MAKO_PROFILE=legion-3999999999",line)
+            self.assertIn("MAKO_PROFILE=optimako-3999999999",line)
             self.assertTrue(line.endswith(("%command% "+args).strip()))
             self.assertNotIn("WINEDLLOVERRIDES",line)
 
