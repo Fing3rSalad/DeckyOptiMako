@@ -453,7 +453,7 @@ function Content(){
   const showOptiSection=!!profile && !running && !native;
   const endsWithFold=showOptiSection ? !!profile?.opti && !config : !!(showMako && profile?.mako && !advanced);
   const outdated=profile?.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti;
-  return <div ref={ref}>
+  return <div ref={ref} data-optimako-panel="">
     {/* Quick Tab fournit un bandeau sticky transparent autour du titre. */}
     <style>{`
       div:has(> [data-optimako-title]) {
@@ -462,7 +462,21 @@ function Content(){
         box-shadow: 0 0 7px 12px #0e141b;
       }
       [data-optimako-title] { box-shadow: none; }
+      /* Fill spare space in both Decky and Quick Tab without fixing the footer. */
+      [data-optimako-panel],
+      div:has(> [data-optimako-panel]),
+      div:has(> div > [data-optimako-panel]) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+      }
+      div:has(> div > [data-optimako-panel]) {
+        height: auto !important;
+        padding-bottom: 0 !important;
+      }
+      [data-optimako-panel] > :last-child { margin: auto 0 0; }
     `}</style>
+    <div style={{display:"flow-root"}}>
     <PanelSection>
       {selected ?
         <Row><Field label={<span style={{display:"block",whiteSpace:"normal",overflowWrap:"anywhere"}}>
@@ -554,8 +568,9 @@ function Content(){
       {info?.message && <Row><Field label={info.message}/></Row>}
     </PanelSection>
     <SectionDivider afterFold={!showParts && !info?.message}/>
+    </div>
     <PanelSection>
-      <Row><Field description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
+      <Row><Field bottomSeparator="none" description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
     </PanelSection>
   </div>
 }
