@@ -167,7 +167,7 @@ def stage(cache, folder, staged, mode, managed):
                 raise ValueError(f"OptiScaler incompatible avec Rise ({key}).")
         ini.write_text(text,encoding="utf-8")
     if CONFIG in managed or not any(p.name.casefold()==CONFIG for p in folder.iterdir()):
-        text = "REFrameworkConfig_RememberMenuState=true\nREFrameworkConfig_MenuOpen=false\n"
+        text = "REFrameworkConfig_RememberMenuState=true\nREFrameworkConfig_MenuOpen=false\nREFrameworkConfig_MenuKey_V2=121\n"
         if mode=="rise":
             text += "Graphics_UltrawideFix=true\nGraphics_Ultrawide16x10Mode=false\n"
         (staged/CONFIG).write_text(text,encoding="utf-8")
@@ -175,32 +175,36 @@ def stage(cache, folder, staged, mode, managed):
     return info
 
 
-def separate_keys(folder, live=None):
-    """Only move the OptiScaler shortcut if it collides with REFramework."""
-    ini = folder/"OptiScaler.ini"
-    cfg = folder/CONFIG
-    if live and not cfg.exists():
-        cfg = live/CONFIG
-    key = 45
-    if cfg.is_file() and not cfg.is_symlink():
-        m = re.search(rb"(?mi)^REFrameworkConfig_MenuKey_V2\s*=\s*(\d+)",cfg.read_bytes())
-        if m:
-            key = int(m[1])
-    text = ini.read_bytes()
-    m = re.search(rb"(?mi)^ShortcutKey[ \t]*=[ \t]*(auto|0x[0-9a-f]+|\d+)[ \t]*(?=\r?$)",text)
-    if not m:
-        return False
-    value = m[1].lower()
-    shortcut = 45 if value==b"auto" else int(value,16 if value.startswith(b"0x") else 10)
-    if shortcut!=key or not key:
-        return False
-    replacement = b"0x79" if key!=121 else b"0x2D"
-    with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
-        out.write(text[:m.start(1)]+replacement+text[m.end(1):])
+def _replace_key(path, match, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as out:
+        out.write(match.string[:match.start(1)]+value+match.string[match.end(1):])
     temp = Path(out.name)
     try:
-        shutil.copymode(ini,temp)
-        temp.replace(ini)
+        shutil.copymode(path,temp)
+        temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
-    return True
+
+
+def separate_keys(folder):
+    """Migrate the former F10/Insert pair without changing custom bindings."""
+    ini, cfg = folder/"OptiScaler.ini", folder/CONFIG
+    if not cfg.is_file() or cfg.is_symlink() or ini.is_symlink():
+        return False
+    data = cfg.read_bytes()
+    key = re.search(rb"(?mi)^REFrameworkConfig_MenuKey_V2[ \t]*=[ \t]*(\d+)[ \t]*(?=\r?$)",data)
+    if key and int(key[1]) not in (45,121):
+        return False
+    shortcut = re.search(rb"(?mi)^ShortcutKey[ \t]*=[ \t]*(auto|0x[0-9a-f]+|\d+)[ \t]*(?=\r?$)",ini.read_bytes())
+    if not key:
+        if b"REFrameworkConfig_MenuOpen=" not in data:
+            return False
+        newline = b"\r\n" if b"\r\n" in data else b"\n"
+        end = re.search(rb"()\Z",data)
+        _replace_key(cfg,end,(b"" if data.endswith(b"\n") else newline)+b"REFrameworkConfig_MenuKey_V2=121"+newline)
+    elif int(key[1])==45:
+        _replace_key(cfg,key,b"121")
+    if shortcut and shortcut[1].lower() in (b"0x79",b"121"):
+        _replace_key(ini,shortcut,b"0x2D")
+        return True
+    return False

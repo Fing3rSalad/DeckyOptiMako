@@ -290,7 +290,7 @@ class RefTests(unittest.TestCase):
         self.game["appid"]="999"
         self.deploy()
         self.assertFalse((self.root/"ref_ui.ini").exists())
-        self.assertNotIn("MenuKey_V2",(self.root/ref.CONFIG).read_text())
+        self.assertIn("MenuKey_V2=121",(self.root/ref.CONFIG).read_text())
 
     def test_changed_again_after_restore(self):
         ini=self.bundle/"OptiScaler/fakenvapi.ini"
@@ -341,7 +341,7 @@ class RefTests(unittest.TestCase):
         self.deploy()
         self.assertEqual((self.root/"ref_ui.ini").read_bytes(),layout)
         cfg=(self.root/ref.CONFIG).read_bytes()
-        self.assertIn(b"MenuKey_V2=45\r\n",cfg)
+        self.assertIn(b"MenuKey_V2=121\r\n",cfg)
         self.assertNotIn(b"\n",cfg.replace(b"\r\n",b""))
 
     def test_partial_backup_preserves_other_preferences(self):
@@ -362,15 +362,32 @@ class RefTests(unittest.TestCase):
         for n,value in self.runtime_files.items():
             self.assertEqual((archives[0]/n).read_text(),"changed" if n==ref.CONFIG else value)
 
-    def test_hotkeys_only_on_collision(self):
+    def test_migrate_hotkeys(self):
         ini=self.root/"OptiScaler.ini"
-        ini.write_bytes(b"ShortcutKey=auto\r\nFGShortcutKey=auto\r\n")
+        cfg=self.root/ref.CONFIG
+        ini.write_bytes(b"ShortcutKey=0x79\r\nFGShortcutKey=auto\r\n")
+        cfg.write_bytes(b"REFrameworkConfig_MenuKey_V2=45\r\n")
         self.assertTrue(ref.separate_keys(self.root))
-        self.assertEqual(ini.read_bytes(),b"ShortcutKey=0x79\r\nFGShortcutKey=auto\r\n")
+        self.assertEqual(ini.read_bytes(),b"ShortcutKey=0x2D\r\nFGShortcutKey=auto\r\n")
+        self.assertEqual(cfg.read_bytes(),b"REFrameworkConfig_MenuKey_V2=121\r\n")
         self.assertFalse(ref.separate_keys(self.root))
-        (self.root/ref.CONFIG).write_text("REFrameworkConfig_MenuKey_V2=46")
+        cfg.write_text("REFrameworkConfig_MenuKey_V2=46")
         ini.write_text("ShortcutKey=auto")
         self.assertFalse(ref.separate_keys(self.root))
+        self.assertEqual(cfg.read_text(),"REFrameworkConfig_MenuKey_V2=46")
+
+    def test_shortcuts_after_reactivation(self):
+        template=self.bundle/"OptiScaler.ini"
+        template.write_text(template.read_text()+"ShortcutKey=auto\n")
+        old=self.deploy()
+        self.assertIn("MenuKey_V2=121",(self.root/ref.CONFIG).read_text())
+        self.runtime()
+        ini=self.root/"OptiScaler.ini"
+        ini.write_text(ini.read_text().replace("ShortcutKey=auto","ShortcutKey=0x79"))
+        self.deploy(old,False)
+        self.deploy()
+        self.assertIn("ShortcutKey=0x2D",ini.read_text())
+        self.assertIn("MenuKey_V2=121",(self.root/ref.CONFIG).read_text())
 
     def test_ref_release_and_digest(self):
         from multifg import daily

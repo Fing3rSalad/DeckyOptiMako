@@ -262,11 +262,14 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all((support/n).is_file() for n in old["files"])):
             ini = folder / "OptiScaler.ini"
-            with rollback_files(ini):
+            managed_cfg = bool(mode and previous_ref.get("config"))
+            with rollback_files(ini,*([folder/ref.CONFIG] if managed_cfg else [])):
                 unchanged = amd.sha256_file(ini) == old["ini"]
                 changed = enable_dx11(folder,bg3)
-                if mode:
+                if managed_cfg:
                     changed = ref.separate_keys(folder) or changed
+                    if ref.CONFIG in managed:
+                        old = {**old,"reframework":{**previous_ref,"config":amd.sha256_file(folder/ref.CONFIG)}}
                 if changed and unchanged:
                     old = {**old, "ini": amd.sha256_file(ini)}
                 if hook != previous:
@@ -380,7 +383,13 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
             # still identified as custom on the next removal.
             if old or not defaults:
                 new_files += restore.apply(bundle.parent,game.get("appid"),folder,staged,old,mode,bg3,info,archive)
-            if mode and ref.separate_keys(staged,folder):
+            if (mode and old and previous_ref.get("config") and not (staged/ref.CONFIG).exists()
+                    and cleanup.regular(folder,ref.CONFIG) and ref.CONFIG not in old.get("preexisting",[])
+                    and b"REFrameworkConfig_MenuOpen=" in cleanup.header(folder/ref.CONFIG)):
+                shutil.copy2(folder/ref.CONFIG,staged/ref.CONFIG)
+                old_files += (ref.CONFIG,)
+                new_files += (ref.CONFIG,)
+            if mode and ref.separate_keys(staged):
                 if "OptiScaler.ini" in info.get("restored",{}):
                     info["restored"]["OptiScaler.ini"][1] = amd.sha256_file(staged/"OptiScaler.ini")
                 elif "OptiScaler.ini" not in archive:

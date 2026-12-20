@@ -94,6 +94,9 @@ def restore_ref(source,folder,staged):
     if all(marker in saved.encode() for marker in cleanup.TEXT[ref.CONFIG]):
         prefs = {key:prefix+value for _,key,prefix,value in entries(saved) if not key[0]}
         for _,key,prefix,value in entries(required):
+            if key[1]=="reframeworkconfig_menukey_v2" and key in prefs:
+                if prefs[key].split("=",1)[1].strip()!="45":
+                    continue
             prefs[key] = prefix+value
         newline = "\r\n" if "\r\n" in saved else "\n"
         cfg.write_bytes("".join(line+newline for line in prefs.values()).encode())

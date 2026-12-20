@@ -406,7 +406,7 @@ function Content(){
         <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
           disabled={busy||running} onChange={opti=>edit({opti})}/></Row>
         {profile.opti && refMode && <Row><Field label="REFramework"
-          description={(rise?"DLSS en jeu · ":"")+"Par défaut, F10 pour OptiScaler et Inser pour REFramework."}/></Row>}
+          description={(rise?"DLSS en jeu · ":"")+"Par défaut, Inser pour OptiScaler et F10 pour REFramework."}/></Row>}
         {profile.opti && !rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
           min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
           value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
