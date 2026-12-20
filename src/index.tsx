@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
@@ -77,6 +77,95 @@ function liveQueue(saved:LiveProfile, running:boolean, report:(text:string,resto
   };
 }
 
+// Quick Tab and Decky render separate copies of Content in the same Steam context.
+function store<T>(initial:T){
+  let value=initial;
+  const listeners=new Set<()=>void>();
+  return {
+    read:()=>value,
+    write(next:T){
+      if(Object.is(value,next)) return;
+      value=next;
+      listeners.forEach(fn=>fn());
+    },
+    subscribe(fn:()=>void){
+      listeners.add(fn);
+      return ()=>{listeners.delete(fn)};
+    },
+    used:()=>listeners.size>0
+  };
+}
+const picker=store<string|null>(null);
+const pick=picker.write;
+const dialog=store(false);
+let closeTimer:ReturnType<typeof setTimeout>|undefined;
+function onDialog(open:boolean){
+  clearTimeout(closeTimer);
+  if(open) dialog.write(true);
+  else closeTimer=setTimeout(()=>dialog.write(false),600);
+}
+
+type PanelState={profile?:LiveProfile;baseline?:LiveProfile;saving:boolean;pending:boolean;msg:string};
+function createPanel(key:string,id:string,native:boolean,running:boolean){
+  const state=store<PanelState>({saving:false,pending:false,msg:""});
+  const patch=(changes:Partial<PanelState>)=>state.write({...state.read(),...changes});
+  let enqueue:ReturnType<typeof liveQueue>|undefined;
+  let loaded=false;
+  function release(){
+    // Allow a handoff between tabs and finish any queued writes before discarding the draft.
+    setTimeout(()=>{
+      const {pending,saving}=state.read();
+      if(!pending && !saving && !state.used() && panels.get(key)?.read===state.read) panels.delete(key);
+    },0);
+  }
+  function reset(saved:LiveProfile){
+    enqueue=liveQueue(saved,running,(msg,restore)=>{
+      const profile=state.read().profile;
+      if(profile && restore) patch({profile:{...profile,factor:restore.factor,mode:restore.mode,settings:restore.settings}});
+      patch({saving:false,msg});
+      release();
+    });
+    patch({profile:saved,baseline:saved});
+  }
+  return {
+    read:state.read,
+    subscribe(fn:()=>void){
+      const detach=state.subscribe(fn);
+      if(id && !loaded){
+        loaded=true;
+        game(id).then(p=>reset({...p,id,opti:!native && p.opti})).catch(()=>{
+          loaded=false;
+          patch({msg:"Impossible de charger le profil."});
+        });
+      }
+      return ()=>{detach();release()};
+    },
+    reset,
+    say:(msg:string)=>patch({msg}),
+    wait:(pending:boolean)=>{patch({pending});if(!pending)release()},
+    edit(changes:Partial<Profile>,settings:Partial<Tuning>={},auto=false){
+      const {profile,baseline,pending}=state.read();
+      if(!profile || pending) return;
+      const next={...profile,...changes,settings:{...profile.settings,...settings}};
+      if(auto && baseline?.mako && enqueue){
+        patch({profile:next,msg:"",saving:true});
+        enqueue(next);
+      } else patch({profile:next,msg:""});
+    }
+  };
+}
+const panels=new Map<string,ReturnType<typeof createPanel>>();
+function usePanel(id:string,native:boolean,running:boolean){
+  const key=JSON.stringify([id,native,running]);
+  let panel=panels.get(key);
+  if(!panel){
+    panel=createPanel(key,id,native,running);
+    panels.set(key,panel);
+  }
+  const state=useSyncExternalStore(panel.subscribe,panel.read);
+  return {...panel,...state};
+}
+
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [games,setGames] = useState<Game[]>([]);
@@ -84,18 +173,9 @@ function Content(){
   // Steam hides the QAM while a Steam dialog is open. Keep the current
   // profile until the dialog has handed focus back to the panel.
   const qamVisible = useQuickAccessVisible();
-  const [dialog,setDialog]=useState(false);
-  const closeTimer=useRef<ReturnType<typeof setTimeout>>();
-  const onDialog=useCallback((open:boolean)=>{
-    clearTimeout(closeTimer.current);
-    if(open) setDialog(true);
-    else closeTimer.current=setTimeout(()=>setDialog(false),600);
-  },[]);
-  useEffect(()=>()=>clearTimeout(closeTimer.current),[]);
-  const visible=qamVisible || dialog;
-  const [picked,pick] = useState<string|null>(null);
-  const [baseline,remember]=useState<LiveProfile>();
-  const [saving,setSaving]=useState(false);
+  const modalOpen=useSyncExternalStore(dialog.subscribe,dialog.read);
+  const visible=qamVisible || modalOpen;
+  const picked=useSyncExternalStore(picker.subscribe,picker.read);
   const selected = useSelectedGame(picked);
   useEffect(()=>{
     try { localStorage.removeItem(PICKED); } catch { /* Older selection ignored */ }
@@ -110,12 +190,8 @@ function Content(){
   const running = selected?.source === "running";
   const selectedRecord=games.find(g=>g.id===id);
   const native=selectedRecord?.native ?? Number(id)>=0x80000000;
-  const [loaded,set] = useState<(Profile & {id:string})>();
-  const queue=useRef<ReturnType<typeof liveQueue>>();
-  const profile=loaded && loaded.id===id ? loaded : undefined;
+  const {profile,baseline,saving,pending,msg,say,wait,edit,reset}=usePanel(id||"",native,running);
   const [info,refresh] = useState<Status>();
-  const [pending,wait] = useState(false);
-  const [msg,say] = useState("");
   const [open,expand] = useState(false);
   const busy = pending || !info || info.busy;
   const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
@@ -132,29 +208,6 @@ function Content(){
     const timer=setInterval(poll,2500);
     return ()=>clearInterval(timer);
   },[visible]);
-  useEffect(()=>{
-    let active=true;
-    set(undefined); remember(undefined); setSaving(false); say("");
-    queue.current=undefined;
-    if(id) game(id).then(p=>{
-      if(!active) return;
-      const saved={...p,id,opti:!native && p.opti};
-      set(saved); remember(saved);
-    }).catch(error);
-    return ()=>{active=false};
-  },[id,native,running]);
-  useEffect(()=>{
-    if(!baseline?.mako || baseline.id!==id) return;
-    let active=true;
-    queue.current=liveQueue(baseline,running,(text,restore)=>{
-        if(!active) return;
-        setSaving(false);
-        if(restore) set(current=>current?.id===id ?
-          {...current,factor:restore.factor,mode:restore.mode,settings:restore.settings}:current);
-        say(text);
-    });
-    return ()=>{active=false;queue.current=undefined};
-  },[baseline,id,running]);
   async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
     try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
@@ -162,12 +215,7 @@ function Content(){
   }
   function changeMako(changes:Partial<Pick<Profile,"factor"|"mode">>, settings:Partial<Tuning>={}){
     if(!id || !profile?.mako || busy) return;
-    const next={...profile,...changes,settings:{...profile.settings,...settings}};
-    set(next);
-    if(baseline?.mako && queue.current){
-      say(""); setSaving(true);
-      queue.current(next);
-    }
+    edit(changes,settings,true);
   }
   function chooseGame(){
     onDialog(true);
@@ -191,7 +239,7 @@ function Content(){
       }
       if(!confirmed) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       const saved={...profile,version:profile.opti?info?.installed.opti || "":""};
-      set(saved); remember(saved);
+      reset(saved);
       say("Profil appliqué. Relance le jeu pour l’utiliser.");
     } catch { error(); } finally { wait(false); }
   }
@@ -214,7 +262,7 @@ function Content(){
     {profile && <>
       <PanelSection title="Mako FrameGen">
         <Row><ToggleField label="Activer MAKO" checked={profile.mako}
-          disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
+          disabled={busy||running} onChange={mako=>edit({mako})}/></Row>
         {profile.mako && <>
           <Row><ToggleField label="Mode adaptatif" checked={profile.settings.adaptive} disabled={busy}
             onChange={adaptive=>changeMako({},{adaptive})}/></Row>
@@ -237,15 +285,15 @@ function Content(){
             value={profile.settings.reserve/5} onChange={n=>changeMako({},{reserve:n*5})}/></Row>
           <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
             description={running?"Nécessite de relancer le jeu.":undefined}
-            disabled={busy||running} onChange={hdr=>set({...profile,hdr})}/></Row>
+            disabled={busy||running} onChange={hdr=>edit({hdr})}/></Row>
         </>}
       </PanelSection>
       {!native && <PanelSection title="Optiscaler">
         <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
-          disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>
+          disabled={busy||running} onChange={opti=>edit({opti})}/></Row>
         {profile.opti && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
           min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
-          value={hooks.indexOf(profile.hook)} onChange={n=>set({...profile,hook:hooks[n]})}/></Row>}
+          value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
       </PanelSection>}
     </>}
     <PanelSection title="Composants">
@@ -268,5 +316,6 @@ function Content(){
 }
 export default definePlugin(()=>({
   name:"Legion FrameGen",titleView:<div className={staticClasses.Title}>Legion FrameGen</div>,
+  onDismount:()=>{clearTimeout(closeTimer);panels.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));
