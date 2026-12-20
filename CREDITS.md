@@ -2,6 +2,8 @@
 
 OptiMako est une adaptation de Decky MultiFrameGen. Cette version utilise OptiScaler stable et MAKO. Les crédits et notices du projet original sont conservés ci-dessous à titre historique.
 
+[REFramework](https://github.com/praydog/REFramework) de praydog (MIT) est téléchargé séparément. La sélection des jeux s’inspire de [fsr4-lite-steamos](https://github.com/drew1522/fsr4-lite-steamos) de drew1522 et du guide de compatibilité OptiScaler.
+
 ## Decky MultiFrameGen
 
 Decky MultiFrameGen brings four existing projects together in one Decky plugin. All the real work is theirs:

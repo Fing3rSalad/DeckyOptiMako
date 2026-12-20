@@ -83,7 +83,13 @@ class Target:
         except Exception as exc:
             decky.logger.error(f"[Framegen] running exe scan failed: {exc}")
             return None
-        normalized_candidates = [(exe, self._normalized_path_string(str(exe))) for exe in candidates]
+        normalized_candidates = []
+        for exe in candidates:
+            name = self._normalized_path_string(str(exe))
+            # Proton maps Steam libraries to drive letters as well as Z:.
+            marker = "/steamapps/common/"
+            suffix = name[name.rfind(marker):] if marker in name else name
+            normalized_candidates.append((exe,suffix))
         matches: list[tuple[int, Path]] = []
         for line in process_lines:
             normalized_line = self._normalized_path_string(line)

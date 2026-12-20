@@ -18,6 +18,14 @@ Depuis l’accueil, **Choisir un jeu** ouvre une fenêtre défilante. Ferme-la s
 
 Avant de retirer l’ancienne entrée, sauvegarde ses dossiers dans ~/homebrew/settings et ~/homebrew/data. Pour une première migration, copie le contenu des deux dossiers Legion-FrameGen dans les dossiers OptiMako correspondants, sans écraser un profil plus récent. Si Quick Tab est utilisé, remplace son raccourci par OptiMako. Les anciennes commandes Steam et les profils MAKO legion-APPID restent reconnus. Le prochain clic sur **Appliquer au jeu** utilise les nouveaux identifiants.
 
+## REFramework automatique
+
+Jeu fermé, active OptiScaler et choisis **Appliquer au jeu**. Pour Monster Hunter Wilds, Dragon’s Dogma 2, Devil May Cry 5, Pragmata, Resident Evil 2 et 3 (remakes), 4 (remake), 7, Village et Requiem, le profil ajoute REFramework avec l’override Proton de dinput8.dll. Les anciennes branches non-RT de RE2, RE3 et RE7 ne sont pas prises en charge. La détection repose sur les identifiants Steam ou le nom exact de l’exécutable des raccourcis Windows directs.
+
+**Monster Hunter Rise** utilise une variante pour le 16:10. REFramework est facultatif pour OptiScaler dans ce jeu, mais ce profil les installe ensemble. Le [guide d’OptiScaler](https://github.com/optiscaler/OptiScaler/wiki/Monster-Hunter-Rise) recommande le hook d3d12.dll et le chargement de REFramework sous le nom ReShade64.dll. Sélectionne DLSS dans le jeu. Si aucun fichier re2_fw_config.txt n’existe, le plugin active le correctif de format d’image et laisse les bandes noires désactivées. Ouvre REFramework avec Inser pour ajuster ces paramètres.
+
+Le premier déploiement télécharge uniquement sur demande la [version universelle non-VR de praydog](https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52). L’archive et la DLL sont vérifiées par SHA-256. Aucune vérification périodique supplémentaire. En cas de conflit avec une DLL existante, l’installation est bloquée. Désactiver OptiScaler retire la DLL gérée et sa configuration si elle est inchangée. Les configurations personnelles, scripts et journaux créés par le jeu sont conservés.
+
 ## DirectX 11 expérimental
 
 OptiScaler sélectionne automatiquement le chemin DX11 vers DX12 avec Dx11Upscaler=fsr31_12. Ce réglage ne force pas le jeu à changer de moteur de rendu. Réapplique les profils existants pour mettre à jour leur INI. Les réglages DX11 personnalisés sont conservés. Le fonctionnement sous Proton dépend du jeu et de son intégration temporelle.

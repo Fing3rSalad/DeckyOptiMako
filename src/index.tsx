@@ -8,10 +8,10 @@ import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
 
 type Part = "opti" | "mako";
-type Game = { id:string; name:string; native:boolean; shortcut:boolean };
+type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
-type Profile = { hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
+type Profile = { refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
 type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[string],Game[]>("library");
@@ -272,13 +272,16 @@ function Content(){
         }}/>);
     } catch {onDialog(false);error()} finally {setListing(false)}
   }
+  const refMode=selectedRecord?.refMode || "";
+  const rise=refMode==="rise";
+  const hook=rise?"d3d12.dll":profile?.hook || "dxgi.dll";
   async function apply(){
     if(!id || !profile || running || busy || saving) return;
-    wait(true); say("Application en cours…");
+    wait(true); say(profile.opti && refMode?"Installation d’OptiScaler et REFramework…":"Application en cours…");
     try {
       const current=await readLaunchOptions(Number(id));
       if(current===null) return say("Impossible de lire les options de lancement Steam.");
-      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,profile.hook);
+      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
       if(!writeLaunchOptions(Number(id),r.launch)) return say("Options Steam à saisir manuellement : "+(r.launch || "laisser vide"));
       let confirmed=false;
@@ -287,13 +290,14 @@ function Content(){
         if(await readLaunchOptions(Number(id))===r.launch){confirmed=true;break;}
       }
       if(!confirmed) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
-      const saved={...profile,version:profile.opti?info?.installed.opti || "":""};
+      const saved={...profile,hook,refMode:profile.opti?refMode:"",version:profile.opti?info?.installed.opti || "":""};
       reset(saved);
       say("Profil appliqué. Relance le jeu pour l’utiliser.");
     } catch { error(); } finally { wait(false); }
   }
   const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
-  const dirty=!running && profile && baseline?.id===profile.id && needsApply(baseline,profile,info?.installed.opti);
+  const dirty=!running && profile && baseline?.id===profile.id &&
+    (needsApply(baseline,profile,info?.installed.opti) || (profile.opti && baseline.refMode!==refMode));
   const gameName=selected?.name || selectedRecord?.name;
   return <div ref={ref}>
     <PanelSection>
@@ -345,7 +349,9 @@ function Content(){
       {!native && <PanelSection title="Optiscaler">
         <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
           disabled={busy||running} onChange={opti=>edit({opti})}/></Row>
-        {profile.opti && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
+        {profile.opti && refMode && <Row><Field label="REFramework"
+          description={rise?"Automatique · d3d12.dll + ReShade64.dll · Sélectionne DLSS en jeu.":"Automatique avec OptiScaler · dinput8.dll"}/></Row>}
+        {profile.opti && !rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
           min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
           value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
       </PanelSection>}

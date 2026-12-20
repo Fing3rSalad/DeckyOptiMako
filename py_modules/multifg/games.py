@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from . import fsr4lite as amd
+from . import fsr4lite as amd, reframework as ref
 from .target import Target
 from .releases import enable_dx11
 
@@ -13,10 +13,11 @@ HOOKS = ("dxgi.dll","winmm.dll","version.dll","dbghelp.dll","d3d12.dll","wininet
 SUPPORT = ("OptiScaler.ini", "OptiScaler")
 
 
-def override(hook):
+def override(hook, mode=""):
     if hook not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
-    return f"WINEDLLOVERRIDES={hook[:-4]}=n,b SteamDeck=0 "
+    names = hook[:-4] + (",dinput8" if mode=="standard" else "")
+    return f"WINEDLLOVERRIDES={names}=n,b SteamDeck=0 "
 
 
 def tuning(value=None):
@@ -67,7 +68,7 @@ def launcher_config(home, app, hdr):
     return target
 
 
-def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll"):
+def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll", ref_mode=""):
     import shlex
     base = RUN.sub("", current).strip()
     if opti and "WINEDLLOVERRIDES=" in base:
@@ -81,7 +82,7 @@ def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll"):
         if config:
             prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
         base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
-    return (override(hook) if opti else "") + base
+    return (override(hook,ref_mode) if opti else "") + base
 
 
 def matches(applied, factor, opts):
@@ -154,6 +155,9 @@ gpu_headroom_percent = {opts["reserve"]}
 
 
 def deploy(game, bundle, old, enable, hook="dxgi.dll"):
+    mode = game.get("ref_mode","") if enable else ""
+    if mode=="rise" and hook!="d3d12.dll":
+        raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
     previous = old.get("hook","dxgi.dll") if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
@@ -168,6 +172,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         folder = Path(old["folder"]).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir():
             raise ValueError("Le jeu a changé de dossier.")
+        managed = ref.check(folder,old,mode) if mode or old.get("reframework") else ()
+        old_files += managed
         if any((folder/n).is_symlink() for n in old_files):
             raise ValueError("Lien symbolique inattendu.")
         if enable and hook != previous and any(p.name.casefold() == hook for p in folder.iterdir()):
@@ -179,7 +185,10 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
             raise ValueError("Le dossier OptiScaler a changé.")
         support = folder / "OptiScaler"
         # A MAKO-only change must leave a healthy OptiScaler installation intact.
-        if (enable and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
+        previous_ref = old.get("reframework") or {}
+        same_ref = (not mode and not previous_ref) or (mode and previous_ref.get("mode")==mode
+                    and previous_ref.get("build")==ref.BUILD and ref.filename(mode) in managed)
+        if (enable and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all((support/n).is_file() for n in old["files"])):
@@ -208,6 +217,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         folder = folder.resolve()
         if not exe or not folder.is_relative_to(root):
             raise ValueError("Exécutable Windows introuvable.")
+        managed = ref.check(folder,None,mode) if mode else ()
         names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
         if any(p.name.casefold() in names for p in folder.iterdir()):
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
@@ -221,10 +231,18 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)
+            ref_info = None
+            if mode:
+                ref_info = ref.stage(bundle.parent/"reframework",folder,staged,mode,managed)
+                new_files += (ref.filename(mode),)
+                if ref_info.get("config"):
+                    new_files += (ref.CONFIG,)
             info = dict(folder=str(folder),files=[str(p.relative_to(staged/"OptiScaler"))
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
+            if ref_info:
+                info["reframework"] = ref_info
         moved, created = [], []
         try:
             for n in old_files:
@@ -233,6 +251,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
                     moved.append(n)
             if enable:
                 for n in new_files:
+                    if (folder/n).exists() or (folder/n).is_symlink():
+                        raise ValueError(f"{n} existe déjà. Installation annulée.")
                     (staged/n).rename(folder/n)
                     created.append(n)
         except Exception:

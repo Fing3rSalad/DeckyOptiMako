@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 import decky
-from multifg import compatibility, daily, games, releases, shortcuts, steam_library
+from multifg import compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -18,12 +18,16 @@ def records(app=None):
     result = [g for g in steam_library.installed_games(HOME,app) if g["install_found"]]
     for g in result:
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""))
+        g["ref_mode"] = "" if g["native"] else ref.plan(g["appid"])
     if app is not None and result:
         return {app:result[0]}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
         if app is None or key == app:
-            result.append(shortcuts.picker_record(HOME,shortcut,tools.get(key,"")))
+            g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
+            if not g["native"]:
+                g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name)
+            result.append(g)
     return {str(g["appid"]):g for g in result}
 
 
@@ -58,6 +62,13 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Jeu introuvable.")
     if game.get("native") and opti:
         raise ValueError("OptiScaler nécessite un jeu Windows compatible.")
+    mode_ref = game.get("ref_mode","") if opti else ""
+    if mode_ref and not game.get("settled",True):
+        raise ValueError("Attends la fin de l’installation ou de la vérification Steam.")
+    if mode_ref and app in ("883710","952060","418370") and "non-rt" in game.get("branch",""):
+        raise ValueError("Cette version non-RT du jeu nécessite un ancien REFramework.")
+    if mode_ref=="rise":
+        hook="d3d12.dll"
     if mako and not runner():
         raise ValueError("Installe MAKO.")
     if opti and not versions()["opti"]:
@@ -67,7 +78,9 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         original = games.legacy_options(app, original)
     base = games.RUN.sub("",original)
     if old and current != old["written"] and old.get("opti"):
-        base = base.removeprefix(games.override(old["opti"].get("hook","dxgi.dll")))
+        previous = old["opti"]
+        base = base.removeprefix(games.override(previous.get("hook","dxgi.dll"),
+                                (previous.get("reframework") or {}).get("mode","")))
     base = re.sub(r"\bMAKO_PROFILE=(?:legion|optimako)-\d+ +","",base)
     import shlex
     for prefix in ("legion","optimako"):
@@ -79,7 +92,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             config = games.launcher_config(HOME,app,hdr)
         elif hdr:
             raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    launch = games.options(base,app,runner(),opti,mako,config,hook)
+    launch = games.options(base,app,runner(),opti,mako,config,hook,mode_ref)
     SETTINGS.mkdir(parents=True,exist_ok=True)
     if mako:
         games.profile(HOME,app,factor,mode,settings)
@@ -119,7 +132,7 @@ class Plugin:
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []
         items = await asyncio.to_thread(records,app or None)
-        return sorted([dict(id=i,name=g["name"],native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
+        return sorted([dict(id=i,name=g["name"],refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self, wait:bool=False):
         if wait:
@@ -143,7 +156,8 @@ class Plugin:
 
     async def game(self, app:str):
         data = state(app)[1]
-        return dict(settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
+        ref_info = (data.get("opti") or {}).get("reframework") or {}
+        return dict(refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
