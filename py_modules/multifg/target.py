@@ -1,5 +1,5 @@
 """Détection des exécutables adaptée de Decky Framegen (voir licenses)."""
-import re, subprocess, decky
+import os, re, subprocess, decky
 from pathlib import Path
 BAD_EXE_SUBSTRINGS = [
     "crashreport",
@@ -31,9 +31,12 @@ class Target:
             return []
         candidates: list[Path] = []
         try:
-            for exe in install_root.rglob("*.exe"):
-                if exe.is_file():
-                    candidates.append(exe)
+            for folder, _, names in os.walk(install_root):
+                for name in names:
+                    if name.casefold().endswith(".exe"):
+                        exe = Path(folder)/name
+                        if not exe.is_symlink() and exe.is_file():
+                            candidates.append(exe)
         except Exception as exc:
             decky.logger.error(f"[Framegen] exe scan failed for {install_root}: {exc}")
         return candidates

@@ -186,10 +186,10 @@ function Content(){
   useEffect(()=>{
     if(selected?.source==="running" || selected?.source==="library") pick(null);
   },[selected?.source]);
-  const id = !visible || (selected?.source==="picked" && !games.some(g=>g.id===picked)) ? undefined : selected?.appid;
+  const id = !visible || !ready || (selected?.source==="picked" && !games.some(g=>g.id===picked)) ? undefined : selected?.appid;
   const running = selected?.source === "running";
   const selectedRecord=games.find(g=>g.id===id);
-  const native=selectedRecord?.native ?? Number(id)>=0x80000000;
+  const native=selectedRecord?.native ?? (Number(id)>=0x80000000 || (!!selected && !ready));
   const {profile,baseline,saving,pending,msg,say,wait,edit,reset}=usePanel(id||"",native,running);
   const [info,refresh] = useState<Status>();
   const [open,expand] = useState(false);

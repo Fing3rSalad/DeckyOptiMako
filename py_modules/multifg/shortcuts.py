@@ -11,7 +11,7 @@ import struct
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import steam_library
+from . import compatibility, steam_library
 
 # size caps for what's read from other programs, so a broken or huge file can't stall the panel
 MAX_VDF, MAX_JSON, MAX_YML, MAX_DB = 8 << 20, 16 << 20, 128 << 10, 256 << 20
@@ -404,14 +404,15 @@ def record(home: Path, sc: dict, picked: str | None = None) -> dict:
             "browse_start": prefix_drive_c(sc) or folder or str(home)}
 
 
-def picker_record(home: Path, sc: dict) -> dict:
+def picker_record(home: Path, sc: dict, tool="") -> dict:
     """A native shortcut needs its Steam ID and original arguments, not a Windows game folder."""
     exe = sc["exe"].strip()
     combined = (exe + " " + sc["launch"]).casefold()
     windows = exe.lower().endswith(".exe") or bool(re.search(r"\.exe\b", combined))
     if windows or launcher(sc):
         item = record(home, sc)
-        if item["install_found"] and (windows or _exe_names(item["install_path"])):
+        if item["install_found"] and (windows or not compatibility.is_native(
+                item["install_path"],tool,shortcut=True)):
             return {**item, "native": False}
     return {"appid": sc["appid"], "name": sc["name"] or Path(exe).name or sc["appid"],
             "non_steam": True, "native": True, "install_path": "", "install_found": False}

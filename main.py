@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 import decky
-from multifg import daily, games, releases, shortcuts, steam_library
+from multifg import compatibility, daily, games, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -13,10 +13,15 @@ JOB = {"busy":False, "message":""}
 DAILY = daily.Daily(SETTINGS/"component-versions.json")
 
 
-def records():
-    result = [g for g in steam_library.installed_games(HOME) if g["install_found"]]
+def records(app=None):
+    tools = compatibility.steam_tools(HOME)
+    result = [g for g in steam_library.installed_games(HOME,app) if g["install_found"]]
+    for g in result:
+        g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""))
     for shortcut in shortcuts.all_shortcuts(HOME):
-        result.append(shortcuts.picker_record(HOME,shortcut))
+        key = str(shortcut["appid"])
+        if app is None or key == app:
+            result.append(shortcuts.picker_record(HOME,shortcut,tools.get(key,"")))
     return {str(g["appid"]):g for g in result}
 
 
@@ -46,7 +51,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     settings = games.tuning(settings)
     games.override(hook)
     file, old = state(app)
-    game = records().get(app)
+    game = records(app).get(app)
     if not game:
         raise ValueError("Jeu introuvable.")
     if game.get("native") and opti:
