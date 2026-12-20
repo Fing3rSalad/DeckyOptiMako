@@ -115,6 +115,43 @@ class RefTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.root.iterdir()),["MonsterHunterRise.exe","nvngx_dlss.dll"])
         self.assertEqual(len(list((self.bundle.parent/"recovery").glob("*/re2_fw_config.txt"))),1)
 
+    def test_only_settings_persist(self):
+        old=self.deploy()
+        self.runtime()
+        (self.root/"OptiScaler/fakenvapi.log").write_bytes(b"log")
+        (self.root/"OptiScaler.log").write_bytes(b"OptiScaler log")
+        settings={name:(self.root/name).read_bytes() for name in (ref.CONFIG,"ref_ui.ini")}
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        self.assertEqual({p.relative_to(backup).as_posix():p.read_bytes()
+                          for p in backup.rglob("*") if p.is_file()},
+                         {**settings,".optimako-recovery":ref.RISE.encode()})
+        self.assertFalse((self.root/"OptiScaler.log").exists())
+
+    def test_logs_alone_do_not_rotate_or_copy(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        base=self.bundle.parent/"recovery"
+        last=next(base.iterdir())
+        old=self.deploy()
+        (self.root/"re2_framework_log.txt").write_text("[REFramework] loaded")
+        (self.root/"OptiScaler/fakenvapi.log").write_bytes(b"log")
+        with patch.object(games.cleanup.shutil,"copy2",side_effect=AssertionError("unexpected copy")):
+            self.deploy(old,False)
+        self.assertEqual(list(base.iterdir()),[last])
+        self.assertTrue((last/ref.CONFIG).is_file())
+
+    def test_modified_ini_kept_without_dll(self):
+        ini=self.bundle/"OptiScaler/fakenvapi.ini"
+        ini.write_text("default")
+        old=self.deploy()
+        (self.root/"OptiScaler/fakenvapi.ini").write_text("custom")
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        self.assertEqual((backup/"OptiScaler/fakenvapi.ini").read_text(),"custom")
+        self.assertFalse(list(backup.rglob("*.dll")))
+
     def test_personal_mods(self):
         (self.root/"ref_ui.ini").write_text("my settings")
         old=self.deploy()
@@ -163,7 +200,7 @@ class RefTests(unittest.TestCase):
         self.deploy(old,False)
         backup=next((self.bundle.parent/"recovery").iterdir())
         self.assertEqual((backup/"OptiScaler.ini").read_bytes(),b"custom ini")
-        self.assertEqual((backup/"OptiScaler/fakenvapi.log").read_bytes(),b"log")
+        self.assertFalse((backup/"OptiScaler/fakenvapi.log").exists())
         self.assertEqual([p.name for p in self.root.iterdir()],["MonsterHunterRise.exe"])
 
     def test_rotate_only_same_game_after_success(self):

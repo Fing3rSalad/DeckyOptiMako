@@ -227,7 +227,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
     previous = old.get("hook","dxgi.dll") if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
-    dirs, archive = [], []
+    dirs, archive, transient = [], [], {}
     old_files = (previous,) + SUPPORT if old else ()
     new_files = (hook,) + SUPPORT
     root = Path(game["install_path"]).resolve()
@@ -308,7 +308,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
             if not expected and not log and rel not in (".optimako-owned",".legion-owned"):
                 raise ValueError(f"Origine de {rel} inconnue. Vérifie le dossier OptiScaler.")
             if log:
-                archive.append(name)
+                transient[name] = path.stat()
             owned.append(name)
         if not enable:
             # Move only listed files. A user's mod may share this folder.
@@ -320,7 +320,13 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
         if not enable:
             extra, empty = cleanup.plan(folder,old,HOOKS)
             dirs.extend(empty)
-            archive.extend(extra)
+            # The transaction already holds DLLs and logs until commit. Only
+            # settings need a persistent copy outside the game.
+            for name in extra:
+                if name in (ref.CONFIG, "ref_ui.ini"):
+                    archive.append(name)
+                else:
+                    transient[name] = (folder/name).stat()
             old_files += tuple(n for n in extra if n not in old_files)
     else:
         folder, exe = target._guess_patch_target(game)
@@ -375,6 +381,12 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                 for n in archive:
                     if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=amd.sha256_file(backup/n):
                         raise ValueError(f"{n} a changé. Réessaie une fois le jeu fermé.")
+            for name, before in transient.items():
+                now = (folder/name).lstat()
+                if (not cleanup.regular(folder,name) or now.st_ino!=before.st_ino
+                        or now.st_size!=before.st_size or now.st_mtime_ns!=before.st_mtime_ns
+                        or now.st_ctime_ns!=before.st_ctime_ns):
+                    raise ValueError(f"{name} a changé. Réessaie une fois le jeu fermé.")
             moved, created = [], []
             try:
                 for n in old_files:
