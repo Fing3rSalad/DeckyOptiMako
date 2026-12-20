@@ -205,12 +205,18 @@ function usePanel(id:string,native:boolean,running:boolean){
 }
 
 function Fold({label,open,toggle,update=false}:{label:string;open:boolean;toggle:()=>void;update?:boolean}){
-  return <Row><DialogButton aria-expanded={open} onClick={toggle}
-    aria-label={label+(update?" · Mise à jour disponible":"")}
-    style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",paddingInline:10}}>
-    <span>{label}{update && <span style={{color:"#1a9fff",marginLeft:8}}>●</span>}</span>
-    <span aria-hidden style={{fontSize:21,lineHeight:1}}>{open?"⌄":"›"}</span>
-  </DialogButton></Row>;
+  return <Row><div style={{display:"flex",paddingBlock:8,width:"100%"}}>
+    <DialogButton aria-expanded={open} onClick={toggle}
+      aria-label={label+(update?" · Mise à jour disponible":"")}
+      style={{width:"100%",minWidth:0}}>
+      <span style={{display:"flex",width:"100%",alignItems:"center",justifyContent:"space-between",gap:12,textAlign:"left"}}>
+        <span>{label}{update && <span style={{color:"#1a9fff",marginLeft:8}}>●</span>}</span>
+        <span aria-hidden style={{width:7,height:7,flexShrink:0,marginRight:2,
+          borderRight:"2px solid currentColor",borderBottom:"2px solid currentColor",
+          transform:open?"rotate(225deg)":"rotate(45deg)"}}/>
+      </span>
+    </DialogButton>
+  </div></Row>;
 }
 
 function Content(){

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import {
   DialogButton,
+  DropdownItem,
   DialogHeader,
   Focusable,
   ModalRoot,
@@ -85,7 +86,7 @@ export function PickerModal({
   );
 }
 
-// Keep long mode names readable while using just one row for common choices.
+// Native Steam field, with a centered chooser so long labels stay inside the QAM.
 export function BelowDropdown({
   label,
   rgOptions,
@@ -97,7 +98,7 @@ export function BelowDropdown({
   strDefaultLabel,
 }: Props) {
   const options = flat(rgOptions);
-  const current = options.find((o) => o.data === selectedOption);
+
   const open = () => {
     onDialog?.(true);
     showModal(
@@ -111,13 +112,9 @@ export function BelowDropdown({
     );
   };
   return (
-    <DialogButton
-      disabled={disabled}
-      onClick={open}
-      style={{ display:"flex", gap:6, justifyContent:"space-between", alignItems:"center", width:"100%", height:"auto", whiteSpace:"normal", lineHeight:1.3, padding:"10px 8px" }}
-    >
-      <span>{label}</span>
-      <span>{current?.label ?? strDefaultLabel ?? ""} ▾</span>
-    </DialogButton>
+    <DropdownItem label={label} rgOptions={rgOptions} selectedOption={selectedOption}
+      disabled={disabled} strDefaultLabel={strDefaultLabel} onChange={onChange}
+      onMenuWillOpen={open}
+      renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value}/>
   );
 }
