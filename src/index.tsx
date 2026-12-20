@@ -369,7 +369,7 @@ function Content(){
   </div>
 }
 export default definePlugin(()=>({
-  name:"OptiMako",titleView:<div className={staticClasses.Title} style={{fontSize:"16px",whiteSpace:"normal",lineHeight:1.2}}>Framegen et Upscaling</div>,
+  name:"OptiMako",titleView:<div className={staticClasses.Title} style={{whiteSpace:"normal"}}>Framegen et Upscaling</div>,
   onDismount:()=>{clearTimeout(closeTimer);panels.clear();entries.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));
