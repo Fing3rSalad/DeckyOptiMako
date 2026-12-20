@@ -220,7 +220,7 @@ gpu_headroom_percent = {opts["reserve"]}
         tmp.unlink(missing_ok=True)
 
 
-def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
+def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=False):
     mode = game.get("ref_mode","") if enable else ""
     if mode=="rise" and hook!="d3d12.dll":
         raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
@@ -256,7 +256,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
         # A MAKO-only change must leave a healthy OptiScaler installation intact.
         previous_ref = old.get("reframework") or {}
         same_ref = (not mode and not previous_ref) or (mode and previous_ref.get("mode")==mode
-                    and previous_ref.get("build")==ref.BUILD and ref.filename(mode) in managed)
+                    and previous_ref.get("build")==ref.active(bundle.parent/"reframework")[0] and ref.filename(mode) in managed)
         if (enable and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
@@ -264,7 +264,10 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
             ini = folder / "OptiScaler.ini"
             with rollback_files(ini):
                 unchanged = amd.sha256_file(ini) == old["ini"]
-                if enable_dx11(folder, bg3) and unchanged:
+                changed = enable_dx11(folder,bg3)
+                if mode:
+                    changed = ref.separate_keys(folder) or changed
+                if changed and unchanged:
                     old = {**old, "ini": amd.sha256_file(ini)}
                 if hook != previous:
                     proxy.rename(folder/hook)
@@ -375,11 +378,17 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
                 info["reframework"] = ref_info
             # Keep factory hashes in the manifest, so restored preferences are
             # still identified as custom on the next removal.
-            new_files += restore.apply(bundle.parent,game.get("appid"),folder,staged,old,mode,bg3,info,archive)
+            if old or not defaults:
+                new_files += restore.apply(bundle.parent,game.get("appid"),folder,staged,old,mode,bg3,info,archive)
+            if mode and ref.separate_keys(staged,folder):
+                if "OptiScaler.ini" in info.get("restored",{}):
+                    info["restored"]["OptiScaler.ini"][1] = amd.sha256_file(staged/"OptiScaler.ini")
+                elif "OptiScaler.ini" not in archive:
+                    info["ini"] = amd.sha256_file(staged/"OptiScaler.ini")
         if old and restore.unchanged(bundle.parent,game.get("appid"),folder,old,archive):
             transient.update({name:(folder/name).stat() for name in archive})
             archive = []
-        with cleanup.archive(folder,archive,bundle.parent,game.get("appid")) as backup:
+        with cleanup.archive(folder,archive,bundle.parent,game.get("appid"),inherit=not defaults) as backup:
             # Downloads and copying can take long enough for Steam to start the game.
             if target._is_game_running(game):
                 raise ValueError("Le jeu a démarré. Installation annulée.")

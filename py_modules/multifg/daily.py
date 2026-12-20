@@ -12,6 +12,8 @@ log = logging.getLogger(__name__)
 
 
 def number(value):
+    if isinstance(value,str) and re.fullmatch(r"r[0-9]{1,8}",value):
+        return (int(value[1:]),)
     if isinstance(value, str) and re.fullmatch(r"v?\d+\.\d+\.\d+", value):
         return tuple(map(int, value.lstrip("v").split(".")))
     return None
@@ -57,12 +59,12 @@ class Daily:
     def running(self):
         return self.task is not None and not self.task.done()
 
-    def ensure(self, now=None):
+    def ensure(self, now=None, *, include_ref=False):
         now = now or datetime.now()
         if self.running() or self.stamp[:10] == now.date().isoformat():
             return
         self.stamp = now.isoformat(timespec="minutes")
-        self.start(tuple(releases.SOURCES))
+        self.start(tuple(k for k in releases.SOURCES if k!="ref" or include_ref))
 
     def manual(self, key):
         if self.running() or key not in releases.SOURCES:

@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 import decky
-from multifg import compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
+from multifg import diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -50,7 +50,7 @@ def versions():
         stable = ""
     if not daily.number(version):
         version = ""
-    return {"opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
+    return {"ref":ref.installed(CACHE/"reframework"), "opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
 
 
 def state(app):
@@ -79,7 +79,9 @@ def save_profile(file, data, app, *, config=None, legacy=False):
         games.atomic_write(file,json.dumps(data).encode())
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll"):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll", reset=False):
+    if reset:
+        opti,mako,factor,mode,hdr,settings,hook = False,False,2,"balanced",False,None,"dxgi.dll"
     settings = games.tuning(settings)
     games.override(hook)
     file, old = state(app)
@@ -109,16 +111,28 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
     launch = games.options(base,app,binary,opti,mako,config,hook,mode_ref)
 
+    ignore = old.get("ignore_backup")
+    if ignore:
+        backups = games.cleanup.archives(CACHE,app)
+        if not backups or backups[0].name!=ignore:
+            ignore = None
+
     def commit(patch):
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
                     hook=hook,original=base,written=launch)
+        if reset:
+            backups = games.cleanup.archives(CACHE,app)
+            if backups:
+                data["ignore_backup"] = backups[0].name
+        elif ignore:
+            data["ignore_backup"] = ignore
         if launch!=current:
             data["pending_from"] = current
         save_profile(file,data,app,config=config)
 
     if opti or old.get("opti"):
-        games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit)
+        games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
     return {"launch":launch}
@@ -159,7 +173,7 @@ class Plugin:
             if task and not task.done():
                 await asyncio.shield(task)
         elif not JOB["busy"]:
-            DAILY.ensure()
+            DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
         installed = versions()
         return dict(**JOB, installed=installed, **DAILY.status(installed))
 
@@ -169,13 +183,21 @@ class Plugin:
     async def check_component(self, kind:str):
         if JOB["busy"] or kind not in releases.SOURCES:
             return False
-        DAILY.ensure()
+        DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
         return DAILY.manual(kind)
 
-    async def game(self, app:str):
+    async def preflight(self,app:str,current:str,opti:bool,mako:bool,hook:str):
+        data = state(app)[1]
+        try:
+            return await asyncio.to_thread(diagnostics.preflight,HOME,app,current,data,opti,mako,hook,records)
+        except (ValueError,OSError) as exc:
+            return str(exc)
+
+    async def game(self, app:str,running:bool=False):
         data = state(app)[1]
         ref_info = (data.get("opti") or {}).get("reframework") or {}
-        return dict(unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
+        check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
+        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
@@ -193,7 +215,7 @@ class Plugin:
     async def update(self, kind:str):
         if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:
             return False
-        DAILY.ensure()
+        DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
         if DAILY.running() or DAILY.status(versions())["actions"][kind] not in ("install","update"):
             return False
         JOB.update(busy=True,message="Téléchargement et vérification…")
@@ -242,12 +264,12 @@ class Plugin:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll"):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll",reset:bool=False):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook)
+                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset)
             except Exception as exc:
                 decky.logger.exception("Profil")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}

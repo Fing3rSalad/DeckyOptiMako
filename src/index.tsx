@@ -1,17 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { BelowDropdown as Picker, PickerModal } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
 import { readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { useTouchScroll } from "./touchScroll";
 
-type Part = "opti" | "mako";
+type Part = "opti" | "mako" | "ref";
 type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
-type Profile = { unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
+type Profile = { expected?:string; note:string; live:string; repair:boolean; refVersion:string; unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
 type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[string],Game[]>("library");
@@ -30,11 +30,12 @@ async function status(wait=false){
   return state;
 }
 const update = callable<[string],boolean>("update");
-const game = callable<[string],Profile>("game");
+const game = callable<[string,boolean],Profile>("game");
+const preflight = callable<[string,string,boolean,boolean,string],string>("preflight");
 const liveMako = callable<[string,number,string,Tuning,boolean],{error?:string;message?:string}>("live_mako");
 const confirmLaunch = callable<[string,string],boolean>("confirm_launch");
-const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string],{launch?:string;error?:string}>("configure");
-const parts = {opti:"OptiScaler",mako:"MAKO"};
+const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string,boolean],{launch?:string;error?:string}>("configure");
+const parts = {opti:"OptiScaler",mako:"MAKO",ref:"REFramework"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
 
 const hooks=["dxgi.dll","winmm.dll","version.dll","dbghelp.dll","d3d12.dll","wininet.dll","winhttp.dll"];
@@ -156,11 +157,18 @@ function createPanel(key:string,id:string,native:boolean,running:boolean){
       const detach=state.subscribe(fn);
       if(id && !loaded){
         loaded=true;
-        game(id).then(async p=>{
+        game(id,running).then(async p=>{
           if(p.unconfirmed){
             const current=await readLaunchOptions(Number(id));
             if(current!==null && await confirmLaunch(id,current)) p.unconfirmed=false;
             else patch({msg:"Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé."});
+          }
+          else if(p.expected && !p.note){
+            const current=await readLaunchOptions(Number(id));
+            if(current!==null && current!==p.expected){
+              p.note="Options Steam modifiées. Vérifie-les avant de réappliquer le profil.";
+              p.repair=true;
+            }
           }
           reset({...p,id,opti:!native && p.opti});
         }).catch(()=>{
@@ -287,15 +295,15 @@ function Content(){
   const refMode=selectedRecord?.refMode || "";
   const rise=refMode==="rise";
   const hook=rise?"d3d12.dll":profile?.hook || "dxgi.dll";
-  async function apply(){
+  async function apply(defaults=false){
     if(!id || !profile || running || busy || saving) return;
-    wait(true); say(profile.opti && refMode?"Installation d’OptiScaler et REFramework…":"Application en cours…");
+    wait(true); say(defaults?"Réinitialisation…":profile.opti && refMode?"Installation d’OptiScaler et REFramework…":"Application en cours…");
     try {
       const current=await readLaunchOptions(Number(id));
       if(current===null) return say("Impossible de lire les options de lancement Steam.");
-      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook);
+      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook,defaults);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
-      const saved={...profile,unconfirmed:true,hook,refMode:profile.opti?refMode:"",version:profile.opti?info?.installed.opti || "":""};
+      const saved={...await game(id,false),id,unconfirmed:true};
       reset(saved);
       if(current!==r.launch){
         const latest=await readLaunchOptions(Number(id));
@@ -311,13 +319,42 @@ function Content(){
       }
       if(!confirmed || !await confirmLaunch(id,r.launch)) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       reset({...saved,unconfirmed:false});
-      say("Profil appliqué. Relance le jeu pour l’utiliser.");
+      say(defaults?"Profil réinitialisé.":"Profil appliqué. Relance le jeu pour l’utiliser.");
+      if(saved.refMode && !info?.installed.ref) void loadComponents().catch(error);
     } catch { error(); } finally { wait(false); }
   }
   const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
   const dirty=!running && profile && baseline?.id===profile.id &&
-    (needsApply(baseline,profile,info?.installed.opti) || (profile.opti && baseline.refMode!==refMode));
+    (baseline.repair || needsApply(baseline,profile,info?.installed.opti) ||
+      (profile.opti && (baseline.refMode!==refMode ||
+        !!(refMode && info?.installed.ref && baseline.refVersion!==info.installed.ref))));
+  const [warning,warn]=useState("");
+  useEffect(()=>{
+    warn("");
+    if(!id || !dirty || pending || !profile || !(profile.opti || profile.mako)) return;
+    let active=true;
+    const timer=setTimeout(async()=>{
+      try{
+        const current=await readLaunchOptions(Number(id));
+        if(!active || current===null) return;
+        const problem=await preflight(id,current,profile.opti,profile.mako,hook);
+        if(active) warn(problem);
+      }catch{if(active) warn("Vérification préalable indisponible.")}
+    },250);
+    return ()=>{active=false;clearTimeout(timer)};
+  },[id,dirty,pending,profile?.opti,profile?.mako,hook]);
   const gameName=selected?.name || selectedRecord?.name;
+  function askReset(){
+    onDialog(true);
+    try{
+      showModal(<ConfirmModal strTitle="Réinitialiser le profil ?"
+        strDescription={gameName+" · Désactive les composants, rétablit les options Steam et repart des réglages par défaut à la prochaine activation. Les autres jeux restent inchangés."}
+        strOKButtonText="Réinitialiser" strCancelButtonText="Annuler"
+        onOK={()=>{onDialog(false);void apply(true)}} onCancel={()=>onDialog(false)}
+        onEscKeypress={()=>onDialog(false)}/>,undefined,{fnOnClose:()=>onDialog(false)});
+    }catch{onDialog(false);error()}
+  }
+  const notice=msg || warning || profile?.note || profile?.live;
   return <div ref={ref}>
     <PanelSection>
       {selected ?
@@ -333,8 +370,8 @@ function Content(){
       </Row>}
       {dirty && <Row><ButtonItem layout="below" disabled={busy||saving||!!missing}
         description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
-        onClick={apply}>{pending?"Patiente…":"Appliquer au jeu"}</ButtonItem></Row>}
-      {msg && <Row><Field label={msg}/></Row>}
+        onClick={()=>void apply()}>{pending?"Patiente…":baseline?.repair && (profile.opti||profile.mako)?"Réparer le profil":"Appliquer au jeu"}</ButtonItem></Row>}
+      {notice && <Row><Field label={notice}/></Row>}
     </PanelSection>
     {profile && <>
       <PanelSection title="Mako FrameGen">
@@ -369,7 +406,7 @@ function Content(){
         <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
           disabled={busy||running} onChange={opti=>edit({opti})}/></Row>
         {profile.opti && refMode && <Row><Field label="REFramework"
-          description={rise?"Automatique · d3d12.dll + ReShade64.dll · Sélectionne DLSS en jeu.":"Automatique avec OptiScaler · dinput8.dll"}/></Row>}
+          description={(rise?"DLSS en jeu · ":"")+"Par défaut, F10 pour OptiScaler et Inser pour REFramework."}/></Row>}
         {profile.opti && !rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
           min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
           value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
@@ -379,16 +416,18 @@ function Content(){
       <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
         disabled={!!missing} onChange={expand}/></Row>
       {(open||missing) && <>
-        {(Object.keys(parts) as Part[]).filter(k=>!native||k==="mako").map(k=>{
+        {(Object.keys(parts) as Part[]).filter(k=>k==="mako" || (!native && (k==="opti" || refMode || (!id && info?.installed.ref)))).map(k=>{
           const v=info?.installed[k], next=info?.latest[k];
           const action=info?.actions[k] ?? "checking";
           const checkOnly=action==="current" || action==="unknown";
           return <Row key={k}><ButtonItem layout="below" disabled={busy||info?.checking||(running&&!checkOnly)}
             label={parts[k]+" · "+(v||"Non installé")}
-            description={action==="unknown"?"Clique pour réessayer.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
+            description={action==="unknown"?"Clique pour réessayer.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":k==="ref"?"Version universelle non-VR · Réapplique ensuite les profils concernés.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
             onClick={()=>componentAction(k,checkOnly)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
+      {(open||missing) && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
+        onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
       {info?.message && <Row><Field label={info.message}/></Row>}
     </PanelSection>
   </div>

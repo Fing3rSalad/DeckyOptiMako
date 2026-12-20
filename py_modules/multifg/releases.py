@@ -9,9 +9,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from . import fsr4lite as amd
+from . import fsr4lite as amd, reframework as ref
 
-SOURCES = {"opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
+SOURCES = {"ref":"praydog/REFramework-nightly","opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
 
 
 def select(kind, releases):
@@ -20,7 +20,12 @@ def select(kind, releases):
         tag = release["tag_name"]
         if release.get("draft"):
             continue
-        if kind == "mako":
+        if kind == "ref":
+            version = ref.version(tag)
+            if not version:
+                continue
+            pattern = r"REFramework\.zip"
+        elif kind == "mako":
             if release.get("prerelease") or not re.fullmatch(r"render-v\d+\.\d+\.\d+", tag):
                 continue
             version = tag[8:]
@@ -38,7 +43,10 @@ def select(kind, releases):
             digest = a.get("digest") or ""
             if url != a["browser_download_url"] or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise ValueError("Origine ou empreinte GitHub invalide.")
-            return dict(version=version, url=url, sha=digest[7:], name=name)
+            result = dict(version=version, url=url, sha=digest[7:], name=name)
+            if kind=="ref":
+                result["build"] = tag
+            return result
     raise ValueError("Aucune archive compatible publiée.")
 
 
@@ -105,6 +113,8 @@ def release_assets(repo: str, tag: str) -> list[dict]:
 
 def latest(kind):
     repo = SOURCES[kind]
+    if kind=="ref":
+        return select(kind,json.loads(_page(f"https://api.github.com/repos/{repo}/releases?per_page=5")))
     try:
         for rel in release_list(repo):
             tag = rel["tag"]
@@ -154,14 +164,37 @@ def configure(folder):
     ini.write_text(text, encoding="utf-8")
 
 
-def prepare_opti(archive, folder):
+def ensure_lite(support, previous):
+    """Prefer the verified 4.1.2 library, independently of the stable wrapper."""
+    target = support/amd.UPSCALER
+    if target.is_file() and amd.sha256_file(target)==amd.SHA412:
+        return
+    cached = previous/amd.UPSCALER
+    if cached.is_file() and not cached.is_symlink() and amd.sha256_file(cached)==amd.SHA412:
+        shutil.copyfile(cached,target)
+    else:
+        with tempfile.TemporaryDirectory(dir=support.parent) as tmp:
+            archive = Path(tmp)/"lite.7z"
+            url = "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z"
+            subprocess.run(["curl","-q","-fsSL","--proto","=https","--max-time","300","-o",str(archive),url],
+                           check=True,env=amd._env(),timeout=310)
+            if amd.sha256_file(archive)!="77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662":
+                raise ValueError("Archive source FSR Lite non reconnue.")
+            subprocess.run(["7z","e","-y",f"-o{tmp}",str(archive),amd.UPSCALER],
+                           check=True,env=amd._env(),timeout=120,stdout=subprocess.DEVNULL)
+            amd.verify_lite(Path(tmp))
+            shutil.copyfile(Path(tmp)/amd.UPSCALER,target)
+    amd.verify_lite(support)
+
+
+def prepare_opti(archive, folder, previous):
     support = folder / "OptiScaler"
     support.mkdir(parents=True)
     subprocess.run(["7z","x","-y",f"-o{support}",str(archive),"*.dll","*.ini","D3D12_Optiscaler/*"],
                    env=amd._env(), check=True, stdout=subprocess.DEVNULL, timeout=180)
     if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in support.rglob("*")):
         raise ValueError("Archive OptiScaler incompatible.")
-    amd.verify_lite(support)
+    ensure_lite(support,previous)
     (support / "OptiScaler.ini").rename(folder / "OptiScaler.ini")
     (support / "OptiScaler.dll").rename(folder / "dxgi.dll")
     configure(folder)
@@ -196,8 +229,11 @@ def install(kind, asset, home, cache):
         if kind == "mako":
             install_mako(archive, tmp, home, asset["version"])
             return
+        if kind=="ref":
+            ref.install(archive,cache/"reframework",asset)
+            return
         folder = tmp / "bundle"
-        prepare_opti(archive, folder)
+        prepare_opti(archive, folder, cache/"opti/OptiScaler")
         (folder / "version").write_text(asset["version"])
         old = cache / "opti"
         if old.exists():

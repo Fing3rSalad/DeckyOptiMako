@@ -344,6 +344,55 @@ class RefTests(unittest.TestCase):
         self.assertIn(b"MenuKey_V2=45\r\n",cfg)
         self.assertNotIn(b"\n",cfg.replace(b"\r\n",b""))
 
+    def test_partial_backup_preserves_other_preferences(self):
+        self.runtime_files = {"OptiScaler.ini":"sharpness","ref_ui.ini":"layout",
+                              ref.CONFIG:"settings","OptiScaler/fakenvapi.ini":"aux"}
+        for n,value in self.runtime_files.items():
+            f=self.root/n
+            f.parent.mkdir(exist_ok=True)
+            f.write_text(value)
+        cache=self.bundle.parent
+        with games.cleanup.archive(self.root,list(self.runtime_files),cache,ref.RISE):
+            pass
+        (self.root/ref.CONFIG).write_text("changed")
+        with games.cleanup.archive(self.root,[ref.CONFIG],cache,ref.RISE):
+            pass
+        archives=games.cleanup.archives(cache,ref.RISE)
+        self.assertEqual(len(archives),1)
+        for n,value in self.runtime_files.items():
+            self.assertEqual((archives[0]/n).read_text(),"changed" if n==ref.CONFIG else value)
+
+    def test_hotkeys_only_on_collision(self):
+        ini=self.root/"OptiScaler.ini"
+        ini.write_bytes(b"ShortcutKey=auto\r\nFGShortcutKey=auto\r\n")
+        self.assertTrue(ref.separate_keys(self.root))
+        self.assertEqual(ini.read_bytes(),b"ShortcutKey=0x79\r\nFGShortcutKey=auto\r\n")
+        self.assertFalse(ref.separate_keys(self.root))
+        (self.root/ref.CONFIG).write_text("REFrameworkConfig_MenuKey_V2=46")
+        ini.write_text("ShortcutKey=auto")
+        self.assertFalse(ref.separate_keys(self.root))
+
+    def test_ref_release_and_digest(self):
+        from multifg import daily
+        tag="nightly-01500-"+"a"*40
+        url=f"https://github.com/praydog/REFramework-nightly/releases/download/{tag}/REFramework.zip"
+        asset=dict(name="REFramework.zip",browser_download_url=url,digest="sha256:"+"b"*64)
+        release=dict(tag_name=tag,prerelease=True,assets=[asset])
+        chosen=releases.select("ref",[release])
+        self.assertEqual(chosen["version"],"r1500")
+        self.assertEqual(daily.action("r999","r1500",False),"update")
+        asset["digest"]=None
+        with self.assertRaises(ValueError):
+            releases.select("ref",[release])
+
+    def test_lite_cache_reuse(self):
+        support=self.root/"next"
+        support.mkdir()
+        (support/ref.amd.UPSCALER).write_bytes(b"future")
+        with patch.object(releases.subprocess,"run",side_effect=AssertionError):
+            releases.ensure_lite(support,self.bundle/"OptiScaler")
+        ref.amd.verify_lite(support)
+
     def test_no_follow(self):
         old=self.deploy()
         outside=self.bundle.parent/"external"

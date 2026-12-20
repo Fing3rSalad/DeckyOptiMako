@@ -1,5 +1,6 @@
 """REFramework non-VR pour les profils RE Engine pris en charge."""
 import re
+import json
 import shutil
 import subprocess
 import tempfile
@@ -35,11 +36,71 @@ def filename(mode):
     return {"standard":"dinput8.dll","rise":"ReShade64.dll"}.get(mode)
 
 
+TAG = r"nightly-([0-9]{4,8})-[a-f0-9]{40}"
+
+
+def version(build):
+    match = re.fullmatch(TAG,build or "")
+    return "r"+str(int(match[1])) if match else ""
+
+
+def active(cache):
+    try:
+        meta = json.loads((cache/"current.json").read_text())
+        if version(meta["build"]) and re.fullmatch("[a-f0-9]{64}",meta["sha"]):
+            return meta["build"],meta["sha"]
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    return BUILD,DLL
+
+
+def installed(cache):
+    build,_ = active(cache)
+    dll = cache/(build+".dll")
+    return version(build) if dll.is_file() and not dll.is_symlink() and dll.stat().st_size>=1_000_000 else ""
+
+
+def install(archive, cache, asset):
+    build = asset["build"]
+    if not version(build) or version(build)!=asset["version"] or amd.sha256_file(archive)!=asset["sha"]:
+        raise ValueError("Archive REFramework invalide.")
+    cache.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        out = Path(tmp)/"dinput8.dll"
+        with zipfile.ZipFile(archive) as z:
+            files = [f for f in z.infolist() if f.filename=="dinput8.dll"]
+            if len(files)!=1 or not 1_000_000 <= files[0].file_size <= 96*1024*1024:
+                raise ValueError("DLL REFramework inattendue.")
+            with z.open(files[0]) as src, out.open("wb") as dst:
+                shutil.copyfileobj(src,dst)
+        with out.open("rb") as f:
+            header = f.read(64)
+            f.seek(int.from_bytes(header[60:64],"little"))
+            if header[:2]!=b"MZ" or f.read(6)!=b"PE\0\0\x64\x86":
+                raise ValueError("REFramework 64 bits attendu.")
+        sha = amd.sha256_file(out)
+        if build==BUILD and sha!=DLL:
+            raise ValueError("Empreinte REFramework incorrecte.")
+        meta = Path(tmp)/"current.json"
+        meta.write_text(json.dumps(dict(build=build,sha=sha)))
+        previous,_ = active(cache)
+        out.replace(cache/(build+".dll"))
+        meta.replace(cache/"current.json")
+        if previous!=build:
+            try:
+                (cache/(previous+".dll")).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def download(cache):
     cache.mkdir(parents=True,exist_ok=True)
-    dll = cache/(BUILD+".dll")
-    if dll.is_file() and not dll.is_symlink() and amd.sha256_file(dll)==DLL:
+    build,sha = active(cache)
+    dll = cache/(build+".dll")
+    if dll.is_file() and not dll.is_symlink() and amd.sha256_file(dll)==sha:
         return dll
+    if build!=BUILD:
+        raise ValueError("Cache REFramework endommagé. Réinstalle le composant.")
     try:
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             archive = Path(tmp)/"REFramework.zip"
@@ -91,9 +152,10 @@ RISE_KEYS = {"LoadReshade":"true","RestoreComputeSignature":"true","Dxgi":"auto"
 def stage(cache, folder, staged, mode, managed):
     name = filename(mode)
     shutil.copyfile(download(cache),staged/name)
-    if amd.sha256_file(staged/name)!=DLL:
+    build,sha = active(cache)
+    if amd.sha256_file(staged/name)!=sha:
         raise ValueError("REFramework invalide.")
-    info = dict(mode=mode,sha=DLL,build=BUILD)
+    info = dict(mode=mode,sha=sha,build=build)
     if mode=="rise":
         if not (staged/"OptiScaler/fakenvapi.dll").is_file():
             raise ValueError("Rise requiert fakenvapi.dll dans OptiScaler.")
@@ -111,3 +173,34 @@ def stage(cache, folder, staged, mode, managed):
         (staged/CONFIG).write_text(text,encoding="utf-8")
         info["config"] = amd.sha256_file(staged/CONFIG)
     return info
+
+
+def separate_keys(folder, live=None):
+    """Only move the OptiScaler shortcut if it collides with REFramework."""
+    ini = folder/"OptiScaler.ini"
+    cfg = folder/CONFIG
+    if live and not cfg.exists():
+        cfg = live/CONFIG
+    key = 45
+    if cfg.is_file() and not cfg.is_symlink():
+        m = re.search(rb"(?mi)^REFrameworkConfig_MenuKey_V2\s*=\s*(\d+)",cfg.read_bytes())
+        if m:
+            key = int(m[1])
+    text = ini.read_bytes()
+    m = re.search(rb"(?mi)^ShortcutKey[ \t]*=[ \t]*(auto|0x[0-9a-f]+|\d+)[ \t]*(?=\r?$)",text)
+    if not m:
+        return False
+    value = m[1].lower()
+    shortcut = 45 if value==b"auto" else int(value,16 if value.startswith(b"0x") else 10)
+    if shortcut!=key or not key:
+        return False
+    replacement = b"0x79" if key!=121 else b"0x2D"
+    with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
+        out.write(text[:m.start(1)]+replacement+text[m.end(1):])
+    temp = Path(out.name)
+    try:
+        shutil.copymode(ini,temp)
+        temp.replace(ini)
+    finally:
+        temp.unlink(missing_ok=True)
+    return True

@@ -142,7 +142,7 @@ def _discard(path):
 
 
 @contextmanager
-def archive(folder, names, cache, app):
+def archive(folder, names, cache, app, *, inherit=True):
     """Retire the preceding backup only after the caller commits successfully."""
     if not names:
         yield None
@@ -163,6 +163,17 @@ def archive(folder, names, cache, app):
             shutil.copy2(folder/name,target)
             if amd.sha256_file(target)!=amd.sha256_file(folder/name):
                 raise ValueError(f"Sauvegarde impossible ({name}).")
+        # A partial update must not discard the other component's preferences.
+        if inherit and previous:
+            prior = previous[0]
+            for name in ("OptiScaler.ini","OptiScaler/fakenvapi.ini",ref.CONFIG,"ref_ui.ini"):
+                if name in names or not regular(prior,name):
+                    continue
+                target = dest/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(prior/name,target)
+                if amd.sha256_file(target)!=amd.sha256_file(prior/name):
+                    raise ValueError(f"Sauvegarde incomplète ({name}).")
         if tag:
             (dest/MARKER).write_text(tag)
         yield dest

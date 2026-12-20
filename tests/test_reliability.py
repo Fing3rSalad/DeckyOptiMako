@@ -168,3 +168,58 @@ class Reliability(unittest.TestCase):
             probe.assert_not_called()
             self.assertFalse(records("45")["45"]["native"])
             probe.assert_called_once()
+
+    def test_missing_and_changed_dll(self):
+        line=self.apply()
+        dll=self.folder/"OptiScaler"/self.dll.name
+        def status():
+            return asyncio.run(main.Plugin().game("45"))
+        self.assertFalse(status()["note"])
+        dll.unlink()
+        self.assertTrue(status()["repair"])
+        self.assertEqual(self.apply(line),line)
+        self.assertFalse(status()["note"])
+        dll.write_bytes(b"mine")
+        self.assertFalse(status()["repair"])
+        self.assertIn(dll.name,status()["note"])
+
+    def test_preflight_leaves_game_untouched(self):
+        (self.folder/"dxgi.dll").write_bytes(b"mine")
+        async def check(line,hook):
+            return await main.Plugin().preflight("45",line,True,False,hook)
+        self.assertIn("dxgi.dll",asyncio.run(check("","dxgi.dll")))
+        self.assertIn("Conflit",asyncio.run(check("WINEDLLOVERRIDES=x=n %command%","version.dll")))
+        self.assertEqual(asyncio.run(check("","version.dll")),"")
+        self.assertFalse(self.file.exists())
+
+    def test_reset_one_game(self):
+        ini=self.bundle/"OptiScaler.ini"
+        ini.write_text("Sharpness=auto\n")
+        line=self.apply("--launcher-skip")
+        (self.folder/"OptiScaler.ini").write_text("Sharpness=0.8\n")
+        other=self.file.parent/"game-88.json"
+        other.write_text("untouched")
+        restored=main.apply("45",line,True,True,4,"quality",True,reset=True)["launch"]
+        self.assertEqual(restored,"--launcher-skip")
+        profile=asyncio.run(main.Plugin().game("45"))
+        self.assertFalse(profile["opti"] or profile["mako"] or profile["hdr"])
+        self.assertEqual((profile["factor"],profile["mode"]),(2,"balanced"))
+        self.apply(restored)
+        self.assertEqual((self.folder/"OptiScaler.ini").read_text(),"Sharpness=auto\n")
+        self.assertEqual(other.read_text(),"untouched")
+
+    def test_runtime_snapshot(self):
+        proc=self.home/"proc"
+        (proc/"99").mkdir(parents=True)
+        (proc/"99/cmdline").write_bytes(b"S:\\folder\\Game.exe\0")
+        (proc/"99/maps").write_text("abcd r-x 0 0 0 "+str((self.folder/"dxgi.dll").resolve()).replace("\\","/")+"\n")
+        if sys.platform!="win32":
+            self.assertEqual(main.diagnostics.mapped(self.folder,["dxgi.dll"],proc),{"dxgi.dll"})
+        self.apply()
+        data=main.state("45")[1]
+        data["mako"]=True
+        active=dict(frame_generation_active=True,applied=dict(frame_generation_enabled=True,multiplier=2))
+        with patch.object(main.diagnostics,"mapped",return_value={"dxgi.dll"}),patch.object(games,"live_session",return_value=active):
+            live=main.diagnostics.inspect(self.home,self.home,"45",data,True)["live"]
+            self.assertIn("MAKO ×2",live)
+            self.assertIn("OptiScaler chargé",live)

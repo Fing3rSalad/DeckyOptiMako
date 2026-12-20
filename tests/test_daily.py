@@ -88,3 +88,16 @@ class DailyTests(unittest.IsolatedAsyncioTestCase):
             cache.ensure(now+timedelta(days=2))
             await cache.task
             self.assertEqual(cache.claim(installed),remote)
+
+    async def test_ref_in_same_daily_check(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(daily.releases,"latest") as api:
+            path=Path(tmp)/"daily.json"
+            api.side_effect=lambda k:dict(version="r1481" if k=="ref" else "1.0.0")
+            d=daily.Daily(path)
+            d.ensure(include_ref=True)
+            await d.task
+            self.assertEqual(d.claim({"ref":"r1480"}),{"ref":"r1481"})
+            d=daily.Daily(path)
+            d.ensure(include_ref=True)
+            self.assertEqual(d.claim({"ref":"r1480"}),{})
+            self.assertEqual(api.call_count,3)
