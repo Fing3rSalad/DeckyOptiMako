@@ -356,6 +356,15 @@ function Content(){
   }
   const notice=msg || warning || profile?.note || profile?.live;
   return <div ref={ref}>
+    {/* Quick Tab fournit un bandeau sticky transparent autour du titre. */}
+    <style>{`
+      div:has(> [data-optimako-title]) {
+        z-index: 10;
+        background-color: #0e141b;
+        box-shadow: 0 0 7px 12px #0e141b;
+      }
+      [data-optimako-title] { box-shadow: none; }
+    `}</style>
     <PanelSection>
       {selected ?
         <Row><Field label={<span style={{display:"block",whiteSpace:"normal",overflowWrap:"anywhere"}}>
@@ -433,7 +442,7 @@ function Content(){
   </div>
 }
 export default definePlugin(()=>({
-  name:"OptiMako",titleView:<div className={staticClasses.Title} style={{whiteSpace:"normal"}}>Framegen et Upscaling</div>,
+  name:"OptiMako",titleView:<div data-optimako-title="" className={staticClasses.Title} style={{whiteSpace:"normal"}}>Framegen et Upscaling</div>,
   onDismount:()=>{clearTimeout(closeTimer);panels.clear();entries.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));
