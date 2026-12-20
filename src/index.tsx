@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { DropdownItem, DialogButton, ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
@@ -202,6 +203,11 @@ function usePanel(id:string,native:boolean,running:boolean){
   }
   const state=useSyncExternalStore(panel.subscribe,panel.read);
   return {...panel,...state};
+}
+
+// Steam leaves 24px below a PanelSection. Keep 6px on either side of the rule.
+function SectionDivider(){
+  return <hr aria-hidden style={{border:0,borderTop:"1px solid rgba(255,255,255,0.12)",margin:"-18px 16px 6px"}}/>;
 }
 
 function Fold({label,open,toggle,update=false}:{label:string;open:boolean;toggle:()=>void;update?:boolean}){
@@ -499,6 +505,7 @@ function Content(){
         </>}
       </PanelSection>}
     </>}
+    <SectionDivider/>
     <PanelSection>
       <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!open)}/>
       {showParts && <>
@@ -517,6 +524,10 @@ function Content(){
       {showParts && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
         onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
       {info?.message && <Row><Field label={info.message}/></Row>}
+    </PanelSection>
+    <SectionDivider/>
+    <PanelSection>
+      <Row><Field description={<span style={{display:"block",width:"100%",textAlign:"center"}}>v{version}</span>}/></Row>
     </PanelSection>
   </div>
 }
