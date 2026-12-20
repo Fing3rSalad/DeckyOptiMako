@@ -42,7 +42,9 @@ def state(app):
     return file, json.loads(file.read_text()) if file.exists() else {}
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll"):
+    settings = games.tuning(settings)
+    games.override(hook)
     file, old = state(app)
     game = records().get(app)
     if not game:
@@ -58,7 +60,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False):
         original = games.legacy_options(app, original)
     base = games.RUN.sub("",original)
     if old and current != old["written"] and old.get("opti"):
-        base = base.removeprefix(games.OPTI)
+        base = base.removeprefix(games.override(old["opti"].get("hook","dxgi.dll")))
     base = re.sub(r"\bMAKO_PROFILE=legion-\d+ +","",base)
     import shlex
     config_path = HOME / ".config/mako-render" / f"legion-{app}.conf"
@@ -69,14 +71,14 @@ def apply(app, current, opti, mako, factor, mode, hdr=False):
             config = games.launcher_config(HOME,app,hdr)
         elif hdr:
             raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    launch = games.options(base,app,runner(),opti,mako,config)
+    launch = games.options(base,app,runner(),opti,mako,config,hook)
     SETTINGS.mkdir(parents=True,exist_ok=True)
     if mako:
-        games.profile(HOME,app,factor,mode)
+        games.profile(HOME,app,factor,mode,settings)
     patch = old.get("opti")
     if (opti or patch) and not game.get("native"):
-        patch = games.deploy(game,CACHE/"opti",patch,opti)
-    data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,original=base,written=launch)
+        patch = games.deploy(game,CACHE/"opti",patch,opti,hook)
+    data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,hook=hook,original=base,written=launch)
     tmp = file.with_suffix(".tmp")
     tmp.write_text(json.dumps(data))
     tmp.replace(file)
@@ -126,7 +128,8 @@ class Plugin:
 
     async def game(self, app:str):
         data = state(app)[1]
-        return dict(opti=bool(data.get("opti")), mako=data.get("mako",False),
+        return dict(settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
+                    opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
 
@@ -140,7 +143,7 @@ class Plugin:
         self.job = asyncio.create_task(perform(kind))
         return True
 
-    async def live_mako(self, app:str, factor:int, mode:str):
+    async def live_mako(self, app:str, factor:int, mode:str, settings=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la modification."}
         async with LOCK:
@@ -149,12 +152,13 @@ class Plugin:
                 session = games.live_session(HOME,app)
                 if not data.get("mako") or not session:
                     return {"error":"Aucune session MAKO détectée pour ce jeu."}
-                previous = data["factor"], data["mode"]
-                data.update(factor=factor,mode=mode)
+                previous = data["factor"], data["mode"], data.get("settings")
+                settings = games.tuning(settings if settings is not None else previous[2])
+                data.update(factor=factor,mode=mode,settings=settings)
                 tmp = file.with_suffix(".tmp")
                 tmp.write_text(json.dumps(data))
                 try:
-                    await asyncio.to_thread(games.profile,HOME,app,factor,mode)
+                    await asyncio.to_thread(games.profile,HOME,app,factor,mode,settings)
                     try:
                         tmp.replace(file)
                     except OSError:
@@ -174,19 +178,19 @@ class Plugin:
                 applied = current.get("applied",{})
                 if (not current or current.get("error") or pending.get("swapchain_recreation")
                         or applied.get("frame_generation_enabled") != bool(factor)
-                        or (factor and applied.get("multiplier") != factor)):
+                        or (factor and not games.matches(applied,factor,settings))):
                     return {"message":"Réglage enregistré. Application en jeu non confirmée."}
                 return {}
             except Exception as exc:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll"):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr)
+                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook)
             except Exception as exc:
                 decky.logger.exception("Profil")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}

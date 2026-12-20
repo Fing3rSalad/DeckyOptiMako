@@ -44,6 +44,37 @@ class LegionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             games.options("WINEDLLOVERRIDES=x=n %command%","123",None,True,False)
 
+    @patch.object(games.Target,"_best_running_executable",return_value=None)
+    def test_hook_switch_and_conflicts(self,_):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            game={"install_found":True,"install_path":tmp,"name":"Demo"}
+            (root/"Demo.exe").touch()
+            bundle=root/"bundle"
+            (bundle/"OptiScaler").mkdir(parents=True)
+            for name in ("dxgi.dll","version","OptiScaler.ini"):
+                (bundle/name).write_text("v1")
+            old=games.deploy(game,bundle,None,True)
+            old.pop("hook")
+            (root/"WINMM.dll").write_text("original")
+            for bad in ("winmm.dll","../invalid.dll"):
+                with self.assertRaises(ValueError):
+                    games.deploy(game,bundle,old,True,bad)
+                self.assertEqual((root/"dxgi.dll").read_text(),"v1")
+            self.assertEqual((root/"WINMM.dll").read_text(),"original")
+            (root/"WINMM.dll").unlink()
+            for hook in games.HOOKS:
+                old=games.deploy(game,bundle,old,True,hook)
+                self.assertEqual((root/hook).read_text(),"v1")
+                self.assertEqual(len(list(root.glob("*.dll"))),1)
+                launch=games.options("--launcher-skip","1","/bin/mako-launch",True,True,hook=hook)
+                self.assertTrue(launch.startswith("WINEDLLOVERRIDES="+hook[:-4]+"=n,b "))
+                self.assertTrue(launch.endswith("%command% --launcher-skip"))
+            (root/"dxgi.dll").write_text("original")
+            games.deploy(game,bundle,old,False)
+            self.assertFalse((root/hook).exists())
+            self.assertEqual((root/"dxgi.dll").read_text(),"original")
+
     def test_lite(self):
         with tempfile.TemporaryDirectory() as wd:
             wd=Path(wd)

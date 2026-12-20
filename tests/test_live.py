@@ -27,6 +27,17 @@ class LiveTests(unittest.TestCase):
             f.write_text(json.dumps(state))
             self.assertFalse(games.live_session(home,"692890",proc))
 
+    def test_tuning(self):
+        opts=games.tuning(dict(cap=48,adaptive=True,target=144,reserve=10))
+        applied=dict(base_fps_cap=48,adaptive=True,adaptive_max_multiplier=3,
+                     target_fps=144,gpu_headroom_percent=10)
+        self.assertTrue(games.matches(applied,3,opts))
+        self.assertFalse(games.matches(applied,2,opts))
+        for bad in [dict(cap=121),dict(cap=-1),dict(reserve=7),dict(adaptive=1),
+                    dict(target=29),dict(target=241),dict(other=10)]:
+            with self.assertRaises(ValueError):
+                games.tuning(bad)
+
     def test_pause_resume_and_validation(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(games.subprocess,"run") as run:
             home = Path(tmp)

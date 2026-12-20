@@ -9,10 +9,33 @@ from . import fsr4lite as amd
 from .target import Target
 from .releases import enable_dx11
 
-FILES = ("dxgi.dll", "OptiScaler.ini", "OptiScaler")
+HOOKS = ("dxgi.dll","winmm.dll","version.dll","dbghelp.dll","d3d12.dll","wininet.dll","winhttp.dll")
+SUPPORT = ("OptiScaler.ini", "OptiScaler")
+
+
+def override(hook):
+    if hook not in HOOKS:
+        raise ValueError("Hook OptiScaler invalide.")
+    return f"WINEDLLOVERRIDES={hook[:-4]}=n,b SteamDeck=0 "
+
+
+def tuning(value=None):
+    if value is None:
+        value = {}
+    defaults = dict(cap=0, adaptive=False, target=144, reserve=0)
+    if not isinstance(value,dict) or value.keys() - defaults.keys():
+        raise ValueError("Options MAKO invalides.")
+    opts = {**defaults,**value}
+    if (any(type(opts[k]) is not type(v) for k,v in defaults.items())
+            or not 0 <= opts["cap"] <= 120 or not 30 <= opts["target"] <= 240
+            or opts["reserve"] not in (0,5,10,15,20)):
+        raise ValueError("Options MAKO invalides.")
+    return opts
+
+
 MODES = ("quality", "balanced", "performance", "extra-performance")
 RUN = re.compile(r"""(?:MAKO_PROFILE=legion-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
-OPTI = "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 "
+OPTI = override("dxgi.dll")
 
 
 def legacy_options(app, current):
@@ -44,7 +67,7 @@ def launcher_config(home, app, hdr):
     return target
 
 
-def options(current, app, runner, opti, mako, config=None):
+def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll"):
     import shlex
     base = RUN.sub("", current).strip()
     if opti and "WINEDLLOVERRIDES=" in base:
@@ -58,7 +81,16 @@ def options(current, app, runner, opti, mako, config=None):
         if config:
             prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
         base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
-    return (OPTI if opti else "") + base
+    return (override(hook) if opti else "") + base
+
+
+def matches(applied, factor, opts):
+    expected = dict(adaptive=opts["adaptive"],base_fps_cap=opts["cap"],gpu_headroom_percent=opts["reserve"])
+    if opts["adaptive"]:
+        expected.update(adaptive_max_multiplier=factor,target_fps=opts["target"])
+    else:
+        expected.update(multiplier=factor)
+    return all(applied.get(k) == v for k,v in expected.items())
 
 
 def live_session(home, app, proc=Path("/proc")):
@@ -77,7 +109,8 @@ def live_session(home, app, proc=Path("/proc")):
     return {}
 
 
-def profile(home, app, factor, mode):
+def profile(home, app, factor, mode, settings=None):
+    opts = tuning(settings)
     if mode not in MODES or type(factor) is not int or factor not in (0,2,3,4,5):
         raise ValueError("Profil MAKO invalide.")
     path = home / ".config/mako-render/conf.toml"
@@ -92,7 +125,12 @@ frame_generation_enabled = {"true" if factor else "false"}
 frame_generation_provisioned = true
 scaling_enabled = false
 multiplier = {factor or 2}
-adaptive = false
+adaptive = {str(opts["adaptive"] and bool(factor)).lower()}
+adaptive_max_multiplier = {factor or 2}
+target_fps = {opts["target"]}
+adaptive_target_refresh_rate = false
+base_fps_cap = {opts["cap"]}
+gpu_headroom_percent = {opts["reserve"]}
 '''
     parts = re.split(r"(?m)(?=^\[\[profile\]\])", before)
     parts = [s for s in parts if not re.search(rf'(?m)^name\s*=\s*"{name}"\s*$',s)]
@@ -115,7 +153,12 @@ adaptive = false
         tmp.unlink(missing_ok=True)
 
 
-def deploy(game, bundle, old, enable):
+def deploy(game, bundle, old, enable, hook="dxgi.dll"):
+    previous = old.get("hook","dxgi.dll") if old else hook
+    if hook not in HOOKS or previous not in HOOKS:
+        raise ValueError("Hook OptiScaler invalide.")
+    old_files = (previous,) + SUPPORT
+    new_files = (hook,) + SUPPORT
     root = Path(game["install_path"]).resolve()
     target = Target()
     bg3 = str(game.get("appid")) == "1086940"
@@ -125,11 +168,13 @@ def deploy(game, bundle, old, enable):
         folder = Path(old["folder"]).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir():
             raise ValueError("Le jeu a changé de dossier.")
-        if any((folder/n).is_symlink() for n in FILES):
+        if any((folder/n).is_symlink() for n in old_files):
             raise ValueError("Lien symbolique inattendu.")
-        proxy = folder / "dxgi.dll"
+        if enable and hook != previous and any(p.name.casefold() == hook for p in folder.iterdir()):
+            raise ValueError(f"{hook} existe déjà. Choisis un autre hook.")
+        proxy = folder / previous
         if proxy.exists() and amd.sha256_file(proxy) != old["proxy"]:
-            raise ValueError("Le fichier dxgi.dll a changé. Vérifie le dossier du jeu.")
+            raise ValueError(f"Le fichier {previous} a changé. Vérifie le dossier du jeu.")
         if (folder/"OptiScaler").exists() and not (folder/"OptiScaler/.legion-owned").is_file():
             raise ValueError("Le dossier OptiScaler a changé.")
         support = folder / "OptiScaler"
@@ -141,7 +186,10 @@ def deploy(game, bundle, old, enable):
             ini = folder / "OptiScaler.ini"
             unchanged = amd.sha256_file(ini) == old["ini"]
             if enable_dx11(folder, bg3) and unchanged:
-                return {**old, "ini": amd.sha256_file(ini)}
+                old = {**old, "ini": amd.sha256_file(ini)}
+            if hook != previous:
+                proxy.rename(folder/hook)
+                return {**old, "hook":hook}
             return old
         for path in support.rglob("*"):
             if not path.is_symlink() and path.parent == support and path.name.lower() in (
@@ -160,7 +208,7 @@ def deploy(game, bundle, old, enable):
         folder = folder.resolve()
         if not exe or not folder.is_relative_to(root):
             raise ValueError("Exécutable Windows introuvable.")
-        names = {n.casefold() for n in FILES + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
+        names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
         if any(p.name.casefold() in names for p in folder.iterdir()):
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
     with tempfile.TemporaryDirectory(dir=folder,prefix=".legion-") as work:
@@ -170,21 +218,21 @@ def deploy(game, bundle, old, enable):
         if enable:
             shutil.copytree(bundle/"OptiScaler",staged/"OptiScaler")
             (staged/"OptiScaler/.legion-owned").touch()
-            for n in FILES[:2]:
-                shutil.copy2(bundle/n,staged/n)
+            shutil.copy2(bundle/"dxgi.dll",staged/hook)
+            shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)
             info = dict(folder=str(folder),files=[str(p.relative_to(staged/"OptiScaler"))
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
-                        ini=amd.sha256_file(staged/"OptiScaler.ini"),proxy=amd.sha256_file(staged/"dxgi.dll"),
+                        ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
         moved, created = [], []
         try:
-            for n in FILES:
+            for n in old_files:
                 if (folder/n).exists():
                     (folder/n).rename(work/n)
                     moved.append(n)
             if enable:
-                for n in FILES:
+                for n in new_files:
                     (staged/n).rename(folder/n)
                     created.append(n)
         except Exception:
