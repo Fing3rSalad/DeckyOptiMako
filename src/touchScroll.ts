@@ -19,6 +19,7 @@ export function useTouchScroll<T extends HTMLElement>() {
     const root = ref.current;
     if (!root) return;
     let target: HTMLElement | null = null;
+    let startX = 0;
     let startY = 0;
     let lastY = 0;
     let lastT = 0;
@@ -35,6 +36,7 @@ export function useTouchScroll<T extends HTMLElement>() {
       if (e.touches.length !== 1) return;
       stopGlide();
       target = scroller(root);
+      startX = e.touches[0].clientX;
       startY = lastY = e.touches[0].clientY;
       lastT = performance.now();
       velocity = 0;
@@ -43,7 +45,12 @@ export function useTouchScroll<T extends HTMLElement>() {
     const move = (e: TouchEvent) => {
       if (!target || e.touches.length !== 1) return;
       const y = e.touches[0].clientY;
-      if (!dragging && Math.abs(y - startY) < DRAG_PX) return;
+      if (!dragging) {
+        const dx = Math.abs(e.touches[0].clientX - startX);
+        const dy = Math.abs(y - startY);
+        if (dx >= DRAG_PX && dx > dy) { target = null; return; }
+        if (dy < DRAG_PX) return;
+      }
       dragging = true;
       const now = performance.now();
       target.scrollTop -= y - lastY;

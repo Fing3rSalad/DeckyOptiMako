@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useQuickAccessVisible, ButtonItem, DialogButton, Focusable, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { BelowDropdown as Picker } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
@@ -37,8 +37,39 @@ const parts = {opti:"OptiScaler",mako:"MAKO"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
 
 const hooks=["dxgi.dll","winmm.dll","version.dll","dbghelp.dll","d3d12.dll","wininet.dll","winhttp.dll"];
-const rates=[30,36,40,45,48,50,60,72,80,90,96,100,120];
-const fps=(data:number)=>({data,label:data?data+" FPS":"Désactivé"});
+const labelsFor=(labels:string[])=>labels.map((label,notchIndex)=>({label,notchIndex}));
+const factors=labelsFor(["1X","2X","3X","4X"]);
+const reserves=labelsFor(["Off","5%","10%","15%","20%"]);
+
+// Keep the slider responsive and serialize changes while MAKO rebuilds its resources.
+type LiveProfile=Profile & {id:string};
+function liveQueue(saved:LiveProfile, report:(text:string,restore?:LiveProfile)=>void){
+  let pending:LiveProfile|undefined;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  let sending=false;
+  async function send(){
+    timer=undefined;
+    if(sending || !pending) return;
+    const next=pending;
+    pending=undefined;
+    sending=true;
+    try {
+      const result=await liveMako(next.id,next.factor,next.mode,next.settings);
+      if(!result.error) saved=next;
+      if(!pending) report(result.error || result.message || "",result.error?saved:undefined);
+    } catch {
+      if(!pending) report("Connexion à Decky impossible. Rouvre le panneau.",saved);
+    } finally {
+      sending=false;
+      if(pending && !timer) void send();
+    }
+  }
+  return (value:LiveProfile)=>{
+    pending=value;
+    clearTimeout(timer);
+    timer=setTimeout(send,300);
+  };
+}
 
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
@@ -64,6 +95,7 @@ function Content(){
   const selectedRecord=games.find(g=>g.id===id);
   const native=selectedRecord?.native ?? Number(id)>=0x80000000;
   const [loaded,set] = useState<(Profile & {id:string})>();
+  const queue=useRef<ReturnType<typeof liveQueue>>();
   const profile=loaded && loaded.id===id ? loaded : undefined;
   const showPicker=choosing && (!selected || selected.source==="picked");
   const [info,refresh] = useState<Status>();
@@ -82,7 +114,17 @@ function Content(){
   useEffect(()=>{
     let active=true;
     set(undefined); say("");
-    if(id) game(id).then(p=>{if(active)set({...p,id,opti:!native && p.opti})}).catch(error);
+    queue.current=undefined;
+    if(id) game(id).then(p=>{
+      if(!active) return;
+      const saved={...p,id,opti:!native && p.opti};
+      set(saved);
+      if(running) queue.current=liveQueue(saved,(text,restore)=>{
+        if(!active) return;
+        if(restore) set(restore);
+        say(text);
+      });
+    }).catch(error);
     return ()=>{active=false};
   },[id,native,running]);
   async function componentAction(kind:Part, checkOnly:boolean){
@@ -90,17 +132,14 @@ function Content(){
     try { await (checkOnly ? checkComponent(kind) : update(kind)); refresh(await status()); }
     catch { error(); } finally { wait(false); }
   }
-  async function changeMako(changes:Partial<Pick<Profile,"factor"|"mode">>, settings:Partial<Tuning>={}){
+  function changeMako(changes:Partial<Pick<Profile,"factor"|"mode">>, settings:Partial<Tuning>={}){
     if(!id || !profile?.mako || busy) return;
     const next={...profile,...changes,settings:{...profile.settings,...settings}};
-    if(!running) return set(next);
-    wait(true); say("");
-    try {
-      const result=await liveMako(id,next.factor,next.mode,next.settings);
-      if(result.error) return say(result.error);
-      set(current=>current?.id===id ? next : current);
-      say(result.message || "");
-    } catch { error(); } finally { wait(false); }
+    set(next);
+    if(running){
+      say("");
+      queue.current?.(next);
+    }
   }
   async function apply(){
     if(!id || !profile || running || busy) return;
@@ -145,31 +184,25 @@ function Content(){
         <Row><ToggleField label="Activer MAKO" checked={profile.mako}
           disabled={busy||running} onChange={mako=>set({...profile,mako})}/></Row>
         {profile.mako && <>
-          <Row><Field label={profile.settings.adaptive?"Multiplicateur maximal":"Multiplicateur"}
-              description={profile.factor===0?"1X · Génération en pause":undefined}
-              childrenLayout="below" childrenContainerWidth="max">
-            <Focusable flow-children="horizontal" style={{display:"flex",gap:4,width:"100%"}}>
-              {[0,2,3,4].map(factor=>{
-                const active=profile.factor===factor;
-                return <DialogButton key={factor} aria-pressed={active}
-                  style={{flex:"1 1 0",minWidth:0,padding:"7px 0",textAlign:"center",
-                    boxShadow:active?"inset 0 -4px 0 #53c9ff":undefined,fontWeight:active?800:400}}
-                  onClick={()=>{if(!active) changeMako({factor})}}>{factor||1}X</DialogButton>
-              })}
-            </Focusable>
-          </Field></Row>
-          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
-            rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
           <Row><ToggleField label="Mode adaptatif" checked={profile.settings.adaptive} disabled={busy}
             onChange={adaptive=>changeMako({},{adaptive})}/></Row>
-          {profile.settings.adaptive && <Row><Picker label="Cible après génération" disabled={busy}
-            selectedOption={profile.settings.target} rgOptions={[...rates,144,165,180,240].map(fps)}
-            onChange={o=>changeMako({},{target:Number(o.data)})}/></Row>}
-          <Row><Picker label="Limite de FPS réels" disabled={busy} selectedOption={profile.settings.cap}
-            rgOptions={[0,20,24,25,...rates].map(fps)} onChange={o=>changeMako({},{cap:Number(o.data)})}/></Row>
-          <Row><Picker label="Réserve GPU" disabled={busy} selectedOption={profile.settings.reserve}
-            rgOptions={[0,5,10,15,20].map(data=>({data,label:data?data+" %":"Désactivée"}))}
-            onChange={o=>changeMako({},{reserve:Number(o.data)})}/></Row>
+          <Row><SliderField label={profile.settings.adaptive?"Multiplicateur maximal":"Multiplicateur"}
+            description={profile.factor===0?"Génération en pause":undefined}
+            min={1} max={4} step={1} notchCount={4} notchLabels={factors} notchTicksVisible
+            disabled={busy} value={profile.factor||1} showValue={false}
+            onChange={n=>changeMako({factor:n===1?0:n})}/></Row>
+          {profile.settings.adaptive && <Row><SliderField label="Cible après génération"
+            min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
+            disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
+          <Row><Picker label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
+            rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
+          <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
+            min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
+            disabled={busy} value={Math.max(29,profile.settings.cap)}
+            onChange={n=>changeMako({},{cap:n===29?0:n})}/></Row>
+          <Row><SliderField label="Réserve GPU" min={0} max={4} step={1} notchCount={5}
+            notchLabels={reserves} notchTicksVisible showValue={false} disabled={busy}
+            value={profile.settings.reserve/5} onChange={n=>changeMako({},{reserve:n*5})}/></Row>
           <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
             description={running?"Nécessite de relancer le jeu.":undefined}
             disabled={busy||running} onChange={hdr=>set({...profile,hdr})}/></Row>
@@ -178,8 +211,9 @@ function Content(){
       {!native && <PanelSection title="Optiscaler">
         <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
           disabled={busy||running} onChange={opti=>set({...profile,opti})}/></Row>
-        {profile.opti && <Row><Picker label="Hook" disabled={busy||running} selectedOption={profile.hook}
-          rgOptions={hooks.map(data=>({data,label:data}))} onChange={o=>set({...profile,hook:String(o.data)})}/></Row>}
+        {profile.opti && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
+          min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
+          value={hooks.indexOf(profile.hook)} onChange={n=>set({...profile,hook:hooks[n]})}/></Row>}
       </PanelSection>}
       <PanelSection>
         {!running && <Row><ButtonItem layout="below" disabled={busy||!!missing}

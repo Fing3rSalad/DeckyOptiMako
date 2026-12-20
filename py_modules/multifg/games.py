@@ -27,7 +27,7 @@ def tuning(value=None):
         raise ValueError("Options MAKO invalides.")
     opts = {**defaults,**value}
     if (any(type(opts[k]) is not type(v) for k,v in defaults.items())
-            or not 0 <= opts["cap"] <= 120 or not 30 <= opts["target"] <= 240
+            or not 0 <= opts["cap"] <= 144 or not 30 <= opts["target"] <= 240
             or opts["reserve"] not in (0,5,10,15,20)):
         raise ValueError("Options MAKO invalides.")
     return opts

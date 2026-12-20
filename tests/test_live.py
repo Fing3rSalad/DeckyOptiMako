@@ -33,7 +33,8 @@ class LiveTests(unittest.TestCase):
                      target_fps=144,gpu_headroom_percent=10)
         self.assertTrue(games.matches(applied,3,opts))
         self.assertFalse(games.matches(applied,2,opts))
-        for bad in [dict(cap=121),dict(cap=-1),dict(reserve=7),dict(adaptive=1),
+        self.assertEqual(games.tuning(dict(cap=144))["cap"],144)
+        for bad in [dict(cap=145),dict(cap=-1),dict(reserve=7),dict(adaptive=1),
                     dict(target=29),dict(target=241),dict(other=10)]:
             with self.assertRaises(ValueError):
                 games.tuning(bad)
