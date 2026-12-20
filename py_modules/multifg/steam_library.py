@@ -160,10 +160,13 @@ def installed_games(home: Path, appid: str | None = None, media_roots=None) -> l
                 continue
             gid = _acf_field(text, "appid")
             name = _acf_field(text, "name")
-            if not gid or not name or name.startswith(_TOOL_PREFIXES):
+            if (not re.fullmatch(r"[0-9]{1,10}",gid) or manifest.name!=f"appmanifest_{gid}.acf"
+                    or not name or name.startswith(_TOOL_PREFIXES)):
                 continue
             install_dir = _acf_field(text, "installdir")
-            install_path = _common_dir(steamapps) / install_dir if install_dir else None
+            if not install_dir or Path(install_dir).name!=install_dir or install_dir==".." or "\0" in install_dir:
+                continue
+            install_path = _common_dir(steamapps) / install_dir
             game = {
                 "appid": gid,
                 "name": name,

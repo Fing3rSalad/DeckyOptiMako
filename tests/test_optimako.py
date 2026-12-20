@@ -52,6 +52,11 @@ class OptiMakoTests(unittest.TestCase):
             (root/"Demo.exe").touch()
             bundle=root/"bundle"
             (bundle/"OptiScaler").mkdir(parents=True)
+            dll=bundle/"OptiScaler"/games.amd.UPSCALER
+            dll.write_bytes(b"fixture")
+            sha=patch.object(games.amd,"SHA412",games.amd.sha256_file(dll))
+            sha.start()
+            self.addCleanup(sha.stop)
             for name in ("dxgi.dll","version","OptiScaler.ini"):
                 (bundle/name).write_text("v1")
             old=games.deploy(game,bundle,None,True)
@@ -95,6 +100,11 @@ class OptiMakoTests(unittest.TestCase):
             (root/"Demo.exe").touch()
             bundle=root/"bundle"
             (bundle/"OptiScaler").mkdir(parents=True)
+            dll=bundle/"OptiScaler"/games.amd.UPSCALER
+            dll.write_bytes(b"fixture")
+            sha=patch.object(games.amd,"SHA412",games.amd.sha256_file(dll))
+            sha.start()
+            self.addCleanup(sha.stop)
             for n in ("dxgi.dll","version","OptiScaler.ini"):
                 (bundle/n).write_text("v1")
             proxy=root/"dxgi.dll"

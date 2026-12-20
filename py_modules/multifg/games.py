@@ -1,5 +1,7 @@
 """Profils MAKO et déploiement réversible d’OptiScaler."""
 import re
+import shlex
+from contextlib import contextmanager
 import json
 import shutil
 import subprocess
@@ -49,6 +51,66 @@ def legacy_options(app, current):
     return current
 
 
+def original_options(app, current, old, home):
+    """Strip only the wrappers previously written for this game."""
+    if not old:
+        return legacy_options(app, current)
+    if current == old["written"] or current == old.get("pending_from"):
+        return old["original"]
+    line = current
+    patch = old.get("opti")
+    if patch:
+        line = line.removeprefix(override(patch.get("hook","dxgi.dll"),
+                                (patch.get("reframework") or {}).get("mode","")))
+    if old.get("mako"):
+        for prefix in ("legion", "optimako"):
+            name = f"{prefix}-{app}"
+            config = home / ".config/mako-render" / (name+".conf")
+            for token in ("MAKO_PROFILE="+name+" ", "MAKO_LAUNCH_CONFIG="+shlex.quote(str(config))+" "):
+                if token in old["written"]:
+                    line = line.removeprefix(token)
+        for binary in ("mako-launch", "mako-run"):
+            wrapper = shlex.quote(str(home/".local/bin"/binary))+" %command%"
+            if wrapper in old["written"]:
+                line = line.replace(wrapper, "%command%", 1)
+    return line
+
+
+def atomic_write(path, data):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def rollback_files(*paths, track_writes=False):
+    before = {}
+    for path in paths:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Fichier inattendu ({path.name}).")
+        before[path] = path.read_bytes() if path.exists() else None
+    written = {}
+    def mark(path):
+        written[path] = path.read_bytes()
+    try:
+        yield mark
+    except Exception:
+        for path, data in before.items():
+            if track_writes and (path not in written or not path.is_file() or path.is_symlink()
+                                 or path.read_bytes()!=written[path]):
+                continue
+            if data is None:
+                path.unlink(missing_ok=True)
+            elif not path.exists() or path.read_bytes()!=data:
+                atomic_write(path,data)
+        raise
+
+
 def launcher_config(home, app, hdr):
     """Override only HDR in a game-specific copy of MAKO's launcher settings."""
     if not re.fullmatch(r"[0-9]{1,10}",app):
@@ -62,15 +124,16 @@ def launcher_config(home, app, hdr):
         lines.insert(0,"version=1")
     lines.append("disable_hdr_exposure=" + ("0" if hdr else "1"))
     target = folder / f"optimako-{app}.conf"
-    with tempfile.NamedTemporaryFile("w",dir=folder,delete=False) as tmp:
-        tmp.write("\n".join(lines)+"\n")
-    Path(tmp.name).replace(target)
+    atomic_write(target,("\n".join(lines)+"\n").encode())
     return target
 
 
 def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll", ref_mode=""):
-    import shlex
-    base = RUN.sub("", current).strip()
+    base = current.strip()
+    if mako and (RUN.search(base) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=",base)):
+        raise ValueError("MAKO est déjà présent dans les options Steam. Vérifie la ligne avant de continuer.")
+    if (mako or opti) and base.count("%command%") > 1:
+        raise ValueError("Plusieurs commandes Steam détectées. Vérifie les options du jeu.")
     if opti and "WINEDLLOVERRIDES=" in base:
         raise ValueError("Conflit avec les options DLL existantes. Vérifie les propriétés Steam.")
     if not (opti or mako):
@@ -117,7 +180,8 @@ def profile(home, app, factor, mode, settings=None, *, legacy=False):
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     name = f"legion-{app}" if legacy else f"optimako-{app}"
-    before = path.read_text() if path.exists() else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
+    existed = path.exists()
+    before = path.read_text() if existed else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
     section = f'''[[profile]]
 name = "{name}"
 frame_generation_model = "mako-fg"
@@ -133,8 +197,10 @@ adaptive_target_refresh_rate = false
 base_fps_cap = {opts["cap"]}
 gpu_headroom_percent = {opts["reserve"]}
 '''
-    parts = re.split(r"(?m)(?=^\[\[profile\]\])", before)
-    parts = [s for s in parts if not re.search(rf'(?m)^name\s*=\s*"{name}"\s*$',s)]
+    parts = re.split(r"(?m)(?=^[ \t]*\[)", before)
+    parts = [s for s in parts if not (
+        re.match(r"[ \t]*\[\[\s*profile\s*\]\]",s) and
+        re.search(rf'(?m)^[ \t]*name\s*=\s*"{name}"[ \t]*(?:#.*)?$',s))]
     content = "".join(parts).rstrip()+"\n\n"+section
     cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
     if not cli:
@@ -145,23 +211,23 @@ gpu_headroom_percent = {opts["reserve"]}
     try:
         if subprocess.run([str(cli),"validate","-c",str(tmp)], env=amd._env(), capture_output=True, timeout=15).returncode:
             raise ValueError("MAKO a refusé le profil. Configuration inchangée.")
-        if path.exists():
-            if before != path.read_text():
-                raise ValueError("Le profil a changé. Réessaie.")
-            shutil.copy2(path,path.with_suffix(".toml.optimako.bak"))
+        if path.is_symlink() or path.exists()!=existed or (existed and before!=path.read_text()):
+            raise ValueError("Le profil a changé. Réessaie.")
+        if existed:
+            atomic_write(path.with_suffix(".toml.optimako.bak"),path.read_bytes())
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def deploy(game, bundle, old, enable, hook="dxgi.dll"):
+def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None):
     mode = game.get("ref_mode","") if enable else ""
     if mode=="rise" and hook!="d3d12.dll":
         raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
     previous = old.get("hook","dxgi.dll") if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
-    old_files = (previous,) + SUPPORT
+    old_files = (previous,) + SUPPORT if old else ()
     new_files = (hook,) + SUPPORT
     root = Path(game["install_path"]).resolve()
     target = Target()
@@ -179,6 +245,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         if enable and hook != previous and any(p.name.casefold() == hook for p in folder.iterdir()):
             raise ValueError(f"{hook} existe déjà. Choisis un autre hook.")
         proxy = folder / previous
+        if any((folder/n).exists() and not (folder/n).is_file() for n in (previous,"OptiScaler.ini")):
+            raise ValueError("Fichier OptiScaler remplacé par un dossier ou un fichier spécial.")
         if proxy.exists() and amd.sha256_file(proxy) != old["proxy"]:
             raise ValueError(f"Le fichier {previous} a changé. Vérifie le dossier du jeu.")
         if (folder/"OptiScaler").exists() and not any((folder/"OptiScaler"/marker).is_file() for marker in (".optimako-owned",".legion-owned")):
@@ -193,25 +261,45 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all((support/n).is_file() for n in old["files"])):
             ini = folder / "OptiScaler.ini"
-            unchanged = amd.sha256_file(ini) == old["ini"]
-            if enable_dx11(folder, bg3) and unchanged:
-                old = {**old, "ini": amd.sha256_file(ini)}
-            if hook != previous:
-                proxy.rename(folder/hook)
-                return {**old, "hook":hook}
+            with rollback_files(ini):
+                unchanged = amd.sha256_file(ini) == old["ini"]
+                if enable_dx11(folder, bg3) and unchanged:
+                    old = {**old, "ini": amd.sha256_file(ini)}
+                if hook != previous:
+                    proxy.rename(folder/hook)
+                    old = {**old, "hook":hook}
+                try:
+                    if commit:
+                        commit(old)
+                except Exception:
+                    if hook != previous:
+                        (folder/hook).rename(proxy)
+                    raise
             return old
+        hashes = old.get("hashes",{})
+        same_bundle = (bundle/"version").is_file() and (bundle/"version").read_text().strip()==old["version"]
         for path in support.rglob("*"):
-            if not path.is_symlink() and path.parent == support and path.name.lower() in (
+            if path.is_file() and not path.is_symlink() and path.parent == support and path.name.lower() in (
                     "fakenvapi.log", "optiscaler.log"):
                 continue
-            if path.is_symlink() or (path.is_file() and str(path.relative_to(support)) not in old["files"]):
+            rel = str(path.relative_to(support))
+            if (path.is_symlink() or (path.is_dir() and not any(n.startswith(rel+"/") for n in old["files"]))
+                    or (not path.is_dir() and (not path.is_file() or rel not in old["files"]))):
                 raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
+            if path.is_file():
+                expected = hashes.get(rel)
+                source = bundle/"OptiScaler"/rel
+                if not expected and same_bundle and source.is_file():
+                    expected = amd.sha256_file(source)
+                if expected and amd.sha256_file(path)!=expected:
+                    raise ValueError(f"{rel} a été modifié. Déplace-le avant de continuer.")
         if (folder / "OptiScaler.ini").is_file():
             backup = folder / "OptiScaler.ini.optimako.bak"
             if amd.sha256_file(folder / "OptiScaler.ini") != old["ini"]:
-                if backup.exists() or backup.is_symlink():
+                if backup.is_symlink() or (backup.exists() and (not backup.is_file() or amd.sha256_file(backup)!=amd.sha256_file(folder / "OptiScaler.ini"))):
                     raise ValueError("Déplace la sauvegarde OptiScaler.ini.optimako.bak avant de continuer.")
-                shutil.copyfile(folder / "OptiScaler.ini", backup)
+                if not backup.exists():
+                    atomic_write(backup,(folder/"OptiScaler.ini").read_bytes())
     else:
         folder, exe = target._guess_patch_target(game)
         folder = folder.resolve()
@@ -227,6 +315,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
         staged.mkdir()
         if enable:
             shutil.copytree(bundle/"OptiScaler",staged/"OptiScaler")
+            amd.verify_lite(staged/"OptiScaler")
             (staged/"OptiScaler/.optimako-owned").touch()
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
@@ -241,8 +330,12 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
+            info["hashes"] = {n:amd.sha256_file(staged/"OptiScaler"/n) for n in info["files"]}
             if ref_info:
                 info["reframework"] = ref_info
+        # Downloads and copying can take long enough for Steam to start the game.
+        if target._is_game_running(game):
+            raise ValueError("Le jeu a démarré. Installation annulée.")
         moved, created = [], []
         try:
             for n in old_files:
@@ -255,6 +348,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll"):
                         raise ValueError(f"{n} existe déjà. Installation annulée.")
                     (staged/n).rename(folder/n)
                     created.append(n)
+            if commit:
+                commit(info if enable else None)
         except Exception:
             for n in created:
                 (folder/n).rename(staged/n)

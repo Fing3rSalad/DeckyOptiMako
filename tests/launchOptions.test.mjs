@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readLaunchOptions, writeLaunchOptions } from "../src/launchOptions.ts";
+
+test("Steam and shortcut options are kept separate, even with synchronous callbacks", async () => {
+  let closed=0;
+  const calls=[];
+  globalThis.SteamClient={Apps:{
+    RegisterForAppDetails(id,cb){
+      cb({strLaunchOptions:"--launcher-skip",strShortcutLaunchOptions:'env X=1 %command% "a b"'});
+      return {unregister(){closed++}};
+    },
+    SetAppLaunchOptions(id,line){calls.push(["steam",id,line])},
+    SetShortcutLaunchOptions(id,line){calls.push(["shortcut",id,line])}
+  }};
+  for(const id of [292030,3999999999]){
+    const line=await readLaunchOptions(id);
+    assert.ok(writeLaunchOptions(id,line));
+  }
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(closed,2);
+  assert.deepEqual(calls,[["steam",292030,"--launcher-skip"],["shortcut",3999999999,'env X=1 %command% "a b"']]);
+});
+
+test("An unavailable Steam callback cannot clear a launch line", async () => {
+  globalThis.SteamClient={Apps:{RegisterForAppDetails(id,cb){cb(null)}}};
+  assert.equal(await readLaunchOptions(42),null);
+  assert.equal(writeLaunchOptions(42,""),false);
+});

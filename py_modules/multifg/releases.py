@@ -43,7 +43,7 @@ def select(kind, releases):
 
 
 def _page(url):
-    return subprocess.check_output(["curl","-fsSL","--compressed","--max-time","20",url],
+    return subprocess.check_output(["curl","-q","-fsSL","--proto","=https","--compressed","--max-time","20",url],
                                    env=amd._env()).decode(errors="replace")
 
 
@@ -156,6 +156,8 @@ def prepare_opti(archive, folder):
     support.mkdir(parents=True)
     subprocess.run(["7z","x","-y",f"-o{support}",str(archive),"*.dll","*.ini","D3D12_Optiscaler/*"],
                    env=amd._env(), check=True, stdout=subprocess.DEVNULL, timeout=180)
+    if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in support.rglob("*")):
+        raise ValueError("Archive OptiScaler incompatible.")
     amd.verify_lite(support)
     (support / "OptiScaler.ini").rename(folder / "OptiScaler.ini")
     (support / "OptiScaler.dll").rename(folder / "dxgi.dll")
@@ -184,7 +186,7 @@ def install(kind, asset, home, cache):
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         tmp = Path(tmp)
         archive = tmp / asset["name"]
-        subprocess.run(["curl","-fsSL","--retry","2","--max-time","300","-o",str(archive),asset["url"]],
+        subprocess.run(["curl","-q","-fsSL","--proto","=https","--retry","2","--max-time","300","-o",str(archive),asset["url"]],
                        env=amd._env(), check=True)
         if amd.sha256_file(archive) != asset["sha"]:
             raise ValueError("Empreinte incorrecte, installation annulée.")

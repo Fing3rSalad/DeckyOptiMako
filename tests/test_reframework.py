@@ -27,10 +27,12 @@ class RefTests(unittest.TestCase):
         (self.bundle/"version").write_text("0.9.5")
         (self.bundle/"dxgi.dll").write_bytes(b"proxy")
         (self.bundle/"OptiScaler.ini").write_text("Dxgi=auto\nRestoreComputeSignature=auto\nLoadReshade=auto\nDx12Upscaler=fsr31\n")
+        (self.bundle/"OptiScaler"/ref.amd.UPSCALER).write_bytes(b"fixture")
         self.dll=base/"dinput8.dll"
         self.dll.write_bytes(b"fixture")
         for mock in (patch.object(games.Target,"_is_game_running",return_value=False),
                      patch.object(games.Target,"_best_running_executable",return_value=None),
+                     patch.object(ref.amd,"SHA412",hashlib.sha256(b"fixture").hexdigest()),
                      patch.object(ref,"DLL",hashlib.sha256(b"fixture").hexdigest()),
                      patch.object(ref,"download",return_value=self.dll)):
             mock.start()

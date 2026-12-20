@@ -11,7 +11,7 @@ type Part = "opti" | "mako";
 type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
-type Profile = { refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
+type Profile = { unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
 type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[string],Game[]>("library");
@@ -32,6 +32,7 @@ async function status(wait=false){
 const update = callable<[string],boolean>("update");
 const game = callable<[string],Profile>("game");
 const liveMako = callable<[string,number,string,Tuning,boolean],{error?:string;message?:string}>("live_mako");
+const confirmLaunch = callable<[string,string],boolean>("confirm_launch");
 const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string],{launch?:string;error?:string}>("configure");
 const parts = {opti:"OptiScaler",mako:"MAKO"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
@@ -44,7 +45,7 @@ const reserves=labelsFor(["Off","5%","10%","15%","20%"]);
 // Keep the slider responsive and serialize changes while MAKO rebuilds its resources.
 type LiveProfile=Profile & {id:string};
 function needsApply(saved:Profile, draft:Profile, version?:string){
-  return saved.mako!==draft.mako || saved.opti!==draft.opti
+  return saved.unconfirmed || saved.mako!==draft.mako || saved.opti!==draft.opti
     || (draft.mako && saved.hdr!==draft.hdr)
     || (draft.opti && (saved.hook!==draft.hook || !!(version && saved.version && saved.version!==version)));
 }
@@ -155,7 +156,14 @@ function createPanel(key:string,id:string,native:boolean,running:boolean){
       const detach=state.subscribe(fn);
       if(id && !loaded){
         loaded=true;
-        game(id).then(p=>reset({...p,id,opti:!native && p.opti})).catch(()=>{
+        game(id).then(async p=>{
+          if(p.unconfirmed){
+            const current=await readLaunchOptions(Number(id));
+            if(current!==null && await confirmLaunch(id,current)) p.unconfirmed=false;
+            else patch({msg:"Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé."});
+          }
+          reset({...p,id,opti:!native && p.opti});
+        }).catch(()=>{
           loaded=false;
           patch({msg:"Impossible de charger le profil."});
         });
@@ -169,7 +177,7 @@ function createPanel(key:string,id:string,native:boolean,running:boolean){
       const {profile,baseline,pending}=state.read();
       if(!profile || pending) return;
       const next={...profile,...changes,settings:{...profile.settings,...settings}};
-      if(auto && baseline?.mako && enqueue){
+      if(auto && baseline?.mako && !baseline.unconfirmed && enqueue){
         patch({profile:next,msg:"",saving:true});
         enqueue(next);
       } else patch({profile:next,msg:""});
@@ -248,7 +256,12 @@ function Content(){
   },[visible]);
   async function componentAction(kind:Part, checkOnly:boolean){
     wait(true); say("");
-    try { await (checkOnly ? checkComponent(kind) : update(kind)); await loadComponents(); }
+    try {
+      if(reading) await reading;
+      const started=await (checkOnly ? checkComponent(kind) : update(kind));
+      await loadComponents();
+      if(!started) say("Action indisponible. Vérifie l’état des composants et réessaie.");
+    }
     catch { error(); } finally { wait(false); }
   }
   function changeMako(changes:Partial<Pick<Profile,"factor"|"mode">>, settings:Partial<Tuning>={}){
@@ -266,7 +279,6 @@ function Content(){
         onPick={o=>{
           const chosen=games.find(g=>g.id===String(o.data));
           if(chosen){
-            entries.set(chosen.id,Promise.resolve([chosen]));
             pick(chosen.id);
           }
         }}/>);
@@ -283,15 +295,22 @@ function Content(){
       if(current===null) return say("Impossible de lire les options de lancement Steam.");
       const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
-      if(!writeLaunchOptions(Number(id),r.launch)) return say("Options Steam à saisir manuellement : "+(r.launch || "laisser vide"));
+      const saved={...profile,unconfirmed:true,hook,refMode:profile.opti?refMode:"",version:profile.opti?info?.installed.opti || "":""};
+      reset(saved);
+      if(current!==r.launch){
+        const latest=await readLaunchOptions(Number(id));
+        if(latest!==current && latest!==r.launch)
+          return say("Les options Steam ont changé. Vérifie-les avant de réappliquer le profil.");
+        if(latest!==r.launch && !writeLaunchOptions(Number(id),r.launch))
+          return say("Écriture Steam impossible. Réessaie avant de lancer le jeu.");
+      }
       let confirmed=false;
       for(let attempt=0;attempt<5;attempt++){
         await new Promise(resolve=>setTimeout(resolve,300));
         if(await readLaunchOptions(Number(id))===r.launch){confirmed=true;break;}
       }
-      if(!confirmed) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
-      const saved={...profile,hook,refMode:profile.opti?refMode:"",version:profile.opti?info?.installed.opti || "":""};
-      reset(saved);
+      if(!confirmed || !await confirmLaunch(id,r.launch)) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
+      reset({...saved,unconfirmed:false});
       say("Profil appliqué. Relance le jeu pour l’utiliser.");
     } catch { error(); } finally { wait(false); }
   }

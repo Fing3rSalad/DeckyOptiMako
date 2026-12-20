@@ -73,8 +73,10 @@ def read_binary_vdf(data: bytes) -> dict:
         pos = end + 1
         return s
 
-    def node() -> dict:
+    def node(depth=0) -> dict:
         nonlocal pos
+        if depth > 32:
+            raise ValueError('VDF trop imbriqué.')
         out: dict = {}
         while pos < len(data):
             t = data[pos]
@@ -83,7 +85,7 @@ def read_binary_vdf(data: bytes) -> dict:
                 return out
             key = cstr()
             if t == 0x00:
-                out[key] = node()
+                out[key] = node(depth+1)
             elif t == 0x01:
                 out[key] = cstr()
             elif t == 0x02:
@@ -121,11 +123,16 @@ def all_shortcuts(home: Path) -> list[dict]:
                 data = read_binary_vdf(raw) if raw else {}
             except (OSError, ValueError, struct.error, IndexError):
                 continue
-            for s in (data.get("shortcuts") or {}).values():
+            if not isinstance(data.get("shortcuts"),dict):
+                continue
+            for s in data["shortcuts"].values():
                 if not isinstance(s, dict):
                     continue
                 low = {k.lower(): v for k, v in s.items()}
-                appid = int(low.get("appid") or 0) & 0xFFFFFFFF
+                try:
+                    appid = int(low.get("appid") or 0) & 0xFFFFFFFF
+                except (TypeError,ValueError):
+                    continue
                 if not appid or appid in seen_ids:
                     continue
                 seen_ids.add(appid)
@@ -218,7 +225,7 @@ def heroic_folder(home: Path, app: str) -> str | None:
                     return folder
         side = _read_json(base / "sideload_apps/library.json")
         for g in (side.get("games") if isinstance(side, dict) else None) or []:
-            if isinstance(g, dict) and g.get("app_name") == app:
+            if isinstance(g, dict) and g.get("app_name") == app and isinstance(g.get("install"),dict):
                 exe = (g.get("install") or {}).get("executable") or ""
                 if isinstance(exe, str) and os.path.isfile(exe):
                     return os.path.dirname(exe)

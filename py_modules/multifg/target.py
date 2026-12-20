@@ -78,11 +78,11 @@ class Target:
         if not candidates:
             return None
         try:
-            result = subprocess.run(["ps", "-eo", "args="], capture_output=True, text=True, check=False)
+            result = subprocess.run(["ps", "-eo", "args="], capture_output=True, text=True, errors="replace", timeout=5, check=True)
             process_lines = result.stdout.splitlines()
         except Exception as exc:
             decky.logger.error(f"[Framegen] running exe scan failed: {exc}")
-            return None
+            raise ValueError("Impossible de vérifier si le jeu est fermé.") from exc
         normalized_candidates = []
         for exe in candidates:
             name = self._normalized_path_string(str(exe))

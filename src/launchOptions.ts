@@ -9,22 +9,23 @@ export function readLaunchOptions(appId: number): Promise<string | null> {
   return new Promise((resolve) => {
     let done = false;
     let reg: { unregister(): void } | null = null;
+    const timer=setTimeout(() => finish(null), 3000);
     const finish = (value: string | null) => {
       if (done) return;
       done = true;
+      clearTimeout(timer);
       setTimeout(() => reg?.unregister(), 0); // the callback can fire before RegisterForAppDetails returns
       resolve(value);
     };
     try {
       reg = SteamClient.Apps.RegisterForAppDetails(appId, (d: Details) =>
         finish(
-          isShortcut(appId) ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions ?? null) : (d?.strLaunchOptions ?? ""),
+          !d ? null : isShortcut(appId) ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions ?? null) : (d?.strLaunchOptions ?? ""),
         ),
       );
     } catch {
       finish(null);
     }
-    setTimeout(() => finish(null), 3000);
   });
 }
 

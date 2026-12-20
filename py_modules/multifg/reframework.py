@@ -43,7 +43,7 @@ def download(cache):
     try:
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             archive = Path(tmp)/"REFramework.zip"
-            subprocess.run(["curl","-fsSL","--proto","=https","--max-filesize","33554432",
+            subprocess.run(["curl","-q","-fsSL","--proto","=https","--max-filesize","33554432",
                             "--max-time","60","-o",str(archive),URL],check=True,env=amd._env(),timeout=65)
             if amd.sha256_file(archive)!=ARCHIVE:
                 raise ValueError("Empreinte de l’archive REFramework incorrecte.")

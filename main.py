@@ -14,16 +14,18 @@ DAILY = daily.Daily(SETTINGS/"component-versions.json")
 
 
 def records(app=None):
-    tools = compatibility.steam_tools(HOME)
+    tools = compatibility.steam_tools(HOME) if app else {}
     result = [g for g in steam_library.installed_games(HOME,app) if g["install_found"]]
-    for g in result:
+    if app and result:
+        g = result[0]
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""))
         g["ref_mode"] = "" if g["native"] else ref.plan(g["appid"])
-    if app is not None and result:
-        return {app:result[0]}
+        return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
-        if app is None or key == app:
+        if app is None:
+            result.append(dict(appid=key,name=shortcut["name"] or Path(shortcut["exe"]).name or key,non_steam=True))
+        elif key == app:
             g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
             if not g["native"]:
                 g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name)
@@ -40,9 +42,14 @@ def versions():
     mako = HOME/".local/share/mako-render/active-renderer.json"
     try:
         version = json.loads(mako.read_text())["version"] if runner() else ""
-    except (OSError,ValueError,KeyError):
+    except (OSError,ValueError,KeyError,TypeError):
         version = ""
-    stable = opti.read_text().strip() if opti.exists() else ""
+    try:
+        stable = opti.read_text().strip()
+    except (OSError,ValueError):
+        stable = ""
+    if not daily.number(version):
+        version = ""
     return {"opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
 
 
@@ -51,6 +58,25 @@ def state(app):
         raise ValueError("Jeu invalide.")
     file = SETTINGS/f"game-{app}.json"
     return file, json.loads(file.read_text()) if file.exists() else {}
+
+
+def save_profile(file, data, app, *, config=None, legacy=False):
+    """Write MAKO first, then the Decky manifest. Undo only our own changes."""
+    conf = HOME/".config/mako-render/conf.toml"
+    backup = conf.with_suffix(".toml.optimako.bak")
+    paths = [conf,backup] if data["mako"] else []
+    if config:
+        paths.append(config)
+    with games.rollback_files(*paths,track_writes=True) as mark:
+        if data["mako"]:
+            games.profile(HOME,app,data["factor"],data["mode"],data["settings"],legacy=legacy)
+            mark(conf)
+            if backup.exists():
+                mark(backup)
+        if config:
+            games.launcher_config(HOME,app,data["hdr"])
+            mark(config)
+        games.atomic_write(file,json.dumps(data).encode())
 
 
 def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll"):
@@ -63,46 +89,38 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     if game.get("native") and opti:
         raise ValueError("OptiScaler nécessite un jeu Windows compatible.")
     mode_ref = game.get("ref_mode","") if opti else ""
-    if mode_ref and not game.get("settled",True):
+    if old.get("opti") and game.get("native"):
+        raise ValueError("Le dossier Windows du profil OptiScaler est introuvable. Vérifie le jeu.")
+    if (opti or old.get("opti")) and not game.get("settled",True):
         raise ValueError("Attends la fin de l’installation ou de la vérification Steam.")
     if mode_ref and app in ("883710","952060","418370") and "non-rt" in game.get("branch",""):
         raise ValueError("Cette version non-RT du jeu nécessite un ancien REFramework.")
     if mode_ref=="rise":
         hook="d3d12.dll"
-    if mako and not runner():
+    binary = runner() if mako else None
+    if mako and not binary:
         raise ValueError("Installe MAKO.")
     if opti and not versions()["opti"]:
         raise ValueError("Installe OptiScaler.")
-    original = old["original"] if old and current == old["written"] else current
-    if not old:
-        original = games.legacy_options(app, original)
-    base = games.RUN.sub("",original)
-    if old and current != old["written"] and old.get("opti"):
-        previous = old["opti"]
-        base = base.removeprefix(games.override(previous.get("hook","dxgi.dll"),
-                                (previous.get("reframework") or {}).get("mode","")))
-    base = re.sub(r"\bMAKO_PROFILE=(?:legion|optimako)-\d+ +","",base)
-    import shlex
-    for prefix in ("legion","optimako"):
-        config_path = HOME / ".config/mako-render" / f"{prefix}-{app}.conf"
-        base = base.replace("MAKO_LAUNCH_CONFIG="+shlex.quote(str(config_path))+" ","")
-    config = None
-    if mako:
-        if Path(runner()).name == "mako-launch":
-            config = games.launcher_config(HOME,app,hdr)
-        elif hdr:
-            raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    launch = games.options(base,app,runner(),opti,mako,config,hook,mode_ref)
-    SETTINGS.mkdir(parents=True,exist_ok=True)
-    if mako:
-        games.profile(HOME,app,factor,mode,settings)
-    patch = old.get("opti")
-    if (opti or patch) and not game.get("native"):
-        patch = games.deploy(game,CACHE/"opti",patch,opti,hook)
-    data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,hook=hook,original=base,written=launch)
-    tmp = file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    tmp.replace(file)
+    base = games.original_options(app,current,old,HOME)
+    folder = HOME/".config/mako-render"
+    config = folder/f"optimako-{app}.conf" if binary and binary.name=="mako-launch" else None
+    if mako and hdr and not config:
+        raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
+    launch = games.options(base,app,binary,opti,mako,config,hook,mode_ref)
+
+    def commit(patch):
+        # Keep the previous game files until both MAKO and the manifest are durable.
+        data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
+                    hook=hook,original=base,written=launch)
+        if launch!=current:
+            data["pending_from"] = current
+        save_profile(file,data,app,config=config)
+
+    if opti or old.get("opti"):
+        games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit)
+    else:
+        commit(None)
     return {"launch":launch}
 
 
@@ -157,10 +175,20 @@ class Plugin:
     async def game(self, app:str):
         data = state(app)[1]
         ref_info = (data.get("opti") or {}).get("reframework") or {}
-        return dict(refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
+        return dict(unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
+
+    async def confirm_launch(self,app:str,current:str):
+        async with LOCK:
+            file,data = state(app)
+            if data.get("written")!=current:
+                return False
+            if "pending_from" in data:
+                del data["pending_from"]
+                games.atomic_write(file,json.dumps(data).encode())
+            return True
 
     async def update(self, kind:str):
         if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:
@@ -179,25 +207,17 @@ class Plugin:
             try:
                 file, data = state(app)
                 session = games.live_session(HOME,app)
+                if "pending_from" in data:
+                    return {"error":"Confirme les options Steam avant de modifier MAKO."}
                 if not data.get("mako"):
                     return {"error":"Active MAKO et applique le profil au préalable."}
                 if require_session and not session:
                     return {"error":"Aucune session MAKO détectée pour ce jeu."}
                 legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
-                previous = data["factor"], data["mode"], data.get("settings")
-                settings = games.tuning(settings if settings is not None else previous[2])
+                previous = data.get("settings")
+                settings = games.tuning(settings if settings is not None else previous)
                 data.update(factor=factor,mode=mode,settings=settings)
-                tmp = file.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data))
-                try:
-                    await asyncio.to_thread(games.profile,HOME,app,factor,mode,settings,legacy=legacy)
-                    try:
-                        tmp.replace(file)
-                    except OSError:
-                        await asyncio.to_thread(games.profile,HOME,app,*previous,legacy=legacy)
-                        raise
-                finally:
-                    tmp.unlink(missing_ok=True)
+                await asyncio.to_thread(save_profile,file,data,app,legacy=legacy)
                 if not session:
                     return {}
                 for _ in range(12):
@@ -211,6 +231,9 @@ class Plugin:
                     return {"message":"Réglage enregistré. Relance le jeu pour l’activer."}
                 applied = current.get("applied",{})
                 if (not current or current.get("error") or pending.get("swapchain_recreation")
+                        or pending.get("frame_generation_private") or pending.get("frame_generation_policy")
+                        or (factor and current.get("frame_generation_active") is False)
+                        or applied.get("mako_fg_mode",mode)!=mode
                         or applied.get("frame_generation_enabled") != bool(factor)
                         or (factor and not games.matches(applied,factor,settings))):
                     return {"message":"Réglage enregistré. Application en jeu non confirmée."}

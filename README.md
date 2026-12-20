@@ -14,6 +14,12 @@ Plugin en français pour Decky Loader sous Linux, testé sur Bazzite. La compati
 
 Depuis l’accueil, **Choisir un jeu** ouvre une fenêtre défilante. Ferme-la sans sélectionner de jeu pour revenir au panneau. Le bouton **Appliquer au jeu** apparaît au-dessus de **Mako FrameGen** pour les changements nécessitant un jeu fermé. Si MAKO est déjà activé, ses réglages à chaud sont enregistrés automatiquement, même hors jeu. Le choix manuel est temporaire. Fermer le panneau ou revenir d’une fiche de jeu réinitialise la sélection sans effacer les réglages. Les raccourcis hors Steam sont inclus, même les AppImages lancées via env. Le plugin examine le choix de compatibilité Steam par jeu, les exécutables et les bibliothèques graphiques installées. Les jeux Linux natifs identifiés et les raccourcis sans cible Windows proposent MAKO seul. En cas de doute pour un jeu Windows, OptiScaler reste visible même sans DLL DirectX ou de mise à l’échelle identifiable. Sa présence ne garantit pas la compatibilité du jeu. Son fonctionnement dépend de Vulkan et du lanceur utilisé.
 
+## Reprise après une erreur
+
+Le sélecteur liste les titres sans analyser chaque dossier de jeu. L’analyse de compatibilité se fait à la sélection. Si Steam ne confirme pas la nouvelle ligne de lancement, le profil reste en attente. Jeu fermé, vérifie les propriétés Steam puis sélectionne **Appliquer au jeu**. Si les options ont changé entre la lecture et l’écriture, OptiMako suspend cette dernière.
+
+Lors d’un remplacement ou d’un retrait, OptiMako compare les fichiers du dossier OptiScaler aux empreintes enregistrées depuis la version 0.1.22. Pour les anciennes installations, il utilise les fichiers disponibles dans le cache de la même version. Déplace tout fichier personnalisé signalé avant de réessayer.
+
 ## Migration depuis Legion FrameGen
 
 Avant de retirer l’ancienne entrée, sauvegarde ses dossiers dans ~/homebrew/settings et ~/homebrew/data. Pour une première migration, copie le contenu des deux dossiers Legion-FrameGen dans les dossiers OptiMako correspondants, sans écraser un profil plus récent. Si Quick Tab est utilisé, remplace son raccourci par OptiMako. Les anciennes commandes Steam et les profils MAKO legion-APPID restent reconnus. Le prochain clic sur **Appliquer au jeu** utilise les nouveaux identifiants.
