@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
+import { DialogButton, ConfirmModal, showModal, useQuickAccessVisible, ButtonItem, SliderField, Field, PanelSection, PanelSectionRow as Row, staticClasses, ToggleField } from "@decky/ui";
 import { LuGalleryHorizontalEnd } from "react-icons/lu";
 import { BelowDropdown as Picker, PickerModal } from "./components/BelowDropdown";
 import { useSelectedGame } from "./hooks/useSelectedGame";
@@ -11,7 +11,7 @@ type Part = "opti" | "mako" | "ref";
 type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
-type Profile = { expected?:string; note:string; live:string; repair:boolean; refVersion:string; unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
+type Profile = { expected?:string; note:string; loaded?:string[]; issues?:string[]; repair:boolean; refVersion:string; unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
 type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
 const library = callable<[string],Game[]>("library");
@@ -204,6 +204,15 @@ function usePanel(id:string,native:boolean,running:boolean){
   return {...panel,...state};
 }
 
+function Fold({label,open,toggle,update=false}:{label:string;open:boolean;toggle:()=>void;update?:boolean}){
+  return <Row><DialogButton aria-expanded={open} onClick={toggle}
+    aria-label={label+(update?" · Mise à jour disponible":"")}
+    style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",paddingInline:10}}>
+    <span>{label}{update && <span style={{color:"#1a9fff",marginLeft:8}}>●</span>}</span>
+    <span aria-hidden style={{fontSize:21,lineHeight:1}}>{open?"⌄":"›"}</span>
+  </DialogButton></Row>;
+}
+
 function Content(){
   const ref = useTouchScroll<HTMLDivElement>();
   const [record,setRecord]=useState<Game>();
@@ -249,6 +258,13 @@ function Content(){
   const {profile,baseline,saving,pending,msg,say,wait,edit,reset}=usePanel(id||"",native,running);
   const info=useSyncExternalStore(components.subscribe,components.read);
   const [open,expand] = useState(false);
+  const [advanced,setAdvanced]=useState(false);
+  const [config,setConfig]=useState(false);
+  useEffect(()=>{
+    expand(false);
+    setAdvanced(false);
+    setConfig(false);
+  },[app,running]);
   const busy = pending || !info || info.busy;
   const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
   useEffect(()=>{
@@ -323,7 +339,7 @@ function Content(){
       if(saved.refMode && !info?.installed.ref) void loadComponents().catch(error);
     } catch { error(); } finally { wait(false); }
   }
-  const missing = profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
+  const missing = !!info && profile && ((profile.opti && !info?.installed.opti)||(profile.mako && !info?.installed.mako));
   const dirty=!running && profile && baseline?.id===profile.id &&
     (baseline.repair || needsApply(baseline,profile,info?.installed.opti) ||
       (profile.opti && (baseline.refMode!==refMode ||
@@ -354,7 +370,18 @@ function Content(){
         onEscKeypress={()=>onDialog(false)}/>,undefined,{fnOnClose:()=>onDialog(false)});
     }catch{onDialog(false);error()}
   }
-  const notice=msg || warning || profile?.note || profile?.live;
+  const notice=msg || warning || profile?.note;
+  const loaded=running ? profile?.loaded?.join(" · ") : "";
+  const issues=running ? profile?.issues?.join(" · ") : "";
+  const available=(Object.keys(parts) as Part[]).filter(k=>k==="mako" || (!native && (k==="opti" || refMode || (!id && info?.installed.ref))));
+  const hasUpdate=available.some(k=>info?.actions[k]==="update");
+  useEffect(()=>{
+    if(missing) expand(true);
+  },[app,missing]);
+  const showParts=open;
+  const showMako=!running || (profile?.mako && profile.loaded?.includes("MAKO"));
+  const shortcuts="Inser pour OptiScaler"+(refMode?" · F10 pour REFramework":"");
+  const outdated=profile?.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti;
   return <div ref={ref}>
     {/* Quick Tab fournit un bandeau sticky transparent autour du titre. */}
     <style>{`
@@ -372,6 +399,7 @@ function Content(){
           <strong style={{display:"block",marginTop:3,fontSize:"0.85em",fontWeight:700,lineHeight:1.3}}>
             {gameName || "Jeu Steam "+selected.appid}
           </strong>
+          {loaded && <span style={{display:"block",fontSize:12,lineHeight:1.4,color:"#b8c6d1",marginTop:3}}>✓ {loaded}</span>}
         </span>}/></Row> :
         <Row><ButtonItem layout="below" disabled={pending||listing} onClick={chooseGame}>{listing?"Chargement…":"Choisir un jeu"}</ButtonItem></Row>}
       {selected?.source==="picked" && <Row>
@@ -381,11 +409,15 @@ function Content(){
         description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
         onClick={()=>void apply()}>{pending?"Patiente…":baseline?.repair && (profile.opti||profile.mako)?"Réparer le profil":"Appliquer au jeu"}</ButtonItem></Row>}
       {notice && <Row><Field label={notice}/></Row>}
+      {issues && <Row><Field label={issues}/></Row>}
+      {running && profile && !profile.mako && !profile.opti && <Row><Field
+        label={native?"Ferme le jeu pour activer MAKO.":"Ferme le jeu pour activer MAKO et OptiScaler."}/></Row>}
+      {running && profile?.opti && !showMako && <Row><Field label={shortcuts}/></Row>}
     </PanelSection>
     {profile && <>
-      <PanelSection title="Mako FrameGen">
-        <Row><ToggleField label="Activer MAKO" checked={profile.mako}
-          disabled={busy||running} onChange={mako=>edit({mako})}/></Row>
+      {showMako && <PanelSection title="Mako FrameGen">
+        {!running && <Row><ToggleField label="Activer MAKO" checked={profile.mako}
+          disabled={busy} onChange={mako=>edit({mako})}/></Row>}
         {profile.mako && <>
           <Row><ToggleField label="Mode adaptatif" checked={profile.settings.adaptive} disabled={busy}
             onChange={adaptive=>changeMako({},{adaptive})}/></Row>
@@ -394,48 +426,57 @@ function Content(){
             min={1} max={4} step={1} notchCount={4} notchLabels={factors} notchTicksVisible
             disabled={busy} value={profile.factor||1} showValue={false}
             onChange={n=>changeMako({factor:n===1?0:n})}/></Row>
-          {profile.settings.adaptive && <Row><SliderField label="Cible après génération"
+          {profile.settings.adaptive && <Row><SliderField label="Cible FPS"
             min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
             disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
           <Row><Picker onDialog={onDialog} label="Mode MAKO" selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
-          <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
-            min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
-            disabled={busy} value={Math.max(29,profile.settings.cap)}
-            onChange={n=>changeMako({},{cap:n===29?0:n})}/></Row>
-          <Row><SliderField label="Réserve GPU" min={0} max={4} step={1} notchCount={5}
-            notchLabels={reserves} notchTicksVisible showValue={false} disabled={busy}
-            value={profile.settings.reserve/5} onChange={n=>changeMako({},{reserve:n*5})}/></Row>
-          <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
-            description={running?"Nécessite de relancer le jeu.":undefined}
-            disabled={busy||running} onChange={hdr=>edit({hdr})}/></Row>
+          <Fold label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>
+          {advanced && <>
+            <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
+              min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
+              disabled={busy} value={Math.max(29,profile.settings.cap)}
+              onChange={n=>changeMako({},{cap:n===29?0:n})}/></Row>
+            <Row><SliderField label="Réserve GPU" min={0} max={4} step={1} notchCount={5}
+              notchLabels={reserves} notchTicksVisible showValue={false} disabled={busy}
+              value={profile.settings.reserve/5} onChange={n=>changeMako({},{reserve:n*5})}/></Row>
+            {!running && <Row><ToggleField label="Compatibilité HDR" checked={profile.hdr}
+              disabled={busy} onChange={hdr=>edit({hdr})}/></Row>}
+          </>}
         </>}
-      </PanelSection>
-      {!native && <PanelSection title="Optiscaler">
-        <Row><ToggleField label="Activer OptiScaler" description={profile.opti && profile.version && info?.installed.opti && profile.version!==info.installed.opti?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite · DX12 et DX11 (expérimental)"} checked={profile.opti}
-          disabled={busy||running} onChange={opti=>edit({opti})}/></Row>
-        {profile.opti && refMode && <Row><Field label="REFramework"
-          description={(rise?"DLSS en jeu · ":"")+"Par défaut, Inser pour OptiScaler et F10 pour REFramework."}/></Row>}
-        {profile.opti && !rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy||running}
-          min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
-          value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
+      </PanelSection>}
+      {!running && !native && <PanelSection title="OptiScaler">
+        <Row><ToggleField label="Activer OptiScaler" description={outdated?"Nouvelle version prête. Réapplique le profil.":"FSR 4.1.2 Lite"}
+          checked={profile.opti} disabled={busy} onChange={opti=>edit({opti})}/></Row>
+        {profile.opti && <>
+          <Fold label="Configuration" open={config} toggle={()=>setConfig(!config)}/>
+          {config && <>
+            {!rise && <Row><SliderField label={"Hook · "+profile.hook} disabled={busy}
+              min={0} max={hooks.length-1} step={1} notchCount={hooks.length} notchTicksVisible showValue={false}
+              value={hooks.indexOf(profile.hook)} onChange={n=>edit({hook:hooks[n]})}/></Row>}
+            <Row><Field label="DirectX 12 · DirectX 11 expérimental" description={"Par défaut, "+shortcuts+"."}/></Row>
+            {refMode && <Row><Field label="REFramework" description={rise?
+              "Hook d3d12.dll automatique · Correctif 16/10. Sélectionne DLSS en jeu.":"Installation automatique avec OptiScaler."}/></Row>}
+          </>}
+        </>}
       </PanelSection>}
     </>}
-    <PanelSection title="Composants">
-      <Row><ToggleField label="Installation et mises à jour" checked={open||!!missing}
-        disabled={!!missing} onChange={expand}/></Row>
-      {(open||missing) && <>
-        {(Object.keys(parts) as Part[]).filter(k=>k==="mako" || (!native && (k==="opti" || refMode || (!id && info?.installed.ref)))).map(k=>{
+    <PanelSection>
+      <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!open)}/>
+      {showParts && <>
+        {available.map(k=>{
           const v=info?.installed[k], next=info?.latest[k];
           const action=info?.actions[k] ?? "checking";
           const checkOnly=action==="current" || action==="unknown";
-          return <Row key={k}><ButtonItem layout="below" disabled={busy||info?.checking||(running&&!checkOnly)}
+          if(running && !checkOnly) return <Row key={k}><Field label={parts[k]}
+            description={action==="checking"?labels.checking:action==="update"?"Mise à jour disponible. Ferme le jeu pour l’installer.":"Ferme le jeu pour installer ce composant."}/></Row>;
+          return <Row key={k}><ButtonItem layout="below" disabled={busy||info?.checking}
             label={parts[k]+" · "+(v||"Non installé")}
             description={action==="unknown"?"Clique pour réessayer.":(action==="update"?"Version disponible : "+next+". ":"")+(k==="opti"?"Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils.":k==="ref"?"Version universelle non-VR · Réapplique ensuite les profils concernés.":"Moteur partagé avec MAKO. Les profils existants sont conservés.")}
             onClick={()=>componentAction(k,checkOnly)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
-      {(open||missing) && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
+      {showParts && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
         onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
       {info?.message && <Row><Field label={info.message}/></Row>}
     </PanelSection>

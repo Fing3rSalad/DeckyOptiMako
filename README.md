@@ -7,10 +7,12 @@ Plugin en français pour Decky Loader sous Linux, testé sur Bazzite. La compati
 ## Première utilisation
 
 1. Dans les anciens plugins, retire les patchs de chaque jeu et leurs options de lancement avant de désinstaller ces plugins. Sauvegarde les profils que tu veux garder. Désinstaller un plugin peut laisser ses DLL dans les dossiers des jeux.
-2. Dans les réglages développeur de Decky Loader, installe le ZIP OptiMako. Ouvre le panneau **OptiMako** et déroule **Installation et mises à jour**.
+2. Dans les réglages développeur de Decky Loader, installe le ZIP OptiMako. Ouvre le panneau **OptiMako** et déroule **Composants**.
 3. Installe OptiScaler et MAKO. L’installation d’OptiScaler prépare automatiquement FSR 4.1.2 Lite.
 4. Jeu fermé, ouvre sa fiche Steam ou choisis-le dans le panneau. Active les composants souhaités, puis sélectionne **Appliquer au jeu**. Pour le premier essai, privilégie un jeu solo DirectX 12 sans anti-triche. Active la mise à l’échelle compatible dans les paramètres du jeu. Le modèle utilisé doit encore être confirmé dans le menu ou les journaux d’OptiScaler.
 5. Pour retirer le patch, désactive les deux interrupteurs puis applique à nouveau. Fais-le avant de désinstaller OptiMako. Les profils MAKO et le moteur partagé restent sur le disque.
+
+En jeu, seuls les réglages à chaud restent accessibles. **Réglages avancés** regroupe la limite de FPS réels et la réserve GPU. Jeu fermé, ce volet contient aussi la compatibilité HDR. **Configuration** regroupe le hook et les indications propres au jeu. Un point bleu sur **Composants** indique une mise à jour disponible. La ligne sous le profil indique les composants chargés à l’ouverture, même quand Steam met MAKO en pause. « FSR 4 Lite » indique que la DLL est chargée par le jeu, sans confirmer le modèle utilisé pour le rendu.
 
 Depuis l’accueil, **Choisir un jeu** ouvre une fenêtre défilante. Ferme-la sans sélectionner de jeu pour revenir au panneau. Le bouton **Appliquer au jeu** apparaît au-dessus de **Mako FrameGen** pour les changements nécessitant un jeu fermé. Si MAKO est déjà activé, ses réglages à chaud sont enregistrés automatiquement, même hors jeu. Le choix manuel est temporaire. Fermer le panneau ou revenir d’une fiche de jeu réinitialise la sélection sans effacer les réglages. Les raccourcis hors Steam sont inclus, même les AppImages lancées via env. Le plugin examine le choix de compatibilité Steam par jeu, les exécutables et les bibliothèques graphiques installées. Les jeux Linux natifs identifiés et les raccourcis sans cible Windows proposent MAKO seul. En cas de doute pour un jeu Windows, OptiScaler reste visible même sans DLL DirectX ou de mise à l’échelle identifiable. Sa présence ne garantit pas la compatibilité du jeu. Son fonctionnement dépend de Vulkan et du lanceur utilisé.
 
@@ -52,7 +54,7 @@ Pour Baldur’s Gate 3, utilise la version Windows via Proton et le mode DirectX
 
 En jeu, une ligne indique les modules détectés dans le processus et l’état indiqué par MAKO au moment de l’ouverture. Aucun suivi continu. La présence d’une DLL ne confirme pas le modèle utilisé pour le rendu. L’ouverture du menu Steam peut suspendre MAKO.
 
-Jeu fermé, ouvre **Composants**, puis **Installation et mises à jour** et **Réinitialiser ce profil…**. Après confirmation, les composants du jeu sont désactivés et les options Steam d’origine restaurées. La prochaine activation reprend les valeurs par défaut et ignore la précédente sauvegarde de préférences. Les autres jeux restent inchangés.
+Jeu fermé, ouvre **Composants**, puis sélectionne **Réinitialiser ce profil…**. Après confirmation, les composants du jeu sont désactivés et les options Steam d’origine restaurées. La prochaine activation reprend les valeurs par défaut et ignore la précédente sauvegarde de préférences. Les autres jeux restent inchangés.
 
 ## Versions et réglages
 

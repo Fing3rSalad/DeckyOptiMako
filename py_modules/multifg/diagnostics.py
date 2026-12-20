@@ -77,7 +77,7 @@ def mapped(folder, names, proc=Path("/proc")):
 def inspect(home, cache, app, data, running):
     patch = data.get("opti")
     note,repair = "",False
-    status = []
+    status, loaded, issues = [], [], []
     if patch:
         try:
             if running:
@@ -86,7 +86,14 @@ def inspect(home, cache, app, data, running):
                 names = {"OptiScaler":hook}
                 if meta:
                     names["REFramework"] = ref.filename(meta["mode"])
-                seen = mapped(Path(patch["folder"]),names.values())
+                # Include the Lite DLL in the same snapshot. Loading it does not prove which model is rendering.
+                lite = "OptiScaler/"+amd.UPSCALER
+                seen = mapped(Path(patch["folder"]),[*names.values(),lite])
+                if hook in seen:
+                    loaded.append("FSR 4 Lite" if lite in seen else "OptiScaler")
+                if meta and names["REFramework"] in seen:
+                    loaded.append("REFramework")
+                issues.extend(label+" non détecté" for label,name in names.items() if name not in seen)
                 status.extend(label+(" chargé" if name in seen else " non détecté")
                               for label,name in names.items())
             else:
@@ -105,8 +112,12 @@ def inspect(home, cache, app, data, running):
                     label = "MAKO ×"+str(applied["multiplier"])
                 elif applied.get("adaptive"):
                     label = "MAKO adaptatif"
+        if session and not session.get("frame_generation_unavailable"):
+            loaded.insert(0,"MAKO")
+        else:
+            issues.append(label)
         status.append(label)
-    return dict(note=note,repair=repair,live=" · ".join(status),
+    return dict(note=note,repair=repair,loaded=loaded,issues=issues,live=" · ".join(status),
                 expected=data.get("written") if not running and (patch or data.get("mako")) else None)
 
 

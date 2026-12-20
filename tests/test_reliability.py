@@ -220,6 +220,19 @@ class Reliability(unittest.TestCase):
         data["mako"]=True
         active=dict(frame_generation_active=True,applied=dict(frame_generation_enabled=True,multiplier=2))
         with patch.object(main.diagnostics,"mapped",return_value={"dxgi.dll"}),patch.object(games,"live_session",return_value=active):
-            live=main.diagnostics.inspect(self.home,self.home,"45",data,True)["live"]
+            snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
+            self.assertEqual(snapshot["loaded"],["MAKO","OptiScaler"])
+            live=snapshot["live"]
             self.assertIn("MAKO ×2",live)
             self.assertIn("OptiScaler chargé",live)
+
+        lite="OptiScaler/"+main.diagnostics.amd.UPSCALER
+        with patch.object(main.diagnostics,"mapped",return_value={"dxgi.dll",lite}) as scan,patch.object(games,"live_session",return_value={"applied":{}}):
+            snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
+            self.assertIn(lite,scan.call_args.args[1])
+            self.assertEqual(snapshot["loaded"],["MAKO","FSR 4 Lite"])
+            self.assertFalse(snapshot["issues"])
+        with patch.object(main.diagnostics,"mapped",return_value=set()),patch.object(games,"live_session",return_value={}):
+            snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
+            self.assertFalse(snapshot["loaded"])
+            self.assertEqual(snapshot["issues"],["OptiScaler non détecté","MAKO non détecté"])

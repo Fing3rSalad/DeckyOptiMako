@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from "react";
 import {
   DialogButton,
   DialogHeader,
-  Field,
   Focusable,
   ModalRoot,
   showModal,
@@ -12,7 +11,6 @@ import {
 
 type Props = {
   label: ReactNode;
-  description?: ReactNode;
   rgOptions: DropdownOption[];
   selectedOption: unknown;
   disabled?: boolean;
@@ -87,12 +85,9 @@ export function PickerModal({
   );
 }
 
-// A choice on its own full-width line under its label (Steam's DropdownItem keeps it on the label's line, which
-// cuts long game names and choices short). The list opens as a centred Steam dialog: the SteamOS beta client
-// opens a Dropdown's own menu off the right edge of the screen from the Quick Access Menu.
+// Keep long mode names readable while using just one row for common choices.
 export function BelowDropdown({
   label,
-  description,
   rgOptions,
   selectedOption,
   disabled,
@@ -116,20 +111,13 @@ export function BelowDropdown({
     );
   };
   return (
-    <Field
-      label={label}
-      description={description}
-      childrenLayout="below"
-      childrenContainerWidth="max"
+    <DialogButton
+      disabled={disabled}
+      onClick={open}
+      style={{ display:"flex", gap:6, justifyContent:"space-between", alignItems:"center", width:"100%", height:"auto", whiteSpace:"normal", lineHeight:1.3, padding:"10px 8px" }}
     >
-      <DialogButton
-        disabled={disabled}
-        onClick={open}
-        style={{ display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}
-      >
-        <span>{current?.label ?? strDefaultLabel ?? ""}</span>
-        <span>▾</span>
-      </DialogButton>
-    </Field>
+      <span>{label}</span>
+      <span>{current?.label ?? strDefaultLabel ?? ""} ▾</span>
+    </DialogButton>
   );
 }
