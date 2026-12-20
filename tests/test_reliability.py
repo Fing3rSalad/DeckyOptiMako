@@ -236,3 +236,100 @@ class Reliability(unittest.TestCase):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
             self.assertFalse(snapshot["loaded"])
             self.assertEqual(snapshot["issues"],["OptiScaler non détecté","MAKO non détecté"])
+
+    def test_hook_change_revalidates_installed_dll(self):
+        line=self.apply()
+        dll=self.folder/"OptiScaler"/self.dll.name
+        dll.write_bytes(b"personal")
+        with self.assertRaises(ValueError):
+            self.apply(line,hook="winmm.dll")
+        self.assertEqual(dll.read_bytes(),b"personal")
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+
+    def test_update_preserves_late_changes(self):
+        line=self.apply()
+        manifest=self.file.read_bytes()
+        (self.bundle/"version").write_text("0.9.6")
+        for name in ("OptiScaler/new-mod.dll","OptiScaler.ini","dxgi.dll"):
+            with self.subTest(name=name):
+                target=self.folder/name
+                prior=target.read_bytes() if target.exists() else None
+                def late_change(*args):
+                    if running.call_count==2:
+                        target.write_bytes(b"personal")
+                    return False
+                with patch.object(games.Target,"_is_game_running",side_effect=late_change) as running:
+                    with self.assertRaises(ValueError):
+                        self.apply(line)
+                self.assertEqual(target.read_bytes(),b"personal")
+                self.assertEqual(self.file.read_bytes(),manifest)
+                if prior is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(prior)
+
+    def test_repair_does_not_remove_new_hook(self):
+        line=self.apply()
+        proxy=self.folder/"dxgi.dll"
+        proxy.unlink()
+        def restore(*args):
+            if running.call_count==2:
+                proxy.write_bytes(b"personal")
+            return False
+        with patch.object(games.Target,"_is_game_running",side_effect=restore) as running:
+            with self.assertRaises(ValueError):
+                self.apply(line)
+        self.assertEqual(proxy.read_bytes(),b"personal")
+
+    def test_uninstall_preserves_late_replacement(self):
+        line=self.apply()
+        dll=self.folder/"OptiScaler"/self.dll.name
+        def replace(*args):
+            if running.call_count==2:
+                dll.write_bytes(b"personal")
+            return False
+        with patch.object(games.Target,"_is_game_running",side_effect=replace) as running:
+            with self.assertRaises(ValueError):
+                self.apply(line,False)
+        self.assertEqual(dll.read_bytes(),b"personal")
+
+    def test_profile_validation_preserves_other_profile_tables(self):
+        (self.runner.parent/"mako-cli").touch()
+        conf=self.conf/"conf.toml"
+        conf.write_text("[[profile]]\nname = 'optimako-45'\nmultiplier = 3\n[[profile]]\nname = 'other'\n")
+        with patch.object(games.subprocess,"run") as run:
+            run.return_value.returncode=0
+            games.profile(self.home,"45",2,"balanced")
+        self.assertIn("name = 'other'",conf.read_text())
+        self.assertEqual(conf.read_text().count("optimako-45"),1)
+
+    def test_hook_arriving_during_migration_is_preserved(self):
+        line=self.apply()
+        target=self.folder/"winmm.dll"
+        def migrate(*args):
+            target.write_bytes(b"personal")
+            return False
+        with patch.object(games,"enable_dx11",side_effect=migrate),self.assertRaises(ValueError):
+            self.apply(line,hook="winmm.dll")
+        self.assertEqual(target.read_bytes(),b"personal")
+        self.assertEqual((self.folder/"dxgi.dll").read_bytes(),b"proxy")
+
+    def test_failed_hook_commit_keeps_concurrent_ini_edit(self):
+        line=self.apply()
+        ini=self.folder/"OptiScaler.ini"
+        ini.write_text("Dx11Upscaler=auto")
+        def fail(*args,**kwargs):
+            ini.write_bytes(b"personal")
+            raise OSError("disk full")
+        with patch.object(main,"save_profile",side_effect=fail),self.assertRaises(OSError):
+            self.apply(line,hook="winmm.dll")
+        self.assertEqual(ini.read_bytes(),b"personal")
+        self.assertEqual((self.folder/"dxgi.dll").read_bytes(),b"proxy")
+
+    def test_failed_hook_commit_rolls_back_own_ini_edit(self):
+        line=self.apply()
+        ini=self.folder/"OptiScaler.ini"
+        ini.write_text("Dx11Upscaler=auto")
+        with self.fail_manifest(),self.assertRaises(OSError):
+            self.apply(line,hook="winmm.dll")
+        self.assertEqual(ini.read_text(),"Dx11Upscaler=auto")

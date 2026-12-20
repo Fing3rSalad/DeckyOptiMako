@@ -67,7 +67,7 @@ def save_profile(file, data, app, *, config=None, legacy=False):
     paths = [conf,backup] if data["mako"] else []
     if config:
         paths.append(config)
-    with games.rollback_files(*paths,track_writes=True) as mark:
+    with games.rollback_files(*paths) as mark:
         if data["mako"]:
             games.profile(HOME,app,data["factor"],data["mode"],data["settings"],legacy=legacy)
             mark(conf)

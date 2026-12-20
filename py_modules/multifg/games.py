@@ -88,7 +88,7 @@ def atomic_write(path, data):
 
 
 @contextmanager
-def rollback_files(*paths, track_writes=False):
+def rollback_files(*paths):
     before = {}
     for path in paths:
         if path.is_symlink() or (path.exists() and not path.is_file()):
@@ -101,8 +101,8 @@ def rollback_files(*paths, track_writes=False):
         yield mark
     except Exception:
         for path, data in before.items():
-            if track_writes and (path not in written or not path.is_file() or path.is_symlink()
-                                 or path.read_bytes()!=written[path]):
+            if (path not in written or path.is_symlink() or not path.is_file()
+                    or path.read_bytes()!=written[path]):
                 continue
             if data is None:
                 path.unlink(missing_ok=True)
@@ -200,7 +200,7 @@ gpu_headroom_percent = {opts["reserve"]}
     parts = re.split(r"(?m)(?=^[ \t]*\[)", before)
     parts = [s for s in parts if not (
         re.match(r"[ \t]*\[\[\s*profile\s*\]\]",s) and
-        re.search(rf'(?m)^[ \t]*name\s*=\s*"{name}"[ \t]*(?:#.*)?$',s))]
+        re.search(rf'(?m)^[ \t]*name\s*=\s*(?:"{name}"|\'{name}\')[ \t]*(?:#.*)?$',s))]
     content = "".join(parts).rstrip()+"\n\n"+section
     cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
     if not cli:
@@ -218,6 +218,36 @@ gpu_headroom_percent = {opts["reserve"]}
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def support_files(bundle, patch):
+    """Use the same trusted DLL fingerprints for diagnostics and hook changes."""
+    hashes = patch.get("hashes",{})
+    same = (bundle/"version").is_file() and (bundle/"version").read_text().strip()==patch["version"]
+    for raw in patch.get("files",[]):
+        name = raw.replace("\\","/")
+        expected = None
+        if name.lower().endswith(".dll"):
+            expected = hashes.get(raw) or hashes.get(name)
+            if not expected and same and cleanup.regular(bundle/"OptiScaler",name):
+                expected = amd.digest(bundle/"OptiScaler"/name)
+        yield "OptiScaler/"+name,expected
+
+
+def _identity(path):
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _check_unchanged(folder, originals):
+    # Also compare directories: a new mod inside a folder we are about to
+    # replace must not disappear along with the old installation.
+    for name, identity in originals.items():
+        if not cleanup.safe(folder,name) or _identity(folder/name)!=identity:
+            raise ValueError(f"{name} a changé. Réessaie une fois le jeu fermé.")
 
 
 def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=False):
@@ -239,6 +269,12 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
         folder = Path(old["folder"]).resolve()
         if not folder.is_relative_to(root) or not folder.is_dir():
             raise ValueError("Le jeu a changé de dossier.")
+        originals = {n:_identity(folder/n) for n in old_files}
+        if old.get("reframework"):
+            name = ref.filename(old["reframework"]["mode"])
+            originals[name] = _identity(folder/name)
+            if old["reframework"].get("config") and not (folder/ref.CONFIG).is_symlink():
+                originals[ref.CONFIG] = _identity(folder/ref.CONFIG)
         managed = ref.check(folder,old,mode) if mode or old.get("reframework") else ()
         old_files += managed
         if any((folder/n).is_symlink() for n in old_files):
@@ -250,7 +286,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
             raise ValueError("Fichier OptiScaler remplacé par un dossier ou un fichier spécial.")
         if proxy.exists() and amd.sha256_file(proxy) != old["proxy"]:
             raise ValueError(f"Le fichier {previous} a changé. Vérifie le dossier du jeu.")
-        if (folder/"OptiScaler").exists() and not any((folder/"OptiScaler"/marker).is_file() for marker in (".optimako-owned",".legion-owned")):
+        if (folder/"OptiScaler").exists() and not any(cleanup.regular(folder/"OptiScaler",marker) for marker in (".optimako-owned",".legion-owned")):
             raise ValueError("Le dossier OptiScaler a changé.")
         support = folder / "OptiScaler"
         # A MAKO-only change must leave a healthy OptiScaler installation intact.
@@ -260,19 +296,27 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
         if (enable and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
-                and all((support/n).is_file() for n in old["files"])):
+                and all(cleanup.regular(support,n) for n in old["files"])):
+            for name,expected in support_files(bundle,old):
+                if expected and amd.digest(folder/name)!=expected:
+                    raise ValueError(f"{name} a été modifié. Vérifie le dossier du jeu.")
+            _check_unchanged(folder,originals)
             ini = folder / "OptiScaler.ini"
             managed_cfg = bool(mode and previous_ref.get("config"))
-            with rollback_files(ini,*([folder/ref.CONFIG] if managed_cfg else [])):
+            with rollback_files(ini,*([folder/ref.CONFIG] if managed_cfg else [])) as mark:
                 unchanged = amd.sha256_file(ini) == old["ini"]
                 changed = enable_dx11(folder,bg3)
+                if changed:
+                    mark(ini)
                 if managed_cfg:
-                    changed = ref.separate_keys(folder) or changed
+                    changed = ref.separate_keys(folder,mark=mark) or changed
                     if ref.CONFIG in managed:
                         old = {**old,"reframework":{**previous_ref,"config":amd.sha256_file(folder/ref.CONFIG)}}
                 if changed and unchanged:
                     old = {**old, "ini": amd.sha256_file(ini)}
                 if hook != previous:
+                    if any(p.name.casefold()==hook for p in folder.iterdir()):
+                        raise ValueError(f"{hook} existe déjà. Choisis un autre hook.")
                     proxy.rename(folder/hook)
                     proxies = dict(old.get("proxies",{}))
                     proxies[previous] = sorted(set(proxies.get(previous,[])+[old["proxy"]]))
@@ -295,6 +339,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
             known = rel in listed
             if not path.is_symlink() and path.is_dir() and any(
                     n.startswith(rel+"/") for n in listed):
+                if enable:
+                    originals[name] = _identity(path)
                 subdirs.append(name)
                 continue
             log = rel.lower() in ("fakenvapi.log","optiscaler.log")
@@ -302,6 +348,7 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
                 if enable:
                     raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
                 continue
+            originals[name] = _identity(path)
             expected = hashes.get(rel) or hashes.get(rel.replace("/","\\"))
             source = bundle/"OptiScaler"/rel
             if not expected and same_bundle and source.is_file():
@@ -411,6 +458,8 @@ def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=
                         or now.st_size!=before.st_size or now.st_mtime_ns!=before.st_mtime_ns
                         or now.st_ctime_ns!=before.st_ctime_ns):
                     raise ValueError(f"{name} a changé. Réessaie une fois le jeu fermé.")
+            if old:
+                _check_unchanged(folder, originals)
             moved, created = [], []
             try:
                 for n in old_files:

@@ -1,4 +1,5 @@
 """FSR 4.1.2 fourni par la distribution stable officielle 0.9.5."""
+from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path
@@ -26,3 +27,13 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(CHUNK), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+@lru_cache(maxsize=256)
+def _hash(path, identity):
+    return sha256_file(path)
+
+
+def digest(path):
+    stat = path.stat()
+    return _hash(path,(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns))

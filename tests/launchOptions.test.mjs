@@ -27,3 +27,12 @@ test("An unavailable Steam callback cannot clear a launch line", async () => {
   assert.equal(await readLaunchOptions(42),null);
   assert.equal(writeLaunchOptions(42,""),false);
 });
+
+test("An incomplete Steam response cannot masquerade as an empty launch line", async ()=>{
+  for(const details of [{},{strLaunchOptions:42},{strLaunchOptions:null}]){
+    globalThis.SteamClient={Apps:{RegisterForAppDetails(id,cb){cb(details)}}};
+    assert.equal(await readLaunchOptions(42),null);
+  }
+  globalThis.SteamClient={Apps:{RegisterForAppDetails(id,cb){cb({strLaunchOptions:""})}}};
+  assert.equal(await readLaunchOptions(42),"");
+});

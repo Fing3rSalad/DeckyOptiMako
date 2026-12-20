@@ -18,11 +18,10 @@ export function readLaunchOptions(appId: number): Promise<string | null> {
       resolve(value);
     };
     try {
-      reg = SteamClient.Apps.RegisterForAppDetails(appId, (d: Details) =>
-        finish(
-          !d ? null : isShortcut(appId) ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions ?? null) : (d?.strLaunchOptions ?? ""),
-        ),
-      );
+      reg = SteamClient.Apps.RegisterForAppDetails(appId, (d: Details | null) => {
+        const value = isShortcut(appId) ? d?.strShortcutLaunchOptions ?? d?.strLaunchOptions : d?.strLaunchOptions;
+        finish(typeof value === "string" ? value : null);
+      });
     } catch {
       finish(null);
     }

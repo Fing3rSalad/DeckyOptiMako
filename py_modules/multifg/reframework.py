@@ -186,7 +186,7 @@ def _replace_key(path, match, value):
         temp.unlink(missing_ok=True)
 
 
-def separate_keys(folder):
+def separate_keys(folder, *, mark=None):
     """Migrate the former F10/Insert pair without changing custom bindings."""
     ini, cfg = folder/"OptiScaler.ini", folder/CONFIG
     if not cfg.is_file() or cfg.is_symlink() or ini.is_symlink():
@@ -204,7 +204,11 @@ def separate_keys(folder):
         _replace_key(cfg,end,(b"" if data.endswith(b"\n") else newline)+b"REFrameworkConfig_MenuKey_V2=121"+newline)
     elif int(key[1])==45:
         _replace_key(cfg,key,b"121")
+    if mark and (not key or int(key[1])==45):
+        mark(cfg)
     if shortcut and shortcut[1].lower() in (b"0x79",b"121"):
         _replace_key(ini,shortcut,b"0x2D")
+        if mark:
+            mark(ini)
         return True
     return False

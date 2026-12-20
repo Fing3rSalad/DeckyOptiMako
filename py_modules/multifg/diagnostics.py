@@ -1,17 +1,6 @@
 """One snapshot on opening a profile. No worker, timer or background scan."""
-from functools import lru_cache
 from pathlib import Path
 from . import games, cleanup, reframework as ref, fsr4lite as amd
-
-
-@lru_cache(maxsize=256)
-def _hash(path, identity):
-    return amd.sha256_file(path)
-
-
-def digest(path):
-    stat = path.stat()
-    return _hash(path,(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns))
 
 
 def health(cache, patch):
@@ -20,16 +9,7 @@ def health(cache, patch):
     meta = patch.get("reframework")
     if meta:
         required[ref.filename(meta["mode"])] = meta["sha"]
-    hashes = patch.get("hashes",{})
-    bundle = cache/"opti"
-    same = (bundle/"version").is_file() and (bundle/"version").read_text().strip()==patch["version"]
-    for name in patch.get("files",[]):
-        expected = None
-        if name.lower().endswith(".dll"):
-            expected = hashes.get(name)
-            if not expected and same and cleanup.regular(bundle/"OptiScaler",name):
-                expected = digest(bundle/"OptiScaler"/name)
-        required["OptiScaler/"+name] = expected
+    required.update(games.support_files(cache/"opti",patch))
     missing = []
     for name,expected in required.items():
         path = folder/name
@@ -37,7 +17,7 @@ def health(cache, patch):
             return f"{name} inattendu. Vérifie le dossier du jeu.",False
         if not path.exists():
             missing.append(name)
-        elif expected and digest(path)!=expected:
+        elif expected and amd.digest(path)!=expected:
             return f"{name} remplacé. Fichier conservé, vérifie le dossier du jeu.",False
     support = folder/"OptiScaler"
     if support.exists() and not any(cleanup.regular(support,n) for n in (".optimako-owned",".legion-owned")):
