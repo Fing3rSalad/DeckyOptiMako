@@ -220,6 +220,16 @@ class Reliability(unittest.TestCase):
         self.assertIn("[other]\nkey = true",conf.read_text())
         self.assertEqual(conf.read_text().count("optimako-45"),1)
 
+    def test_non_rt_blocked_before_modifying_files(self):
+        for app in ("883710","952060","418370"):
+            game=dict(self.game,appid=app,ref_mode=main.ref.plan(app),branch="dx11_non-rt")
+            with self.subTest(app=app), patch.object(main,"records",return_value={app:game}):
+                self.assertIn("non-RT",main.diagnostics.preflight(self.home,app,"",{},True,False,"dxgi.dll",main.records))
+                with self.assertRaisesRegex(ValueError,"non-RT"):
+                    main.apply(app,"",True,False,2,"balanced")
+                self.assertFalse((main.SETTINGS/f"game-{app}.json").exists())
+                self.assertEqual(list(self.folder.iterdir()),[self.folder/"Game.exe"])
+
     def test_picker_does_not_probe_every_game(self):
         with patch.object(main.steam_library,"installed_games",return_value=[self.game]), \
                 patch.object(shortcuts,"all_shortcuts",return_value=[]), \

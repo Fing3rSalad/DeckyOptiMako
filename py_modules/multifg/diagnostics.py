@@ -151,7 +151,7 @@ def preflight(home, app, current, data, opti, mako, hook, records):
         return "Cible Windows introuvable."
     if not game.get("settled",True):
         return "Attends la fin de la mise à jour Steam."
-    if app in ("883710","952060","418370") and "non-rt" in game.get("branch",""):
+    if ref.incompatible_branch(app,game.get("branch","")):
         return "Branche non-RT incompatible avec REFramework."
     old = data.get("opti")
     root = Path(game["install_path"]).resolve()

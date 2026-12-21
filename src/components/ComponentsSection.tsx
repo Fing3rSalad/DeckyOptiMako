@@ -7,7 +7,6 @@ export function ComponentsSection({
   panel,
   info,
   available,
-  optionalRef,
   showParts,
   expand,
   running,
@@ -19,7 +18,6 @@ export function ComponentsSection({
   panel: Panel;
   info?: Status;
   available: Part[];
-  optionalRef: boolean;
   showParts: boolean;
   expand: (value: boolean) => void;
   running: boolean;
@@ -75,9 +73,7 @@ export function ComponentsSection({
                           : k === "patcher"
                             ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
                             : k === "ref"
-                              ? optionalRef
-                                ? "Jeu compatible · Ce bouton gère le cache. Aucune installation automatique dans ce jeu."
-                                : "Version universelle non-VR · Réapplique ensuite les profils concernés."
+                              ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
                               : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
                   }
                   onClick={() => componentAction(k, checkOnly)}

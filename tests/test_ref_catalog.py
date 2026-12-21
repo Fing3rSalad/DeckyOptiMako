@@ -41,19 +41,27 @@ class RefCatalogTests(unittest.TestCase):
     def snapshot(self):
         return {p.name:ref.amd.sha256_file(p) for p in self.cache.iterdir()}
 
+    def test_all_catalog_entries_selected_by_id_and_exact_executable(self):
+        for app,exe in ref.BUNDLED.items():
+            with self.subTest(app=app):
+                expected="rise" if app==ref.RISE else "standard"
+                self.assertEqual(ref.plan(app),expected)
+                self.assertEqual(ref.plan("3000000000",exe.upper()),expected)
+                self.assertEqual(ref.plan("3000000000","other-"+exe),"")
+
     def test_exact_revision_and_offline_recognition(self):
         self.install(1481,ROWS)
-        self.assertEqual(ref.identify(NEW["appid"],cache=self.cache),("",False))
+        self.assertEqual(ref.plan(NEW["appid"],cache=self.cache),"")
         self.install(1482,ROWS+[NEW])
         with patch.object(subprocess,"check_output",side_effect=AssertionError):
             self.assertEqual(ref.installed(self.cache),"r1482")
-            self.assertEqual(ref.identify(NEW["appid"],cache=self.cache),("",True))
-            self.assertEqual(ref.identify("999","NEWTITLE.EXE",self.cache),("",True))
-            self.assertEqual(ref.identify("999","OtherNewTitle.exe",self.cache),("",False))
-            self.assertEqual(ref.identify("1364780",cache=self.cache),("",True))
-            self.assertEqual(ref.identify(ref.RISE,cache=self.cache),("rise",True))
-            self.assertEqual(ref.identify("999","MonsterHunterRise.exe",self.cache),("rise",True))
-            self.assertEqual(ref.identify("2246340",cache=self.cache),("standard",True))
+            self.assertEqual(ref.plan(NEW["appid"],cache=self.cache),"standard")
+            self.assertEqual(ref.plan("999","NEWTITLE.EXE",self.cache),"standard")
+            self.assertEqual(ref.plan("999","OtherNewTitle.exe",self.cache),"")
+            self.assertEqual(ref.plan("1364780",cache=self.cache),"standard")
+            self.assertEqual(ref.plan(ref.RISE,cache=self.cache),"rise")
+            self.assertEqual(ref.plan("999","MonsterHunterRise.exe",self.cache),"rise")
+            self.assertEqual(ref.plan("2246340",cache=self.cache),"standard")
             self.assertEqual(len(list(self.cache.glob("*.dll"))),1)
 
     def test_invalid_catalogs_leave_previous_installation_intact(self):

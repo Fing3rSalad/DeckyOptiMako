@@ -166,8 +166,14 @@ test("OptiPatcher is scoped to compatible games and prompts reapplication only w
   assert.equal(profileChanged(true, saved, saved, "", { patcher: "new" }, true), false);
 });
 
-test("REFramework compatibility alone never requests a game modification", () => {
-  assert.deepEqual(visibleParts(false, "", "1364780", "r1480", false, "", true), ["opti", "mako", "ref"]);
-  assert.deepEqual(visibleParts(true, "", "1364780", "r1480", false, "", true), ["mako"]);
-  assert.equal(profileChanged(false, profile, profile, "", { ref: "r1481" }), false);
+test("Newly supported games only need reapplication when OptiScaler is active and the game is closed", () => {
+  assert.deepEqual(visibleParts(false, "standard", "1364780", "r1480"), ["opti", "mako", "ref"]);
+  assert.deepEqual(visibleParts(true, "", "1364780", "r1480"), ["mako"]);
+  const off = { ...profile, opti: false };
+  const applied = { ...profile, refMode: "standard", refVersion: "r1480" };
+  const installed = { ref: "r1480" };
+  assert.equal(profileChanged(false, profile, profile, "standard", installed), true);
+  assert.equal(profileChanged(true, profile, profile, "standard", installed), false);
+  assert.equal(profileChanged(false, off, off, "standard", installed), false);
+  assert.equal(profileChanged(false, applied, applied, "standard", installed), false);
 });

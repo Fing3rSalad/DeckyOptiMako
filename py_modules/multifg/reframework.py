@@ -15,7 +15,7 @@ ARCHIVE = "0256d8a31f9a8fc6b31ee295ce12a3f348288d316084dd3a2e9c32cee3de9155"
 DLL = "02fbd5fd044106e3bd95449d753f59682976c5173ee257f5a96314a9f9bf865b"
 CONFIG = "re2_fw_config.txt"
 RISE = "1446780"
-# tests/run/games.json at BUILD. Recognition alone never authorizes deploying a DLL.
+# Offline copy of tests/run/games.json at BUILD.
 BUNDLED = {
     "883710": "re2.exe",
     "952060": "re3.exe",
@@ -38,7 +38,8 @@ BUNDLED = {
     "2638890": "onimushawots.exe",
     "3500390": "megaman_starforce_legacy_collection.exe"
 }
-AUTOMATIC = frozenset((RISE,"2246340","2054970","601150","3357650",
+# These entries guard against upstream identity changes during validation only.
+PROTECTED_IDS = frozenset((RISE,"2246340","2054970","601150","3357650",
                        "883710","952060","2050650","418370","1196590","3764200"))
 
 
@@ -57,7 +58,7 @@ def validate(rows, previous=BUNDLED):
             raise ValueError("Identifiant ou exécutable REFramework invalide ou ambigu.")
         games[str(app)] = exe.casefold()
         seen.add(exe.casefold())
-    if (any(games.get(app)!=BUNDLED[app] for app in AUTOMATIC) or
+    if (any(games.get(app)!=BUNDLED[app] for app in PROTECTED_IDS) or
             any(len(games.keys() & known.keys())*10 < len(known)*9 for known in (previous,BUNDLED))):
         raise ValueError("Catalogue REFramework incomplet ou incompatible avec les profils automatiques.")
     return games
@@ -88,18 +89,18 @@ def catalogue(cache):
     return BUNDLED
 
 
-def identify(app, exe="", cache=None):
+def plan(app, exe="", cache=None):
     games = catalogue(cache)
     key = str(app)
     if key not in games and exe:
         key = next((k for k,v in games.items() if v==exe.casefold()),"")
-    if key in AUTOMATIC:
-        return ("rise" if key==RISE else "standard"),True
-    return "",key in games
+    if key not in games:
+        return ""
+    return "rise" if key==RISE else "standard"
 
 
-def plan(app, exe=""):
-    return identify(app,exe)[0]
+def incompatible_branch(app, branch):
+    return str(app) in ("883710","952060","418370") and "non-rt" in branch.casefold()
 
 
 def filename(mode):

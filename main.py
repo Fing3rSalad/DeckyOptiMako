@@ -23,7 +23,7 @@ def records(app=None):
         candidates = []
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""),executables=candidates)
         if not g["native"]:
-            g["ref_mode"],g["ref_supported"] = ref.identify(g["appid"],cache=CACHE/"reframework")
+            g["ref_mode"] = ref.plan(g["appid"],cache=CACHE/"reframework")
         g["patcher"] = op.detect(g,candidates,CACHE)
         return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
@@ -33,7 +33,7 @@ def records(app=None):
         elif key == app:
             g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
             if not g["native"]:
-                g["ref_mode"],g["ref_supported"] = ref.identify(key,Path(shortcut["exe"]).name,CACHE/"reframework")
+                g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name,CACHE/"reframework")
                 candidates = []
                 compatibility.is_native(g["install_path"],executables=candidates)
                 g["patcher"] = op.detect(g,candidates,CACHE)
@@ -107,7 +107,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Le dossier Windows du profil OptiScaler est introuvable. Vérifie le jeu.")
     if (opti or old.get("opti")) and not game.get("settled",True):
         raise ValueError("Attends la fin de l’installation ou de la vérification Steam.")
-    if mode_ref and app in ("883710","952060","418370") and "non-rt" in game.get("branch",""):
+    if mode_ref and ref.incompatible_branch(app,game.get("branch","")):
         raise ValueError("Cette version non-RT du jeu nécessite un ancien REFramework.")
     if mode_ref=="rise":
         hook=RISE_HOOK
@@ -177,7 +177,7 @@ class Plugin:
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []
         items = await asyncio.to_thread(records,app or None)
-        return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refSupported=g.get("ref_supported",False),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
+        return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self, wait:bool=False):
         if wait:
