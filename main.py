@@ -23,7 +23,7 @@ def records(app=None):
         candidates = []
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""),executables=candidates)
         g["ref_mode"] = "" if g["native"] else ref.plan(g["appid"])
-        g["patcher"] = op.detect(g,candidates)
+        g["patcher"] = op.detect(g,candidates,CACHE)
         return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
@@ -35,7 +35,7 @@ def records(app=None):
                 g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name)
                 candidates = []
                 compatibility.is_native(g["install_path"],executables=candidates)
-                g["patcher"] = op.detect(g,candidates)
+                g["patcher"] = op.detect(g,candidates,CACHE)
             result.append(g)
     return {str(g["appid"]):g for g in result}
 
@@ -331,6 +331,10 @@ class Plugin:
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}
 
     async def _main(self):
+        try:
+            await asyncio.to_thread(op.bootstrap,CACHE)
+        except (OSError,ValueError):
+            decky.logger.exception("Initialisation du catalogue OptiPatcher")
         try:
             await asyncio.to_thread(releases.enable_dx11, CACHE/"opti")
         except OSError:

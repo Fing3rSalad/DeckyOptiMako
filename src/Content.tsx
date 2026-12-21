@@ -63,7 +63,7 @@ export function Content() {
     return () => {
       active = false;
     };
-  }, [app]);
+  }, [app, info?.installed.patcher]);
   useEffect(() => {
     if (visible) loadComponents().catch(error);
   }, [visible]);

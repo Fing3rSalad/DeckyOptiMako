@@ -44,7 +44,7 @@ class OptiMakoTests(unittest.TestCase):
         from multifg import daily
         a=dict(name="OptiPatcher.asi",updated_at="2026-12-14T18:15:56Z",digest="sha256:"+"a"*64,
                browser_download_url="https://github.com/optiscaler/OptiPatcher/releases/download/rolling/OptiPatcher.asi")
-        release=dict(tag_name="rolling",assets=[a])
+        release=dict(tag_name="rolling",assets=[a],body="**Build commit:** "+"b"*40)
         version=releases.select("patcher",[release])["version"]
         self.assertEqual(daily.action(version,"2026-12-15 01:00:00",False),"update")
         self.assertEqual(daily.action(version,version,False),"current")

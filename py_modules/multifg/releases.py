@@ -53,6 +53,8 @@ def select(kind, releases):
                     raise ValueError("Date de publication OptiPatcher invalide.")
                 version = stamp[:-1].replace("T"," ")
             result = dict(version=version, url=url, sha=digest[7:], name=name)
+            if kind=="patcher":
+                result["commit"] = op.revision(release.get("body"))
             if kind=="ref":
                 result["build"] = tag
             return result
@@ -245,7 +247,14 @@ def install(kind, asset, home, cache):
             return
         folder = tmp / "bundle"
         if kind=="patcher":
-            op.prepare(archive,folder,asset)
+            commit = asset["commit"]
+            if not re.fullmatch(op.REVISION,commit):
+                raise ValueError("Révision OptiPatcher invalide.")
+            url = f"https://raw.githubusercontent.com/{SOURCES[kind]}/{commit}/OptiPatcher/dllmain.cpp"
+            source = subprocess.check_output(["curl","-q","-fsSL","--proto","=https","--max-filesize","2097152",
+                                              "--max-time","25",url],env=amd._env()).decode("utf-8-sig")
+            op.prepare(archive,folder,asset,source,op.catalogue(cache)[0])
+            return op.publish(folder,cache/kind)
         else:
             prepare_opti(archive, folder, cache/"opti/OptiScaler")
             (folder / "version").write_text(asset["version"])

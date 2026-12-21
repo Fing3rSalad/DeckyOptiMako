@@ -279,7 +279,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         raise ValueError("Ferme le jeu et vérifie son dossier.")
     if patcher:
         candidate = Path(patcher)
-        if (not op.matches(game,candidate) or not candidate.is_file() or candidate.is_symlink()
+        if (not op.matches(game,candidate,bundle.parent) or not candidate.is_file() or candidate.is_symlink()
                 or not candidate.resolve().is_relative_to(root)):
             raise ValueError("La cible OptiPatcher a changé. Rouvre le profil.")
     if old:
@@ -426,7 +426,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)
-            patcher_version = op.stage(bundle.parent,staged) if patcher else ""
+            patcher_version = op.stage(bundle.parent,staged,game,candidate) if patcher else ""
             ref_info = None
             if mode:
                 ref_info = ref.stage(bundle.parent/"reframework",folder,staged,mode,managed)

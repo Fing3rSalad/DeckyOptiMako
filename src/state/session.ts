@@ -8,6 +8,8 @@ export const components = store<Status | undefined>(undefined);
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 function publishStatus(value: Status) {
   clearTimeout(messageTimer);
+  const previous = components.read();
+  if (previous && previous.installed.patcher !== value.installed.patcher) games.clear();
   components.write(value);
   if (value.expires > 0)
     messageTimer = setTimeout(() => {

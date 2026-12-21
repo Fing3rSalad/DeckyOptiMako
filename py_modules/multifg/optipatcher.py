@@ -1,5 +1,8 @@
 """OptiPatcher for OptiScaler 0.9.x. Local, versioned executable catalogue."""
 import json
+import os
+import tempfile
+from functools import lru_cache
 import re
 import shutil
 from pathlib import Path
@@ -17,23 +20,105 @@ PALWORLD = "1623730"
 STAMP = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"
 
 
-def matches(game, exe):
+BUNDLED_SHA = "c8fc02b5d0a43cb1c7701d207127b8d303d802b8a3e0c0b4e8e12158233dbd90"
+CAT_FILE = "catalog.json"
+REVISION = r"[0-9a-f]{40}"
+# Skip macro parameters, ambiguous names and games with known restrictions.
+SKIP_UE = {"name","game","conansandbox"}
+SKIP_EXE = {"goweday-steam.exe","goweday.exe","mafiatheoldcountry.exe","suicidesquad_ktjl.exe",
+            "not-crimsondesert.exe","game.exe","launcher.exe","setup.exe"}
+SKIP_EXE.update(f"{key}-{platform}-shipping.exe" for key in SKIP_UE for platform in ("win64","wingdk"))
+
+
+def revision(body):
+    matches = re.findall(r"(?m)^\*\*Build commit:\*\*[ \t]*("+REVISION+r")[ \t]*\r?$",body or "")
+    if len(matches)!=1:
+        raise ValueError("Révision de compilation OptiPatcher introuvable ou ambiguë.")
+    return matches[0]
+
+
+def validate(data, sha, previous=CATALOG):
+    if (not isinstance(data,dict) or not isinstance(data.get("commit"),str) or not re.fullmatch(REVISION,data["commit"])
+            or data.get("sha256")!=sha):
+        raise ValueError("Catalogue OptiPatcher incompatible.")
+    for key,pattern,excluded in (("unreal",r"[a-z0-9_][a-z0-9_-]{0,95}",SKIP_UE),
+                                 ("executables",r"[a-z0-9_][a-z0-9_ .&'()-]{0,115}\.exe",SKIP_EXE)):
+        items = data.get(key)
+        if (not isinstance(items,list) or len(items)>4096 or
+                any(not isinstance(n,str) or not re.fullmatch(pattern,n) or n in excluded for n in items)):
+            raise ValueError("Identifiant OptiPatcher invalide.")
+        # Detect a new upstream syntax or a truncated source in either family.
+        for reference in (CATALOG,previous):
+            if len(set(items).intersection(reference[key]))*10 < len(reference[key])*9:
+                raise ValueError("Catalogue OptiPatcher incomplet. Version précédente conservée.")
+    return data
+
+
+def extract(source, commit, sha, previous=CATALOG):
+    # Read identifiers as plain data only. Never compile or execute downloaded source.
+    text = re.sub(r"(?s)/\*.*?\*/|//[^\n]*","",source)
+    keys = {key.casefold() for key in re.findall(r"\bCHECK_UE\(\s*([\w-]+)\s*\)",text)}
+    names = {name.casefold() for name in re.findall(r'\bexeName\s*==\s*L?"([^"\n]+\.exe)"',text,re.I)}
+    return validate(dict(commit=commit,sha256=sha,unreal=sorted(keys-SKIP_UE),
+                         executables=sorted(names-SKIP_EXE)),sha,previous)
+
+
+@lru_cache(maxsize=3)
+def _load(path, sha, identity):
+    data = validate(json.loads(path.read_text(encoding="utf8")),sha)
+    names = frozenset(data["executables"]) | {
+        f"{key}-{platform}-shipping.exe" for key in data["unreal"] for platform in ("win64","wingdk")
+    }
+    return data,names
+
+
+def catalogue(cache):
+    if cache is not None:
+        path = cache/"patcher"/CAT_FILE
+        try:
+            _,sha = active(cache)
+            if sha and not path.is_symlink() and path.is_file():
+                stat = path.stat()
+                if stat.st_size <= 1024*1024:
+                    return _load(path,sha,(stat.st_ino,stat.st_mtime_ns,stat.st_size))
+        except (OSError,ValueError,TypeError):
+            pass
+    return CATALOG,NAMES
+
+
+def bootstrap(cache):
+    # 0.1.41 shipped this exact list separately. No network request on upgrade.
+    folder = cache/"patcher"
+    dest = folder/CAT_FILE
+    if (active(cache)[1]!=BUNDLED_SHA or dest.exists() or dest.is_symlink()
+            or amd.sha256_file(folder/FILE)!=BUNDLED_SHA):
+        return
+    data = dict(CATALOG,commit=CATALOG["source"].rsplit("/",1)[1],sha256=BUNDLED_SHA)
+    with tempfile.TemporaryDirectory(dir=folder) as td:
+        tmp = Path(td)/CAT_FILE
+        tmp.write_text(json.dumps(validate(data,BUNDLED_SHA)),encoding="utf8")
+        tmp.replace(dest)
+
+
+def matches(game, exe, cache=None):
     if not exe or game.get("native") or game.get("ref_mode"):
         return False
     name = exe.name.casefold()
+    if name not in catalogue(cache)[1]:
+        return False
     if name in ("palworld-win64-shipping.exe","palworld-wingdk-shipping.exe"):
         return bool(game.get("non_steam")) or str(game.get("appid")) == PALWORLD
-    return name in NAMES
+    return True
 
 
-def detect(game, candidates):
+def detect(game, candidates, cache=None):
     if not candidates or game.get("native") or game.get("ref_mode"):
         return ""
     from .target import Target
     root = Path(game["install_path"])
     score = Target()._exe_score
     exe = max(candidates, key=lambda p: score(p, root, game["name"]))
-    return str(exe) if matches(game,exe) else ""
+    return str(exe) if matches(game,exe,cache) else ""
 
 
 def active(cache):
@@ -49,23 +134,47 @@ def active(cache):
     return "", ""
 
 
-def prepare(archive, folder, asset):
+def prepare(archive, folder, asset, source, previous):
+    data = extract(source,asset["commit"],asset["sha"],previous)
     folder.mkdir()
     shutil.copyfile(archive,folder/FILE)
+    if amd.sha256_file(folder/FILE)!=asset["sha"]:
+        raise ValueError("Empreinte OptiPatcher incorrecte après copie.")
+    (folder/CAT_FILE).write_text(json.dumps(data),encoding="utf8")
     (folder/"version").write_text(asset["version"]+"\n"+asset["sha"]+"\n")
+
+
+def publish(folder, dest):
+    if dest.is_symlink():
+        raise ValueError("Dossier OptiPatcher inattendu.")
+    if not dest.exists():
+        folder.rename(dest)
+        return
+    if not dest.is_dir() or any(p.name not in (FILE,"version",CAT_FILE) or
+                                p.is_symlink() or not p.is_file() for p in dest.iterdir()):
+        raise ValueError("Cache OptiPatcher invalide.")
+    # Decky runs on Linux. RENAME_EXCHANGE keeps the old pair live up to the swap.
+    import ctypes
+    libc = ctypes.CDLL(None)
+    swap = getattr(libc,"renameat2",None)
+    at_fdcwd, exchange = -100, 2
+    if not swap or swap(at_fdcwd,os.fsencode(folder),at_fdcwd,os.fsencode(dest),exchange)!=0:
+        raise ValueError("Échange du cache OptiPatcher impossible. Version précédente conservée.")
 
 
 def enabled(ini):
     return bool(re.search(rb"(?mi)^LoadAsiPlugins[ \t]*=[ \t]*true[ \t]*\r?$",ini.read_bytes()))
 
 
-def stage(cache, staged):
+def stage(cache, staged, game, exe):
     version,sha = active(cache)
     if not version:
         from . import releases
         asset = releases.latest("patcher")
         releases.install("patcher",asset,None,cache)
         version,sha = active(cache)
+    if not matches(game,exe,cache):
+        raise ValueError("Ce jeu ne figure plus dans le catalogue OptiPatcher. Rouvre son profil.")
     dest = staged/"OptiScaler"/REL
     dest.parent.mkdir(exist_ok=True)
     if not version or dest.exists() or dest.is_symlink():
