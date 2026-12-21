@@ -70,6 +70,62 @@ class Reliability(unittest.TestCase):
         (cache/"version").write_text("2026-12-14 18:15:56\n"+games.amd.sha256_file(file))
         return self.folder/"OptiScaler"/op.REL
 
+    def uninstalled(self):
+        apps=self.home/".local/share/Steam/steamapps"
+        root=apps/"common/Game"
+        self.folder=root/"ES2/Binaries/Win64"
+        self.folder.mkdir(parents=True)
+        self.game["install_path"]=str(root)
+        dest=self.setup_patcher()
+        line=self.apply("--launcher-skip")
+        (self.folder/"ES2-Win64-Shipping.exe").unlink()
+        main.records.return_value={}
+        return apps,dest,line
+
+    def test_uninstalled_cleanup_and_steam_confirmation(self):
+        apps,dest,line=self.uninstalled()
+        plugin=main.Plugin()
+        self.assertTrue(asyncio.run(plugin.library("45"))[0]["removalOnly"])
+        orphan=lambda:asyncio.run(plugin.orphan_profiles())[0]
+        self.assertTrue(orphan()["removalOnly"])
+        self.assertTrue(asyncio.run(plugin.forget_profile("45",orphan()["token"])))
+        mod=self.folder/"personal.lua"
+        mod.write_bytes(b"mine")
+        with self.fail_manifest(),self.assertRaises(OSError):
+            self.apply(line,False)
+        self.assertTrue(dest.exists())
+        self.assertEqual(self.apply(line,False),"--launcher-skip")
+        self.assertEqual(mod.read_bytes(),b"mine")
+        self.assertFalse(dest.exists() or (self.folder/"dxgi.dll").exists())
+        self.assertTrue(orphan()["removalOnly"])
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45","--launcher-skip")))
+        self.assertFalse(orphan()["removalOnly"])
+
+    def test_uninstalled_reset_when_game_files_already_removed(self):
+        apps,dest,line=self.uninstalled()
+        self.folder.rename(self.home/"removed")
+        result=main.apply("45",line+" -custom",True,True,2,"balanced",reset=True)
+        self.assertEqual(result["launch"],"%command% --launcher-skip -custom")
+        self.assertFalse(self.folder.exists())
+
+    def test_uninstalled_requires_mounted_library_and_no_install(self):
+        apps,dest,line=self.uninstalled()
+        before=self.file.read_bytes()
+        with self.assertRaises(ValueError):
+            self.apply(line)
+        with patch.object(steam_library,"library_paths",return_value=[]),self.assertRaises(ValueError):
+            self.apply(line,False)
+        exe=self.folder/"new.EXE"
+        exe.touch()
+        with self.assertRaises(ValueError):
+            self.apply(line,False)
+        exe.unlink()
+        (apps/"appmanifest_45.acf").touch()
+        with self.assertRaises(ValueError):
+            self.apply(line,False)
+        self.assertTrue(dest.exists())
+        self.assertEqual(before,self.file.read_bytes())
+
     def test_patcher_update_and_removal(self):
         dest=self.setup_patcher()
         line=self.apply("-custom")

@@ -198,6 +198,49 @@ def rollback(kind,home,cache,version):
     shutil.rmtree(base)
 
 
+def removal_target(home,app,data):
+    """Only for disabling a saved Steam profile after uninstall. Never locate a new executable."""
+    if not data or not 0<int(app)<2**31 or games.live_session(home,app):
+        raise ValueError("Jeu introuvable ou encore actif.")
+    patch=data.get("opti")
+    folder=Path(patch["folder"]) if patch else None
+    target=dict(appid=app,name=data.get("name") or "Jeu "+app,install_found=False)
+    matched=False
+    for library in steam_library.library_paths(home):
+        apps=steam_library.steamapps_dir(library)
+        if not apps:
+            continue
+        manifest=apps/f"appmanifest_{app}.acf"
+        if manifest.exists() or manifest.is_symlink():
+            raise ValueError("Installation Steam détectée. Vérifie son état avant de continuer.")
+        common=steam_library._common_dir(apps).resolve()
+        if not folder or not common.is_dir() or not folder.is_relative_to(common):
+            continue
+        parts=folder.relative_to(common).parts
+        if not parts or ".." in parts:
+            raise ValueError("Chemin de jeu inattendu.")
+        matched=True
+        root=common/parts[0]
+        path=common
+        for part in parts:
+            path=path/part
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                break
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError("Dossier du jeu modifié. Profil conservé.")
+        else:
+            if any(Path(g["install_path"]).resolve()==root for g in steam_library.installed_games(home)):
+                raise ValueError("Ce dossier est utilisé par un autre jeu Steam.")
+            if any(p.suffix.lower()==".exe" for p in folder.iterdir()):
+                raise ValueError("Exécutable encore présent. Vérifie l’installation Steam.")
+            target.update(install_found=True,install_path=str(root))
+    if folder and not matched:
+        raise ValueError("Bibliothèque Steam inaccessible. Reconnecte le disque du jeu.")
+    return target
+
+
 def orphans(home,settings,records):
     present=set(records())
     present.update(g["appid"] for g in steam_library.installed_games(home))
@@ -212,17 +255,20 @@ def orphans(home,settings,records):
         try:
             data=json.loads(file.read_text())
             patch=data.get("opti") or {}
-            if "pending_from" in data or (patch and Path(patch["folder"]).exists()) or games.live_session(home,app):
+            managed=0<int(app)<2**31 and bool(patch or data.get("mako") or "pending_from" in data)
+            if games.live_session(home,app):
+                continue
+            if not managed and ("pending_from" in data or (patch and Path(patch["folder"]).exists())):
                 continue
             result.append(dict(id=app,name=data.get("name") or (Path(patch["folder"]).name if patch else "Jeu "+app),
-                               token=amd.sha256_file(file),active=bool(patch or data.get("mako")),original=data.get("original",""),written=data.get("written","")))
+                               removalOnly=managed,token=amd.sha256_file(file),active=bool(patch or data.get("mako")),original=data.get("original",""),written=data.get("written","")))
         except (ValueError,KeyError,TypeError,AttributeError,OSError):
             continue
     return result
 
 
 def forget(home,settings,records,app,token):
-    if not any(item["id"]==app and item["token"]==token for item in orphans(home,settings,records)):
+    if not any(not item["removalOnly"] and item["id"]==app and item["token"]==token for item in orphans(home,settings,records)):
         raise ValueError("Profil modifié ou jeu à nouveau présent.")
     file=settings/f"game-{app}.json"
     folder=home/".config/mako-render"

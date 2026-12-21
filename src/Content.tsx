@@ -96,6 +96,7 @@ export function Content() {
   const patcher = !!selectedRecord?.patcher;
   const refMode = selectedRecord?.refMode || "";
 
+  const removalOnly = !!selectedRecord?.removalOnly && !running;
   const gameName = selected?.name || selectedRecord?.name;
   const { warning, applyProfile, askReset, dirty } = useApplyProfile(
     panel,
@@ -105,6 +106,7 @@ export function Content() {
     running,
     busy,
     gameName,
+    removalOnly,
     error
   );
   const missing =
@@ -124,6 +126,7 @@ export function Content() {
           gameName={gameName}
           listing={listing}
           chooseGame={chooseGame}
+          removalOnly={removalOnly}
           dirty={dirty}
           busy={busy}
           missing={missing}
@@ -134,7 +137,7 @@ export function Content() {
           showMako={showMako}
           shortcuts={shortcuts}
         />
-        {profile && showMako && (
+        {profile && !removalOnly && showMako && (
           <MakoSection
             profile={profile}
             running={running}
@@ -145,7 +148,7 @@ export function Content() {
             openMode={openMode}
           />
         )}
-        {profile && showOptiSection && (
+        {profile && !removalOnly && showOptiSection && (
           <OptiSection
             profile={profile}
             busy={busy}
@@ -157,7 +160,7 @@ export function Content() {
             installed={info?.installed.opti}
           />
         )}
-        <SectionDivider afterFold={endsWithFold} />
+        <SectionDivider afterFold={!removalOnly && endsWithFold} />
         <ComponentsSection
           panel={panel}
           info={info}

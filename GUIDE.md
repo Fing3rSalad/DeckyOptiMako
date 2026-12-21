@@ -66,7 +66,9 @@ Le fichier `OptiScaler/plugins/OptiPatcher.asi` est installé et le chargement A
 
 **Réinitialiser ce profil…** désactive les composants, rétablit les options gérées et ignore les préférences sauvegardées à la prochaine activation. Cette action est distincte du retrait habituel, qui conserve les préférences.
 
-Après désinstallation d’un jeu, reconnecte d’abord toutes les bibliothèques externes. Depuis l’accueil, ouvre **Composants → Profils orphelins**. La suppression individuelle retire les réglages du profil concerné après confirmation. Elle ne sert pas à désinstaller les DLL d’un jeu encore présent.
+Après désinstallation d’un jeu, reconnecte d’abord toutes les bibliothèques externes. Depuis l’accueil, ouvre **Composants → Profils orphelins**. Si un jeu porte la mention **À nettoyer**, sélectionne-le ou ouvre sa fiche Steam. Désactive l’interrupteur puis choisis **Appliquer au jeu** pour retirer les fichiers gérés et rétablir les options Steam en conservant tes préférences. **Réinitialiser ce profil…** permet aussi de repartir des réglages par défaut. Si le disque contenant les fichiers OptiScaler est inaccessible ou si Steam réinstalle le jeu, le nettoyage est bloqué.
+
+Pour effacer ensuite les réglages du profil, retourne dans **Profils orphelins** et confirme sa suppression individuelle.
 
 ## Données locales
 

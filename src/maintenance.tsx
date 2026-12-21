@@ -3,7 +3,7 @@ import { showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
 import { previousVersion, forgetProfile, orphanProfiles } from "./backend";
-import { loadComponents, onDialog, viewed, runComponentAction } from "./state/session";
+import { loadComponents, onDialog, pick, viewed, runComponentAction } from "./state/session";
 import { isShortcut, readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { parts, timing, type Part, type Orphan } from "./model";
 import type { Panel } from "./state/panel";
@@ -59,8 +59,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
           await new Promise((resolve) => setTimeout(resolve, timing.orphanConfirm));
           if ((await readLaunchOptions(Number(item.id))) !== item.original)
             return say("Options Steam non confirmées. Profil conservé.");
-        } else if (current !== item.original)
-          return say("Options Steam à vérifier. Profil conservé.");
+        } else if (current !== item.original) return say("Options Steam à vérifier. Profil conservé.");
       }
       const problem = await forgetProfile(item.id, item.token);
       if (problem) say(problem);
@@ -82,9 +81,13 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
         <PickerModal
           title="Profils de jeux absents"
           onDialog={onDialog}
-          options={items.map((item) => ({ label: item.name, data: item.id }))}
+          options={items.map((item) => ({
+            label: item.name + (item.removalOnly ? " · À nettoyer" : ""),
+            data: item.id,
+          }))}
           onPick={(o) => {
             const item = items.find((p) => p.id === o.data);
+            if (item?.removalOnly) return pick(item.id);
             if (item)
               requestAnimationFrame(() =>
                 confirm(

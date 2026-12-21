@@ -14,6 +14,7 @@ export function useApplyProfile(
   running: boolean,
   busy: boolean,
   gameName: string | undefined,
+  removalOnly: boolean,
   error: () => void
 ) {
   const { profile, baseline, pending, saving, say, success, wait, reset } = panel;
@@ -72,7 +73,13 @@ export function useApplyProfile(
       if (!confirmed || !(await confirmLaunch(id, r.launch)))
         return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       reset({ ...saved, unconfirmed: false });
-      success(defaults ? "Profil réinitialisé." : "Profil appliqué. Relance le jeu pour l’utiliser.");
+      success(
+        removalOnly
+          ? "Nettoyage terminé."
+          : defaults
+            ? "Profil réinitialisé."
+            : "Profil appliqué. Relance le jeu pour l’utiliser."
+      );
       if ((saved.refMode && !info?.installed.ref) || (saved.patcherVersion && !info?.installed.patcher))
         void loadComponents().catch(error);
     } catch {
@@ -82,7 +89,12 @@ export function useApplyProfile(
     }
   }
 
-  const dirty = profileChanged(running, baseline, profile, refMode, info?.installed, patcher);
+  const dirty = removalOnly
+    ? !!profile &&
+      !profile.opti &&
+      !profile.mako &&
+      !!(baseline?.opti || baseline?.mako || profile.unconfirmed)
+    : profileChanged(running, baseline, profile, refMode, info?.installed, patcher);
   const [warning, warn] = useState("");
   useEffect(() => {
     warn("");
@@ -92,7 +104,8 @@ export function useApplyProfile(
       try {
         const current = await readLaunchOptions(Number(id));
         if (!active) return;
-        if (current === null) return warn("Options Steam indisponibles. Rouvre le panneau avant d’appliquer.");
+        if (current === null)
+          return warn("Options Steam indisponibles. Rouvre le panneau avant d’appliquer.");
         const problem = await preflight(id, current, profile.opti, profile.mako, hook);
         if (active) warn(problem);
       } catch {

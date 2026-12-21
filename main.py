@@ -134,8 +134,11 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     file, old = state(app)
     prior_profile = games._identity(file)
     game = records(app).get(app)
-    if not game:
-        raise ValueError("Jeu introuvable.")
+    removing = not game
+    if removing:
+        if opti or mako:
+            raise ValueError("Jeu absent. Désactive tous les composants avant d’appliquer.")
+        game = maintenance.removal_target(HOME,app,old)
     if game.get("native") and opti:
         raise ValueError("OptiScaler nécessite un jeu Windows compatible.")
     mode_ref = game.get("ref_mode","") if opti else ""
@@ -177,11 +180,13 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             data["ignore_backup"] = ignore
         if launch!=current:
             data["pending_from"] = current
+        if removing and maintenance.removal_target(HOME,app,old)!=game:
+            raise ValueError("Installation Steam modifiée. Rouvre le profil.")
         if games._identity(file)!=prior_profile:
             raise ValueError("Le profil a changé. Rouvre le panneau.")
         save_profile(file,data,app,config=config)
 
-    if opti or old.get("opti"):
+    if opti or (old.get("opti") and (not removing or game["install_found"])):
         with diagnostics.preserve_replaced(game,CACHE,app,old.get("opti"),confirmed if opti else None):
             games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
@@ -215,6 +220,13 @@ class Plugin:
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []
         items = await asyncio.to_thread(records,app or None)
+        if app and not items and 0<int(app)<2**31:
+            try:
+                _,data = await asyncio.to_thread(state,app)
+            except (OSError,ValueError):
+                return []
+            if data:
+                return [dict(id=app,name=data.get("name") or "Jeu "+app,native=False,shortcut=False,removalOnly=True)]
         return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self, wait:bool=False):

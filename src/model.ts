@@ -1,6 +1,7 @@
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
 export type Part = "opti" | "mako" | "ref" | "patcher";
 export type Game = {
+  removalOnly?: boolean;
   patcher?: boolean;
   refMode?: string;
   id: string;
@@ -50,6 +51,7 @@ export type Status = {
 export type Orphan = {
   id: string;
   name: string;
+  removalOnly?: boolean;
   token: string;
   active: boolean;
   original: string;

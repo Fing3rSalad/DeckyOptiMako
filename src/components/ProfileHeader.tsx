@@ -1,4 +1,4 @@
-import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
+import { PanelSection, PanelSectionRow as Row, Field, ButtonItem, ToggleField } from "@decky/ui";
 import type { SelectedGame } from "../steam";
 import type { Panel } from "../state/panel";
 import { pick } from "../state/session";
@@ -8,6 +8,7 @@ export function ProfileHeader({
   gameName,
   listing,
   chooseGame,
+  removalOnly,
   dirty,
   busy,
   missing,
@@ -23,6 +24,7 @@ export function ProfileHeader({
   gameName?: string;
   listing: boolean;
   chooseGame: () => Promise<void>;
+  removalOnly: boolean;
   dirty: boolean;
   busy: boolean;
   missing: boolean;
@@ -34,7 +36,16 @@ export function ProfileHeader({
   shortcuts: string;
 }) {
   const { profile, baseline, pending, saving, msg } = panel;
-  const notice = msg || warning || profile?.note;
+  const active = baseline?.opti || baseline?.mako;
+  const notice =
+    msg ||
+    (removalOnly
+      ? active
+        ? "Jeu absent. Désactive les composants puis applique, ou réinitialise ce profil."
+        : profile?.unconfirmed
+          ? "Réapplique pour confirmer les options Steam."
+          : "Jeu absent. Aucun composant actif."
+      : warning || profile?.note);
   const loaded = running ? profile?.loaded?.join(" · ") : "";
   const issues = running ? profile?.issues?.join(" · ") : "";
 
@@ -113,6 +124,22 @@ export function ProfileHeader({
       {notice && (
         <Row>
           <Field label={notice} />
+        </Row>
+      )}
+      {removalOnly && profile && baseline && active && (
+        <Row>
+          <ToggleField
+            label={
+              baseline.opti && baseline.mako
+                ? "Activer OptiScaler et MAKO"
+                : baseline.opti
+                  ? "Activer OptiScaler"
+                  : "Activer MAKO"
+            }
+            checked={profile.opti || profile.mako}
+            disabled={busy}
+            onChange={(on) => panel.edit({ opti: on && baseline.opti, mako: on && baseline.mako })}
+          />
         </Row>
       )}
       {issues && (
