@@ -163,7 +163,83 @@ def is_proxy(path):
                for s in ("optiscaler.ini","optiscaler.dll","optiscaler.pdb"))>=2
 
 
+FSR_MANIFEST = ".fsr4lite/manifest.json"
+EXTRA_DLLS = {"amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_loader_vk.dll",
+              "amdxcffx64.dll","amdvkffx64.dll"}
+SDK_README = "custom/custom plugins readme.txt"
+LICENSES = {
+    "licenses/directx_license.txt": b"microsoft software license terms",
+    "licenses/fidelityfx_v1_license.md": b"advanced micro devices",
+    "licenses/fidelityfx_v2_license.md": b"advanced micro devices",
+    "licenses/xess_license.txt": b"intel simplified software license",
+}
+UNSAFE_MANIFEST = "Manifeste FSR4Lite incomplet ou incompatible. Utilise le gestionnaire d’origine."
+
+
+def support_file(path,relative):
+    if relative in EXTRAS:
+        return True
+    if relative not in EXTRA_DLLS and relative!=SDK_README:
+        return False
+    if not path.is_file() or path.is_symlink():
+        return False
+    marker=b"MZ" if relative in EXTRA_DLLS else b"OptiScaler Plugin SDK"
+    return cleanup.header(path).startswith(marker)
+
+
+def manifest_inventory(folder):
+    """Treat the external manifest as claims, never as arbitrary paths to remove."""
+    path=folder/FSR_MANIFEST
+    if not cleanup.regular(folder,FSR_MANIFEST) or path.stat().st_size>65536:
+        raise ValueError(UNSAFE_MANIFEST)
+    try:
+        meta=json.loads(path.read_text(encoding="utf-8-sig"))
+    except (ValueError,RecursionError) as exc:
+        raise ValueError(UNSAFE_MANIFEST) from exc
+    if not isinstance(meta,dict) or meta.get("backups")!=[] or meta.get("reshade") is not False:
+        raise ValueError(UNSAFE_MANIFEST)
+    proxy,exe,created=meta.get("proxy"),meta.get("exe_name"),meta.get("created")
+    if (not isinstance(proxy,str) or proxy.casefold() not in PROXIES
+            or not isinstance(exe,str) or Path(exe).name!=exe or not exe.lower().endswith(".exe")
+            or any(c in exe for c in "/\\:\0") or not cleanup.safe(folder,exe) or not (folder/exe).is_file()
+            or not isinstance(meta.get("opti_build"),str) or not meta["opti_build"].lower().startswith("optiscaler")
+            or not isinstance(created,list) or not 1<=len(created)<=128):
+        raise ValueError(UNSAFE_MANIFEST)
+    if any(not isinstance(n,str) or any(c in n for c in "\\:\0") or Path(n).as_posix()!=n
+           or not cleanup.regular(folder,n) for n in created):
+        raise ValueError(UNSAFE_MANIFEST)
+    names={n.casefold() for n in created}
+    if (len(names)!=len(created) or proxy not in created or "optiscaler.ini" not in names
+            or not is_proxy(folder/proxy)):
+        raise ValueError(UNSAFE_MANIFEST)
+    for n in created:
+        key=n.casefold()
+        file=folder/n
+        if n==proxy:
+            continue
+        if key=="optiscaler.ini":
+            valid=b"optiscaler" in cleanup.header(file).lower()
+        elif key in LICENSES:
+            valid=LICENSES[key] in cleanup.header(file).lower()
+        elif key.startswith("optiscaler/"):
+            valid=support_file(file,key.removeprefix("optiscaler/"))
+            if key.endswith((".dll",".asi")):
+                valid=valid and cleanup.header(file).startswith(b"MZ")
+        else:
+            valid=False
+        if not valid:
+            raise ValueError(UNSAFE_MANIFEST)
+    files=[*created,FSR_MANIFEST]
+    # The log is generated on first launch, outside the installer's inventory.
+    if cleanup.regular(folder,"OptiScaler.log") and b"optiscaler" in cleanup.header(folder/"OptiScaler.log").lower():
+        files.append("OptiScaler.log")
+    return True,{proxy.casefold()[:-4]},sorted(files)
+
+
 def inventory(folder,full=False,extra=()):
+    marker=folder/".fsr4lite"
+    if marker.is_symlink() or (folder/FSR_MANIFEST).is_symlink() or (folder/FSR_MANIFEST).exists():
+        return manifest_inventory(folder) if full else (True,set(),[])
     hooks=set()
     files=[]
     found=False
@@ -182,7 +258,7 @@ def inventory(folder,full=False,extra=()):
                 raise ValueError("Dossier OptiScaler inattendu. Utilise le gestionnaire d’origine.")
             if full and path.is_dir() and not path.is_symlink():
                 for p in path.rglob("*"):
-                    if p.relative_to(path).as_posix().casefold() in EXTRAS:
+                    if support_file(p,p.relative_to(path).as_posix().casefold()):
                         files.append(p.relative_to(folder).as_posix())
     if not found:
         return False,set(),[]
@@ -248,6 +324,17 @@ def inspect(game,line,data):
     return result
 
 
+def restore_known(cleaned,previous):
+    # Only undo the placeholder added by a launcher. Never discard newer arguments.
+    if not isinstance(previous,str):
+        return cleaned
+    base=previous.strip()
+    wrapped=base if "%command%" in base else ("%command% "+base).strip()
+    if cleaned in (base,wrapped) or (not cleaned and wrapped=="%command%"):
+        return previous
+    return cleaned
+
+
 def plan(game,line,data,kind):
     if kind not in ("opti","mako") or not game or data.get(kind) or "pending_from" in data:
         raise ValueError("Profil indisponible ou déjà géré. Rouvre le panneau.")
@@ -265,7 +352,11 @@ def plan(game,line,data,kind):
         if line!=data["written"] and launch!=data["written"]:
             raise ValueError("Options Steam modifiées. Vérifie le profil actif avant le nettoyage.")
         original=rewrite(data["original"],kind,hooks)
+        if launch!=line:
+            launch=restore_known(launch,data["written"])
     else:
+        if launch!=line and data.get("written")==data.get("original"):
+            launch=restore_known(launch,data.get("original"))
         original=launch
     files={n:amd.sha256_file(folder/n) for n in names}
     payload=[game["appid"],kind,str(folder),files,line,launch,data]

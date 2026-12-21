@@ -266,7 +266,9 @@ def external_action(app,current,kind,token):
     def commit():
         verify()
         if data and current!=plan["launch"]:
-            games.atomic_write(file,json.dumps(dict(data,original=plan["original"],written=plan["launch"])).encode())
+            updated=dict(data,original=plan["original"],written=plan["launch"])
+            if updated!=data:
+                games.atomic_write(file,json.dumps(updated).encode())
     verify()
     external.preserve(CACHE,app,plan["folder"],plan["files"],current,commit)
     return dict(launch=plan["launch"])

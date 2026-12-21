@@ -381,6 +381,87 @@ class Reliability(unittest.TestCase):
         (folder/"libxess.dll").write_bytes(b"xess")
         return proxy
 
+    def fsr_manifest(self):
+        import json
+        proxy=self.third_party()
+        files={"OptiScaler.ini":b"; OptiScaler settings","OptiScaler/libxess.dll":b"MZxess",
+               "OptiScaler/amdxcffx64.dll":b"MZamd","OptiScaler/amdvkffx64.dll":b"MZvk",
+               "OptiScaler/amd_fidelityfx_loader_dx12.dll":b"MZdx12",
+               "OptiScaler/amd_fidelityfx_loader_vk.dll":b"MZloader",
+               "OptiScaler/custom/Custom Plugins README.txt":b"OptiScaler Plugin SDK",
+               "Licenses/XeSS_LICENSE.txt":b"Intel Simplified Software License"}
+        for n,b in files.items():
+            (self.folder/n).parent.mkdir(exist_ok=True,parents=True)
+            (self.folder/n).write_bytes(b)
+        meta=dict(created=[proxy.name,*files],proxy=proxy.name,backups=[],reshade=False,
+                  exe_name="Game.exe",opti_build="OptiScaler_v10")
+        path=self.folder/".fsr4lite/manifest.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps(meta))
+        return path,meta
+
+    def test_manifest_cleanup_and_exact_original(self):
+        self.apply("--launcher-skip",False)
+        before=self.file.read_bytes()
+        manifest,meta=self.fsr_manifest()
+        (self.folder/"OptiScaler.log").write_text("OptiScaler v10")
+        line="WINEDLLOVERRIDES=winmm=n,b %command% --launcher-skip"
+        preview=main.external_action("45",line,"opti","")
+        self.assertEqual(preview["launch"],"--launcher-skip")
+        self.assertEqual(set(preview["files"]),set(meta["created"]+["OptiScaler.log",".fsr4lite/manifest.json"]))
+        self.assertTrue(manifest.exists())
+        main.external_action("45",line,"opti",preview["token"])
+        self.assertEqual(before,self.file.read_bytes())
+        self.assertEqual([p.name for p in self.folder.iterdir()],["Game.exe"])
+        backup,=(self.home/"external-backups").iterdir()
+        self.assertTrue((backup/"files/.fsr4lite/manifest.json").is_file())
+        self.assertFalse(main.external.inspect(self.game,"--launcher-skip",{}))
+        self.assertIn("WINEDLLOVERRIDES",self.apply("--launcher-skip"))
+
+    def test_manifest_rejects_bad_entries_or_unsupported_backups(self):
+        import json
+        path,meta=self.fsr_manifest()
+        (self.folder/"personal.dll").write_bytes(b"MZpersonal")
+        for update in (dict(created=meta["created"]+["personal.dll"]),dict(created=meta["created"]+["../other.dll"]),
+                       dict(created=meta["created"]+["Game.exe"]),dict(created=meta["created"]+["winmm.dll"]),
+                       dict(reshade=True),dict(backups=["dxgi.dll.bak"]),dict(exe_name="other.exe"),
+                       dict(proxy="personal.dll"),dict(created=["OptiScaler.ini"])):
+            with self.subTest(update=update):
+                path.write_text(json.dumps(dict(meta,**update)))
+                with self.assertRaises(ValueError):
+                    main.external_action("45","","opti","")
+        path.write_text("{")
+        with self.assertRaises(ValueError):
+            main.external_action("45","","opti","")
+        self.assertTrue((self.folder/"winmm.dll").is_file())
+
+    def test_manifest_user_files_untouched_and_stale_preview(self):
+        manifest,_=self.fsr_manifest()
+        mod=self.folder/"OptiScaler/custom/my.asi"
+        mod.write_bytes(b"personal")
+        native=self.folder/"amd_fidelityfx_loader_dx12.dll"
+        native.write_bytes(b"MZnative")
+        other=self.folder/"Licenses/other.txt"
+        other.write_bytes(b"license")
+        plan=main.external_action("45","","opti","")
+        manifest.write_text(manifest.read_text()+" ")
+        with self.assertRaises(ValueError):
+            main.external_action("45","","opti",plan["token"])
+        token=main.external_action("45","","opti","")["token"]
+        main.external_action("45","","opti",token)
+        for file in (mod,native,other):
+            self.assertTrue(file.is_file())
+
+    def test_known_launch_does_not_override_user_edits(self):
+        self.apply("--skip",False)
+        self.third_party()
+        for suffix,expected in [("--skip","--skip"),("--skip -new","%command% --skip -new"),
+                                ("--custom","%command% --custom"),("","")]:
+            line=("WINEDLLOVERRIDES=winmm=n,b %command% "+suffix).strip()
+            self.assertEqual(main.external_action("45",line,"opti","")["launch"],expected)
+        self.assertEqual(main.external.restore_known("%command% -x","  -x  "),"  -x  ")
+        self.assertEqual(main.external.restore_known("%command% -x",None),"%command% -x")
+
     def test_external_optiscaler_selective_recovery(self):
         proxy=self.third_party()
         mod=self.folder/"OptiScaler"/"private.lua"
@@ -427,7 +508,8 @@ class Reliability(unittest.TestCase):
         self.assertEqual(proxy.read_bytes(),b"changed")
 
     def test_external_rollback(self):
-        self.apply("",False)
+        # A changed personal option forces a profile write after removal.
+        self.apply("--previous",False)
         proxy=self.third_party()
         line="WINEDLLOVERRIDES=winmm=n,b SteamDeck=0 %command%"
         preview=main.external_action("45",line,"opti","")
