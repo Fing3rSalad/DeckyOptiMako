@@ -70,9 +70,11 @@ export function ComponentsSection({
                       : (action === "update" ? "Version disponible : " + next + ". " : "") +
                         (k === "opti"
                           ? "Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils."
-                          : k === "ref"
-                            ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
-                            : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
+                          : k === "patcher"
+                            ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
+                            : k === "ref"
+                              ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
+                              : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
                   }
                   onClick={() => componentAction(k, checkOnly)}
                 >

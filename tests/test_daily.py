@@ -17,6 +17,22 @@ class DailyTests(unittest.IsolatedAsyncioTestCase):
             ("0.9.5","nightly","unknown"), ("","0.9.5","install")]:
             self.assertEqual(daily.action(local,remote,False),result)
 
+    async def test_patcher_only_once_when_installed(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(daily.releases,"latest") as api:
+            path=Path(tmp)/"versions.json"
+            latest="2026-12-15 18:15:56"
+            api.side_effect=lambda k:dict(version=latest if k=="patcher" else "1.0.0")
+            d=daily.Daily(path)
+            d.ensure(include_patcher=True)
+            await d.task
+            self.assertEqual(api.call_count,3)
+            installed={"patcher":"2026-12-14 18:15:56"}
+            self.assertEqual(d.claim(installed),{"patcher":latest})
+            again=daily.Daily(path)
+            again.ensure(include_patcher=True)
+            self.assertIsNone(again.task)
+            self.assertEqual(again.claim(installed),{})
+
     async def test_once_per_local_day(self):
         now=datetime(2026,12,19,23,58)
         with tempfile.TemporaryDirectory() as tmp, patch.object(daily.releases,"latest") as fetch:

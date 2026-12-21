@@ -10,6 +10,7 @@ export function useApplyProfile(
   panel: Panel,
   info: Status | undefined,
   refMode: string,
+  patcher: boolean,
   running: boolean,
   busy: boolean,
   gameName: string | undefined,
@@ -26,9 +27,11 @@ export function useApplyProfile(
     say(
       defaults
         ? "Réinitialisation…"
-        : profile.opti && refMode
-          ? "Installation d’OptiScaler et REFramework…"
-          : "Application en cours…"
+        : profile.opti && patcher
+          ? "Installation d’OptiScaler et OptiPatcher…"
+          : profile.opti && refMode
+            ? "Installation d’OptiScaler et REFramework…"
+            : "Application en cours…"
     );
     try {
       const current = await readLaunchOptions(Number(id));
@@ -68,7 +71,8 @@ export function useApplyProfile(
         return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       reset({ ...saved, unconfirmed: false });
       success(defaults ? "Profil réinitialisé." : "Profil appliqué. Relance le jeu pour l’utiliser.");
-      if (saved.refMode && !info?.installed.ref) void loadComponents().catch(error);
+      if ((saved.refMode && !info?.installed.ref) || (saved.patcherVersion && !info?.installed.patcher))
+        void loadComponents().catch(error);
     } catch {
       error();
     } finally {
@@ -76,7 +80,7 @@ export function useApplyProfile(
     }
   }
 
-  const dirty = profileChanged(running, baseline, profile, refMode, info?.installed);
+  const dirty = profileChanged(running, baseline, profile, refMode, info?.installed, patcher);
   const [warning, warn] = useState("");
   useEffect(() => {
     warn("");

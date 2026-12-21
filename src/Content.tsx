@@ -93,6 +93,7 @@ export function Content() {
       setListing(false);
     }
   }
+  const patcher = !!selectedRecord?.patcher;
   const refMode = selectedRecord?.refMode || "";
 
   const gameName = selected?.name || selectedRecord?.name;
@@ -100,6 +101,7 @@ export function Content() {
     panel,
     info,
     refMode,
+    patcher,
     running,
     busy,
     gameName,
@@ -110,7 +112,7 @@ export function Content() {
   const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
   const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
   const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
-  const available = visibleParts(native, refMode, id, info?.installed.ref);
+  const available = visibleParts(native, refMode, id, info?.installed.ref, patcher, info?.installed.patcher);
   const actions = maintenanceActions(panel, ref, error);
   return (
     <div ref={ref} data-optimako-panel="">

@@ -36,7 +36,7 @@ _LINUX_LIBS = ("libvulkan.so","libgl.so","libglx.so","libegl.so","unityplayer.so
 _PRIORITY = {"bin","binaries","win64","win32","linux","linux64","x64","game","x86_64"}
 
 
-def _scan(root):
+def _scan(root, executables=None):
     # Bound work on SD cards and skip symlinks, assets and redistributables.
     folders = deque([(Path(root),0)])
     linux = windows = win_lib = linux_lib = script = False
@@ -69,6 +69,8 @@ def _scan(root):
                     elif name.endswith(".exe"):
                         if not _AUX.fullmatch(name[:-4]):
                             windows = True
+                            if executables is not None:
+                                executables.append(Path(entry.path))
                     elif name.endswith(".appimage"):
                         linux = True
                     elif name.endswith(".sh"):
@@ -88,12 +90,12 @@ def _scan(root):
     return linux,windows,linux_lib,win_lib,script
 
 
-def is_native(root, tool="", shortcut=False):
+def is_native(root, tool="", shortcut=False, *, executables=None):
     """A missing DirectX/upscaling DLL never excludes a Windows game."""
     tool = tool.casefold()
     proton = "proton" in tool or "wine" in tool
     runtime = tool.startswith(("steamlinuxruntime","steam linux runtime","scout","soldier","sniper"))
-    linux, windows, linux_lib, win_lib, script = _scan(root)
+    linux, windows, linux_lib, win_lib, script = _scan(root,executables)
     if windows:
         # Mixed installations default to Windows unless the Linux runtime is explicit.
         return linux and runtime and not proton

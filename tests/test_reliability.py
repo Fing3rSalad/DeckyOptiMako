@@ -57,6 +57,66 @@ class Reliability(unittest.TestCase):
             real(path,data)
         return patch.object(games,"atomic_write",side_effect=write)
 
+    def setup_patcher(self):
+        from multifg import optipatcher as op
+        exe=self.folder/"ES2-Win64-Shipping.exe"
+        exe.touch()
+        self.game["patcher"]=str(exe)
+        (self.bundle/"OptiScaler.ini").write_text("[Plugins]\nLoadAsiPlugins=auto\n")
+        cache=self.home/"patcher"
+        cache.mkdir()
+        file=cache/op.FILE
+        file.write_bytes(b"fixture")
+        (cache/"version").write_text("2026-12-14 18:15:56\n"+games.amd.sha256_file(file))
+        return self.folder/"OptiScaler"/op.REL
+
+    def test_patcher_update_and_removal(self):
+        dest=self.setup_patcher()
+        line=self.apply("-custom")
+        self.assertEqual(dest.read_bytes(),b"fixture")
+        self.assertIn("LoadAsiPlugins=true",(self.folder/"OptiScaler.ini").read_text())
+        self.assertEqual(asyncio.run(main.Plugin().game("45"))["patcherVersion"],"2026-12-14 18:15:56")
+        src=self.home/"patcher"/dest.name
+        src.write_bytes(b"updated")
+        (src.parent/"version").write_text("2026-12-15 18:15:56\n"+games.amd.sha256_file(src))
+        with self.fail_manifest(),self.assertRaises(OSError):
+            self.apply(line)
+        self.assertEqual(dest.read_bytes(),b"fixture")
+        self.apply(line)
+        self.assertEqual(dest.read_bytes(),b"updated")
+        ini=self.folder/"OptiScaler.ini"
+        ini.write_text("[Plugins]\nLoadAsiPlugins=false\n")
+        self.assertTrue(asyncio.run(main.Plugin().game("45"))["repair"])
+        self.apply(line)
+        self.assertIn("LoadAsiPlugins=true",ini.read_text())
+        personal=dest.with_name("personal.asi")
+        personal.write_bytes(b"keep")
+        self.assertEqual(self.apply(line,opti=False),"-custom")
+        self.assertFalse(dest.exists())
+        self.assertEqual(personal.read_bytes(),b"keep")
+
+    def test_patcher_never_removes_replaced_file(self):
+        dest=self.setup_patcher()
+        line=self.apply()
+        dest.write_bytes(b"personal")
+        with self.assertRaises(ValueError):
+            self.apply(line,opti=False)
+        self.assertEqual(dest.read_bytes(),b"personal")
+        dest.unlink()
+        self.assertTrue(asyncio.run(main.Plugin().game("45"))["repair"])
+        self.apply(line)
+        self.assertEqual(dest.read_bytes(),b"fixture")
+        self.apply(line,opti=False)
+        self.assertFalse(dest.parent.exists())
+
+    def test_patcher_checksum_failure_preserves_game(self):
+        dest=self.setup_patcher()
+        (self.home/"patcher"/dest.name).write_bytes(b"damaged")
+        with self.assertRaises(ValueError):
+            self.apply()
+        self.assertFalse(dest.exists())
+        self.assertFalse(self.file.exists())
+
     def test_rollback_new_install_and_mako(self):
         conf=self.conf/"conf.toml"
         conf.write_bytes(b"prior")

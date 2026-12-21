@@ -6,12 +6,14 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import releases
+from . import releases, optipatcher
 
 log = logging.getLogger(__name__)
 
 
 def number(value):
+    if isinstance(value,str) and re.fullmatch(optipatcher.STAMP,value):
+        return tuple(map(int,re.findall(r"\d+",value)))
     if isinstance(value,str) and re.fullmatch(r"r[0-9]{1,8}",value):
         return (int(value[1:]),)
     if isinstance(value, str) and re.fullmatch(r"v?\d+\.\d+\.\d+", value):
@@ -59,12 +61,17 @@ class Daily:
     def running(self):
         return self.task is not None and not self.task.done()
 
-    def ensure(self, now=None, *, include_ref=False):
+    def ensure(self, now=None, *, include_ref=False, include_patcher=False):
         now = now or datetime.now()
         if self.running() or self.stamp[:10] == now.date().isoformat():
             return
         self.stamp = now.isoformat(timespec="minutes")
-        self.start(tuple(k for k in releases.SOURCES if k!="ref" or include_ref))
+        keys = ["opti","mako"]
+        if include_ref:
+            keys.append("ref")
+        if include_patcher:
+            keys.append("patcher")
+        self.start(tuple(keys))
 
     def manual(self, key):
         if self.running() or key not in releases.SOURCES:

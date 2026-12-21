@@ -9,9 +9,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from . import fsr4lite as amd, reframework as ref
+from . import fsr4lite as amd, reframework as ref, optipatcher as op
 
-SOURCES = {"ref":"praydog/REFramework-nightly","opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
+SOURCES = {"patcher":"optiscaler/OptiPatcher","ref":"praydog/REFramework-nightly","opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
 
 
 def select(kind, releases):
@@ -20,7 +20,11 @@ def select(kind, releases):
         tag = release["tag_name"]
         if release.get("draft"):
             continue
-        if kind == "ref":
+        if kind == "patcher":
+            if tag!="rolling":
+                continue
+            pattern = re.escape(op.FILE)
+        elif kind == "ref":
             version = ref.version(tag)
             if not version:
                 continue
@@ -43,6 +47,11 @@ def select(kind, releases):
             digest = a.get("digest") or ""
             if url != a["browser_download_url"] or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise ValueError("Origine ou empreinte GitHub invalide.")
+            if kind=="patcher":
+                stamp = a.get("updated_at","")
+                if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",stamp):
+                    raise ValueError("Date de publication OptiPatcher invalide.")
+                version = stamp[:-1].replace("T"," ")
             result = dict(version=version, url=url, sha=digest[7:], name=name)
             if kind=="ref":
                 result["build"] = tag
@@ -113,6 +122,8 @@ def release_assets(repo: str, tag: str) -> list[dict]:
 
 def latest(kind):
     repo = SOURCES[kind]
+    if kind=="patcher":
+        return select(kind,[json.loads(_page(f"https://api.github.com/repos/{repo}/releases/tags/rolling"))])
     if kind=="ref":
         return select(kind,json.loads(_page(f"https://api.github.com/repos/{repo}/releases?per_page=5")))
     try:
@@ -233,9 +244,12 @@ def install(kind, asset, home, cache):
             ref.install(archive,cache/"reframework",asset)
             return
         folder = tmp / "bundle"
-        prepare_opti(archive, folder, cache/"opti/OptiScaler")
-        (folder / "version").write_text(asset["version"])
-        old = cache / "opti"
+        if kind=="patcher":
+            op.prepare(archive,folder,asset)
+        else:
+            prepare_opti(archive, folder, cache/"opti/OptiScaler")
+            (folder / "version").write_text(asset["version"])
+        old = cache / kind
         if old.exists():
             old.rename(tmp / "previous")
         try:

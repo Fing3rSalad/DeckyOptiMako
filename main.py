@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 import decky
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
-from multifg import maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
+from multifg import optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -20,8 +20,10 @@ def records(app=None):
     result = [g for g in steam_library.installed_games(HOME,app) if g["install_found"]]
     if app and result:
         g = result[0]
-        g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""))
+        candidates = []
+        g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""),executables=candidates)
         g["ref_mode"] = "" if g["native"] else ref.plan(g["appid"])
+        g["patcher"] = op.detect(g,candidates)
         return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
@@ -31,6 +33,9 @@ def records(app=None):
             g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
             if not g["native"]:
                 g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name)
+                candidates = []
+                compatibility.is_native(g["install_path"],executables=candidates)
+                g["patcher"] = op.detect(g,candidates)
             result.append(g)
     return {str(g["appid"]):g for g in result}
 
@@ -52,7 +57,11 @@ def versions():
         stable = ""
     if not daily.number(version):
         version = ""
-    return {"ref":ref.installed(CACHE/"reframework"), "opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
+    return {"patcher":op.active(CACHE)[0],"ref":ref.installed(CACHE/"reframework"), "opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
+
+
+def ensure_daily():
+    DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")),include_patcher=bool(op.active(CACHE)[0]))
 
 
 def state(app):
@@ -167,7 +176,7 @@ class Plugin:
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []
         items = await asyncio.to_thread(records,app or None)
-        return sorted([dict(id=i,name=g["name"],refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
+        return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self, wait:bool=False):
         if wait:
@@ -176,7 +185,7 @@ class Plugin:
             if task and not task.done():
                 await asyncio.shield(task)
         elif not JOB["busy"]:
-            DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
+            ensure_daily()
         installed = versions()
         remaining=JOB.get("until",0)-time.monotonic()
         msg=JOB["message"] if not JOB.get("until") or remaining>0 else ""
@@ -216,7 +225,7 @@ class Plugin:
     async def check_component(self, kind:str):
         if JOB["busy"] or kind not in releases.SOURCES:
             return False
-        DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
+        ensure_daily()
         return DAILY.manual(kind)
 
     async def preflight(self,app:str,current:str,opti:bool,mako:bool,hook:str):
@@ -239,7 +248,7 @@ class Plugin:
                 changed=await asyncio.to_thread(diagnostics.replacements,CACHE,data["opti"])
                 if changed:
                     check.update(repair=True,replaced=changed,note="DLL remplacée. Vérifie les fichiers avant réparation.")
-        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
+        return dict(**check,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
@@ -257,7 +266,7 @@ class Plugin:
     async def update(self, kind:str):
         if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:
             return False
-        DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
+        ensure_daily()
         if DAILY.running() or DAILY.status(versions())["actions"][kind] not in ("install","update"):
             return False
         JOB.update(busy=True,until=0,message="Téléchargement et vérification…")
@@ -311,7 +320,12 @@ class Plugin:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed)
+                first_patcher = opti and not op.active(CACHE)[0]
+                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed)
+                if first_patcher and (version:=op.active(CACHE)[0]):
+                    DAILY.latest["patcher"] = version
+                    DAILY.save()
+                return result
             except Exception as exc:
                 decky.logger.exception("Profil")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}

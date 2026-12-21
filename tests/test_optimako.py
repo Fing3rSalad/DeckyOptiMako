@@ -27,6 +27,39 @@ class OptiMakoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 releases.select(kind,items)
 
+    def test_patcher_catalogue(self):
+        from multifg import optipatcher as op
+        for exe in ("ES2-Win64-Shipping.exe","FSD-Win64-Shipping.exe","HogwartsLegacy.exe",
+                    "RDR2.exe","Witchfire-WinGDK-Shipping.exe","Remnant2-Win64-Shipping.exe"):
+            self.assertTrue(op.matches({},Path(exe)),exe)
+            self.assertFalse(op.matches({"native":True},Path(exe)))
+        for exe in ("Unknown-Win64-Shipping.exe","Game-Win64-Shipping.exe","RDR2.exe.bak","NotRDR2.exe"):
+            self.assertFalse(op.matches(dict(name="Palworld"),Path(exe)))
+        exe=Path("Palworld-Win64-Shipping.exe")
+        self.assertTrue(op.matches(dict(appid=op.PALWORLD),exe))
+        self.assertFalse(op.matches(dict(appid="45"),exe))
+        self.assertTrue(op.matches(dict(non_steam=True),exe))
+
+    def test_patcher_release(self):
+        from multifg import daily
+        a=dict(name="OptiPatcher.asi",updated_at="2026-12-14T18:15:56Z",digest="sha256:"+"a"*64,
+               browser_download_url="https://github.com/optiscaler/OptiPatcher/releases/download/rolling/OptiPatcher.asi")
+        release=dict(tag_name="rolling",assets=[a])
+        version=releases.select("patcher",[release])["version"]
+        self.assertEqual(daily.action(version,"2026-12-15 01:00:00",False),"update")
+        self.assertEqual(daily.action(version,version,False),"current")
+        for field in ("digest","updated_at","browser_download_url","name"):
+            with self.assertRaises(ValueError):
+                releases.select("patcher",[dict(release,assets=[dict(a,**{field:"bad"})])])
+
+    def test_palworld_dx12(self):
+        for base in ("","-foo","MANGOHUD=1 %command% -foo","-dx12"):
+            line=games.options(base,"1623730","mako-launch",True,True)
+            self.assertEqual(line.count("-dx12"),1)
+            self.assertEqual(games.original_options("1623730",line,dict(written=line,original=base),Path(".")),base)
+        self.assertNotIn("-dx12",games.options("-dx11","1623730",None,True,False))
+        self.assertNotIn("-dx12",games.options("","1623730","mako-launch",False,True))
+
     def test_legacy(self):
         old = games.OPTI + "/home/user/.local/bin/mako-run %command% --launcher-skip"
         self.assertEqual(games.legacy_options("292030",old),"--launcher-skip")

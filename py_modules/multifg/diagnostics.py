@@ -3,7 +3,7 @@ from pathlib import Path
 from .defaults import DEFAULT_HOOK
 from contextlib import contextmanager
 import re, shutil, tempfile, time
-from . import games, cleanup, reframework as ref, fsr4lite as amd
+from . import optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd
 
 
 def health(cache, patch):
@@ -27,6 +27,8 @@ def health(cache, patch):
         return "Dossier OptiScaler non reconnu. Vérifie son origine avant de continuer.",False
     if missing:
         return f"{missing[0]} absent. Réapplique le profil, jeu fermé.",True
+    if patch.get("patcher") and not op.enabled(folder/"OptiScaler.ini"):
+        return "Chargement OptiPatcher désactivé. Réapplique le profil, jeu fermé.",True
     return "",False
 
 
@@ -94,6 +96,8 @@ def inspect(home, cache, app, data, running):
                 hook = patch.get("hook",DEFAULT_HOOK)
                 meta = patch.get("reframework")
                 names = {"OptiScaler":hook}
+                if patch.get("patcher"):
+                    names["OptiPatcher"] = "OptiScaler/"+op.REL
                 if meta:
                     names["REFramework"] = ref.filename(meta["mode"])
                 # Include the Lite DLL in the same snapshot. Loading it does not prove which model is rendering.
@@ -106,8 +110,9 @@ def inspect(home, cache, app, data, running):
                             loaded[-1]="FSR 4 Lite · rendu FSR détecté"
                     else:
                         loaded.append("OptiScaler")
-                if meta and names["REFramework"] in seen:
-                    loaded.append("REFramework")
+                for component in ("REFramework","OptiPatcher"):
+                    if names.get(component) in seen:
+                        loaded.append(component)
                 issues.extend(label+" non détecté" for label,name in names.items() if name not in seen)
                 status.extend(label+(" chargé" if name in seen else " non détecté")
                               for label,name in names.items())

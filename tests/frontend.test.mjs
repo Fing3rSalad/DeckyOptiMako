@@ -153,3 +153,15 @@ test("A lost Decky connection restores the saved profile", async (t) => {
   await new Promise(setImmediate);
   assert.deepEqual(reports, [[connectionError, profile]]);
 });
+
+test("OptiPatcher is scoped to compatible games and prompts reapplication only when needed", () => {
+  assert.deepEqual(visibleParts(false, "", "42", "r1", true), ["opti", "mako", "patcher"]);
+  assert.deepEqual(visibleParts(false, "", undefined, "", false, "v1"), ["opti", "mako", "patcher"]);
+  assert.deepEqual(visibleParts(true, "", "42", "", true), ["mako"]);
+  const installed = { patcher: "2026-12-15 18:15:56" };
+  const saved = { ...profile, patcherVersion: installed.patcher };
+  assert.equal(profileChanged(false, profile, profile, "", installed, true), true);
+  assert.equal(profileChanged(false, saved, saved, "", installed, true), false);
+  assert.equal(profileChanged(false, saved, saved, "", { patcher: "new" }, true), true);
+  assert.equal(profileChanged(true, saved, saved, "", { patcher: "new" }, true), false);
+});

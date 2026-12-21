@@ -1,6 +1,13 @@
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
-export type Part = "opti" | "mako" | "ref";
-export type Game = { refMode?: string; id: string; name: string; native: boolean; shortcut: boolean };
+export type Part = "opti" | "mako" | "ref" | "patcher";
+export type Game = {
+  patcher?: boolean;
+  refMode?: string;
+  id: string;
+  name: string;
+  native: boolean;
+  shortcut: boolean;
+};
 export type Tuning = { cap: number; adaptive: boolean; target: number; reserve: number };
 export type Profile = {
   replaced?: Record<string, string>;
@@ -9,6 +16,7 @@ export type Profile = {
   loaded?: string[];
   issues?: string[];
   repair: boolean;
+  patcherVersion?: string;
   refVersion: string;
   unconfirmed: boolean;
   refMode: string;
@@ -47,7 +55,7 @@ export type Orphan = {
   original: string;
   written: string;
 };
-export const parts = { opti: "OptiScaler", mako: "MAKO", ref: "REFramework" };
+export const parts = { opti: "OptiScaler", mako: "MAKO", ref: "REFramework", patcher: "OptiPatcher" };
 export const { modes, hooks, riseHook, fps, reserveStep } = defaults;
 
 const labelsFor = (labels: string[]) => labels.map((label, notchIndex) => ({ label, notchIndex }));
@@ -86,7 +94,8 @@ export function profileChanged(
   baseline: LiveProfile | undefined,
   profile: LiveProfile | undefined,
   refMode: string,
-  installed?: Status["installed"]
+  installed?: Status["installed"],
+  patcher = false
 ) {
   return (
     !running &&
@@ -96,13 +105,26 @@ export function profileChanged(
       needsApply(baseline, profile, installed?.opti) ||
       (profile.opti &&
         (baseline.refMode !== refMode ||
+          !!baseline.patcherVersion !== patcher ||
+          !!(patcher && installed?.patcher && installed.patcher !== baseline.patcherVersion) ||
           !!(refMode && installed?.ref && baseline.refVersion !== installed.ref))))
   );
 }
-export function visibleParts(native: boolean, refMode: string, id?: string, installedRef?: string) {
-  return (Object.keys(parts) as Part[]).filter(
-    (k) => k === "mako" || (!native && (k === "opti" || refMode || (!id && installedRef)))
-  );
+export function visibleParts(
+  native: boolean,
+  refMode: string,
+  id?: string,
+  installedRef?: string,
+  patcher = false,
+  installedPatcher?: string
+) {
+  return (Object.keys(parts) as Part[]).filter((k) => {
+    if (k === "mako") return true;
+    if (native) return false;
+    if (k === "ref") return !!refMode || (!id && !!installedRef);
+    if (k === "patcher") return patcher || (!id && !!installedPatcher);
+    return true;
+  });
 }
 export function sections(
   profile: Profile | undefined,

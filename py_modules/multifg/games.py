@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from . import cleanup, fsr4lite as amd, reframework as ref, restore
+from . import optipatcher as op, cleanup, fsr4lite as amd, reframework as ref, restore
 from .target import Target
 from .releases import enable_dx11
 
@@ -140,6 +140,9 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
         return current
     if "%command%" not in base:
         base = ("%command% " + base).strip()
+    if opti and str(app)==op.PALWORLD and not re.search(
+            r"(?i)(?:^|\s)[\"']?-(?:dx1[12]|d3d1[12]|vulkan)[\"']?(?=\s|$)",base):
+        base = base.replace("%command%","%command% -dx12",1)
     if mako:
         prefix = f"MAKO_PROFILE=optimako-{app} "
         if config:
@@ -235,7 +238,7 @@ def support_files(bundle, patch):
     for raw in patch.get("files",[]):
         name = raw.replace("\\","/")
         expected = None
-        if name.lower().endswith(".dll"):
+        if name.lower().endswith((".dll",".asi")):
             expected = hashes.get(raw) or hashes.get(name)
             if not expected and same and cleanup.regular(bundle/"OptiScaler",name):
                 expected = amd.digest(bundle/"OptiScaler"/name)
@@ -262,6 +265,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     mode = game.get("ref_mode","") if enable else ""
     if mode=="rise" and hook!=RISE_HOOK:
         raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
+    patcher = game.get("patcher") if enable else None
     previous = old.get("hook",DEFAULT_HOOK) if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
@@ -273,8 +277,15 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     bg3 = str(game.get("appid")) == "1086940"
     if not game["install_found"] or not root.is_dir() or target._is_game_running(game):
         raise ValueError("Ferme le jeu et vérifie son dossier.")
+    if patcher:
+        candidate = Path(patcher)
+        if (not op.matches(game,candidate) or not candidate.is_file() or candidate.is_symlink()
+                or not candidate.resolve().is_relative_to(root)):
+            raise ValueError("La cible OptiPatcher a changé. Rouvre le profil.")
     if old:
         folder = Path(old["folder"]).resolve()
+        if patcher and candidate.resolve().parent!=folder:
+            raise ValueError("La cible OptiPatcher a changé de dossier. Vérifie le profil.")
         if not folder.is_relative_to(root) or not folder.is_dir():
             raise ValueError("Le jeu a changé de dossier.")
         originals = {n:_identity(folder/n) for n in old_files}
@@ -301,7 +312,11 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         previous_ref = old.get("reframework") or {}
         same_ref = (not mode and not previous_ref) or (mode and previous_ref.get("mode")==mode
                     and previous_ref.get("build")==ref.active(bundle.parent/"reframework")[0] and ref.filename(mode) in managed)
-        if (enable and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
+        previous_op = old.get("patcher","")
+        same_op = (bool(patcher)==bool(previous_op) and (not patcher or
+                   (previous_op==op.active(bundle.parent)[0] and op.REL in old["files"]
+                    and (folder/"OptiScaler.ini").is_file() and op.enabled(folder/"OptiScaler.ini"))))
+        if (enable and same_op and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all(cleanup.regular(support,n) for n in old["files"])):
@@ -392,6 +407,8 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     else:
         folder, exe = target._guess_patch_target(game)
         folder = folder.resolve()
+        if patcher and (not exe or candidate.resolve()!=exe.resolve()):
+            raise ValueError("Exécutable OptiPatcher ambigu. Vérifie la cible.")
         if not exe or not folder.is_relative_to(root):
             raise ValueError("Exécutable Windows introuvable.")
         managed = ref.check(folder,None,mode) if mode else ()
@@ -409,6 +426,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)
+            patcher_version = op.stage(bundle.parent,staged) if patcher else ""
             ref_info = None
             if mode:
                 ref_info = ref.stage(bundle.parent/"reframework",folder,staged,mode,managed)
@@ -419,6 +437,8 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
+            if patcher_version:
+                info["patcher"] = patcher_version
             info["hashes"] = {n:amd.sha256_file(staged/"OptiScaler"/n) for n in info["files"]}
             if old:
                 if "preexisting" in old:
