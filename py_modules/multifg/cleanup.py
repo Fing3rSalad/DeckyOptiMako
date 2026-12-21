@@ -5,6 +5,7 @@ import shutil
 from contextlib import contextmanager
 import tempfile
 from pathlib import Path
+from .defaults import DEFAULT_HOOK
 
 from . import fsr4lite as amd, reframework as ref
 
@@ -81,7 +82,7 @@ def plan(folder, old, hooks):
     copies = {ref.filename(info["mode"]):[info["sha"]]}
     for hook in hooks:
         copies[hook] = list(old.get("proxies",{}).get(hook,[]))
-        if hook==old.get("hook","dxgi.dll"):
+        if hook==old.get("hook",DEFAULT_HOOK):
             copies[hook].append(old["proxy"])
     for name, hashes in copies.items():
         rel = "_storage_/"+name

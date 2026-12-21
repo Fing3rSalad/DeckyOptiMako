@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from .defaults import FPS, TUNING
 import re
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ def refresh_rate():
             if line and not line[0].isspace():
                 primary = " connected primary " in line+" "
             elif match := re.search(r"\s(\d+(?:\.\d+)?)\*",line):
-                rate = min(240,max(30,round(float(match[1]))))
+                rate = min(FPS["targetMax"],max(FPS["targetMin"],round(float(match[1]))))
                 if primary:
                     return rate
                 rates.append(rate)
@@ -28,7 +29,7 @@ def refresh_rate():
             return rates[0]
     except (OSError,ValueError,subprocess.SubprocessError):
         pass
-    return 144
+    return TUNING["target"]
 
 
 MAKO = "share/mako-render/"

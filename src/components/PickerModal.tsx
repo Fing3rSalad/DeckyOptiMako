@@ -1,11 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import {
-  DialogButton,
-  DialogHeader,
-  Focusable,
-  ModalRoot,
-  type SingleDropdownOption,
-} from "@decky/ui";
+import { DialogButton, DialogHeader, Focusable, ModalRoot, type SingleDropdownOption } from "@decky/ui";
 
 // Steam hides scrollbars everywhere; a long list shows one so it's clear there are more choices below
 const LIST_CSS = `
@@ -17,22 +11,20 @@ const LIST_CSS = `
 export function PickerModal({
   title,
   options,
-  selected,
   onPick,
   onDialog,
   closeModal,
 }: {
   title: ReactNode;
   options: SingleDropdownOption[];
-  selected: unknown;
   onPick(o: SingleDropdownOption): void;
   closeModal?(): void;
-  onDialog?(open:boolean):void;
+  onDialog?(open: boolean): void;
 }) {
-  useEffect(()=>{
+  useEffect(() => {
     onDialog?.(true);
-    return ()=>onDialog?.(false);
-  },[onDialog]);
+    return () => onDialog?.(false);
+  }, [onDialog]);
   return (
     <ModalRoot onCancel={closeModal} closeModal={closeModal}>
       <DialogHeader>{title}</DialogHeader>
@@ -53,13 +45,20 @@ export function PickerModal({
         {options.map((o, i) => (
           <DialogButton
             key={i}
-            style={{ textAlign:"left", whiteSpace:"normal", overflowWrap:"anywhere", height:"auto", lineHeight:1.35, paddingBlock:12, flexShrink:0 }}
+            style={{
+              textAlign: "left",
+              whiteSpace: "normal",
+              overflowWrap: "anywhere",
+              height: "auto",
+              lineHeight: 1.35,
+              paddingBlock: 12,
+              flexShrink: 0,
+            }}
             onClick={() => {
               closeModal?.();
               onPick(o);
             }}
           >
-            {o.data === selected ? "✓ " : ""}
             {o.label}
           </DialogButton>
         ))}

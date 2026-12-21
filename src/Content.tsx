@@ -1,0 +1,175 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { showModal } from "@decky/ui";
+import { useTouchScroll } from "./touchScroll";
+import { isShortcut } from "./launchOptions";
+import { useSelectedGame } from "./hooks/useSelectedGame";
+import { useModeMenu } from "./hooks/useModeMenu";
+import { useApplyProfile } from "./hooks/useApplyProfile";
+import { usePanel } from "./state/panel";
+import {
+  components,
+  games as library,
+  loadComponents,
+  onDialog,
+  pick,
+  useFolds,
+  viewed,
+} from "./state/session";
+import { connectionError, sections, visibleParts, type Game } from "./model";
+import { maintenanceActions } from "./maintenance";
+import { PickerModal } from "./components/PickerModal";
+import { PanelStyles, Footer, SectionDivider } from "./components/Layout";
+import { ProfileHeader } from "./components/ProfileHeader";
+import { MakoSection } from "./components/MakoSection";
+import { OptiSection } from "./components/OptiSection";
+import { ComponentsSection } from "./components/ComponentsSection";
+
+export function Content() {
+  const ref = useTouchScroll<HTMLDivElement>();
+  const [record, setRecord] = useState<Game>();
+  const [listing, setListing] = useState(false);
+  const { visible, qamVisible, selected, app } = useSelectedGame(ref);
+  const openMode = useModeMenu(ref, app, qamVisible);
+  const selectedRecord = record?.id === app ? record : undefined;
+  const id = selectedRecord?.id;
+  const running = selected?.source === "running";
+  const native = selectedRecord?.native ?? !!app;
+
+  const panel = usePanel(id || "", native, running);
+  const { profile, pending, edit, say } = panel;
+  const info = useSyncExternalStore(components.subscribe, components.read);
+  const busy = pending || !info || info.busy;
+  const error = () => say(connectionError);
+  useEffect(() => {
+    if (!app) {
+      setRecord(undefined);
+      return;
+    }
+    let active = true;
+    library
+      .get(app)
+      .then((items) => {
+        if (active)
+          setRecord(
+            items[0] ?? {
+              id: app,
+              name: "Jeu Steam " + app,
+              native: isShortcut(Number(app)),
+              shortcut: false,
+            }
+          );
+      })
+      .catch(error);
+    return () => {
+      active = false;
+    };
+  }, [app]);
+  useEffect(() => {
+    if (visible) loadComponents().catch(error);
+  }, [visible]);
+  async function chooseGame() {
+    setListing(true);
+    try {
+      const games = await library.get("");
+      if (!viewed.read() || !ref.current?.isConnected) return;
+      onDialog(true);
+      showModal(
+        <PickerModal
+          onDialog={onDialog}
+          title="Choisir un jeu"
+          options={games.map((g) => ({ data: g.id, label: g.name + (g.shortcut ? " · Hors Steam" : "") }))}
+          onPick={(o) => {
+            const chosen = games.find((g) => g.id === String(o.data));
+            if (chosen) {
+              pick(chosen.id);
+            }
+          }}
+        />
+      );
+    } catch {
+      onDialog(false);
+      error();
+    } finally {
+      setListing(false);
+    }
+  }
+  const refMode = selectedRecord?.refMode || "";
+
+  const gameName = selected?.name || selectedRecord?.name;
+  const { warning, applyProfile, askReset, dirty } = useApplyProfile(
+    panel,
+    info,
+    refMode,
+    running,
+    busy,
+    gameName,
+    error
+  );
+  const missing =
+    !!info && !!profile && ((profile.opti && !info.installed.opti) || (profile.mako && !info.installed.mako));
+  const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
+  const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
+  const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
+  const available = visibleParts(native, refMode, id, info?.installed.ref);
+  const actions = maintenanceActions(panel, ref, error);
+  return (
+    <div ref={ref} data-optimako-panel="">
+      <PanelStyles />
+      <div style={{ display: "flow-root" }}>
+        <ProfileHeader
+          panel={panel}
+          selected={selected}
+          gameName={gameName}
+          listing={listing}
+          chooseGame={chooseGame}
+          dirty={dirty}
+          busy={busy}
+          missing={missing}
+          applyProfile={applyProfile}
+          warning={warning}
+          running={running}
+          native={native}
+          showMako={showMako}
+          shortcuts={shortcuts}
+        />
+        {profile && showMako && (
+          <MakoSection
+            profile={profile}
+            running={running}
+            busy={busy}
+            edit={edit}
+            advanced={advanced}
+            setAdvanced={setAdvanced}
+            openMode={openMode}
+          />
+        )}
+        {profile && showOptiSection && (
+          <OptiSection
+            profile={profile}
+            busy={busy}
+            edit={edit}
+            config={config}
+            setConfig={setConfig}
+            refMode={refMode}
+            shortcuts={shortcuts}
+            installed={info?.installed.opti}
+          />
+        )}
+        <SectionDivider afterFold={endsWithFold} />
+        <ComponentsSection
+          panel={panel}
+          info={info}
+          available={available}
+          showParts={showParts}
+          expand={expand}
+          running={running}
+          busy={busy}
+          selected={!!selected}
+          actions={actions}
+          askReset={askReset}
+        />
+      </div>
+      <Footer />
+    </div>
+  );
+}

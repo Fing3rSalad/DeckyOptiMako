@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 import decky
+from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
@@ -80,9 +81,9 @@ def save_profile(file, data, app, *, config=None, legacy=False):
         games.atomic_write(file,json.dumps(data).encode())
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll", reset=False, confirmed=None):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None):
     if reset:
-        opti,mako,factor,mode,hdr,settings,hook = False,False,2,"balanced",False,None,"dxgi.dll"
+        opti,mako,factor,mode,hdr,settings,hook = False,False,DEFAULT_FACTOR,DEFAULT_MODE,False,None,DEFAULT_HOOK
     settings = games.tuning(settings)
     games.override(hook)
     file, old = state(app)
@@ -99,7 +100,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     if mode_ref and app in ("883710","952060","418370") and "non-rt" in game.get("branch",""):
         raise ValueError("Cette version non-RT du jeu nécessite un ancien REFramework.")
     if mode_ref=="rise":
-        hook="d3d12.dll"
+        hook=RISE_HOOK
     binary = runner() if mako else None
     if mako and not binary:
         raise ValueError("Installe MAKO.")
@@ -238,10 +239,10 @@ class Plugin:
                 changed=await asyncio.to_thread(diagnostics.replacements,CACHE,data["opti"])
                 if changed:
                     check.update(repair=True,replaced=changed,note="DLL remplacée. Vérifie les fichiers avant réparation.")
-        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook","dxgi.dll"),
+        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
-                    hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
+                    hdr=data.get("hdr",False),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
 
     async def confirm_launch(self,app:str,current:str):
         async with LOCK:
@@ -305,7 +306,7 @@ class Plugin:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll",reset:bool=False,confirmed=None):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:

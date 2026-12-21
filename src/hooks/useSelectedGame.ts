@@ -1,68 +1,48 @@
-import { useEffect, useState } from "react";
-import { Router } from "@decky/ui";
+import { useEffect, useSyncExternalStore, type RefObject } from "react";
+import { useQuickAccessVisible } from "@decky/ui";
+import { dialog, viewed, picker, pick, games } from "../state/session";
+import { detectedGame, type SelectedGame } from "../steam";
 
-const LIBRARY_APP = /^\/library\/app\/(\d+)\/?$/;
-
-export type GameSource = "running" | "library" | "picked";
-
-export type SelectedGame = { appid: string; name?: string; source: GameSource } | null;
-
-// The game page open in Steam's library, read from the main window's router history.
-function steamHistory() {
-  const router = Router as unknown as {
-    WindowStore?: {
-      GamepadUIMainWindowInstance?: { m_history?: { location?: { pathname?: string }; listen?(fn:()=>void):()=>void } };
-    };
-  };
-  return router.WindowStore?.GamepadUIMainWindowInstance?.m_history;
-}
-
-function libraryAppId(): string | null {
-  const path = steamHistory()?.location?.pathname ?? "";
-  const match = LIBRARY_APP.exec(path);
-  return match ? match[1] : null;
-}
-
-/**
- * The game the panel is about: the running game first, then the game page open in the library,
- * then whatever the user picked from the list.
- */
-export function useSelectedGame(picked: string | null, visible:boolean): SelectedGame {
-  const [detected, setDetected] = useState<SelectedGame>(null);
-
+const idle = () => () => {};
+const noGame = () => null;
+export function useSelectedGame(ref: RefObject<HTMLDivElement>) {
+  const qamVisible = useQuickAccessVisible();
+  const modalOpen = useSyncExternalStore(dialog.subscribe, dialog.read);
+  const shown = qamVisible || modalOpen;
+  const opened = useSyncExternalStore(viewed.subscribe, viewed.read);
+  const visible = shown && opened;
   useEffect(() => {
-    if(!visible){
-      setDetected(null);
+    if (!shown) {
+      viewed.write(false);
+      games.clear();
       return;
     }
-    const check = () => {
-      const running = Router.MainRunningApp;
-      let next: SelectedGame = null;
-      if (running) {
-        next = { appid: String(Number(running.appid) >>> 0), name: running.display_name, source: "running" };
-      } else {
-        const appid = libraryAppId();
-        if (appid) next = { appid, source: "library" };
-      }
-      setDetected((prev) =>
-        prev?.appid === next?.appid && prev?.source === next?.source ? prev : next,
-      );
-    };
-    check();
-    const stop = steamHistory()?.listen?.(check);
-    // Steam updates MainRunningApp shortly after the game lifetime event.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const sub = SteamClient.GameSessions?.RegisterForAppLifetimeNotifications?.(()=>{
-      clearTimeout(timer);
-      timer=setTimeout(check,350);
+    if (opened || !ref.current) return;
+    const Observer = ref.current.ownerDocument.defaultView?.IntersectionObserver;
+    if (!Observer) {
+      viewed.write(true);
+      return;
+    }
+    const observer = new Observer((items) => {
+      if (items.some((i) => i.isIntersecting)) viewed.write(true);
     });
-    return () => {
-      clearTimeout(timer);
-      stop?.();
-      sub?.unregister();
-    };
-  }, [visible]);
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [shown, opened, ref]);
+  const picked = useSyncExternalStore(picker.subscribe, picker.read);
 
-  if (detected) return detected;
-  return picked ? { appid: picked, source: "picked" } : null;
+  const detected = useSyncExternalStore(
+    visible ? detectedGame.subscribe : idle,
+    visible ? detectedGame.read : noGame
+  );
+  const selected: SelectedGame = detected || (picked ? { appid: picked, source: "picked" } : null);
+  useEffect(() => {
+    if (!visible) pick(null);
+  }, [visible]);
+  useEffect(() => {
+    if (selected?.source === "running" || selected?.source === "library") pick(null);
+  }, [selected?.source]);
+  const app = visible ? selected?.appid : undefined;
+
+  return { visible, qamVisible, selected, app };
 }

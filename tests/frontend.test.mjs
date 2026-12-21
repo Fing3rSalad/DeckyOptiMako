@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sharedSource, requestCache } from "../src/state/store.ts";
+import { liveQueue } from "../src/state/liveQueue.ts";
+import {
+  sections,
+  profileChanged,
+  visibleParts,
+  timing,
+  reserves,
+  factors,
+  connectionError,
+} from "../src/model.ts";
+
+const profile = {
+  id: "42",
+  mako: true,
+  opti: true,
+  hdr: false,
+  factor: 2,
+  hook: "dxgi.dll",
+  mode: "balanced",
+  refMode: "",
+  settings: { adaptive: false, cap: 0, target: 144, reserve: 0 },
+};
+
+test("Decky and Quick Tab share one listener until both close", () => {
+  let starts = 0,
+    stops = 0,
+    emit;
+  const source = sharedSource(null, (send) => {
+    starts++;
+    emit = send;
+    return () => stops++;
+  });
+  const a = [],
+    b = [];
+  const closeA = source.subscribe(() => a.push(source.read()));
+  const closeB = source.subscribe(() => b.push(source.read()));
+  emit(42);
+  emit(42);
+  closeA();
+  assert.equal(stops, 0);
+  emit(43);
+  closeB();
+  assert.deepEqual(a, [42]);
+  assert.deepEqual(b, [42, 43]);
+  assert.equal(starts, 1);
+  assert.equal(stops, 1);
+  assert.equal(source.read(), null);
+});
+
+test("A stale failure cannot evict a newer request for the same game", async () => {
+  const requests = [];
+  const cache = requestCache(() => {
+    const req = Promise.withResolvers();
+    requests.push(req);
+    return req.promise;
+  });
+  const stale = cache.get("42");
+  assert.equal(cache.get("42"), stale);
+  cache.clear();
+  const current = cache.get("42");
+  requests[0].reject(new Error("offline"));
+  await assert.rejects(stale);
+  assert.equal(cache.get("42"), current);
+  requests[1].reject(new Error("offline"));
+  await assert.rejects(current);
+  const retry = cache.get("42");
+  requests[2].resolve(profile);
+  assert.equal(await retry, profile);
+});
+
+test("Only changes requiring a stopped game trigger Apply", () => {
+  const dirty = (patch, running = false) => profileChanged(running, profile, { ...profile, ...patch }, "");
+  for (const patch of [
+    { factor: 4 },
+    { mode: "quality" },
+    { settings: { ...profile.settings, reserve: 10 } },
+  ])
+    assert.equal(dirty(patch), false);
+  for (const patch of [{ hdr: true }, { hook: "winmm.dll" }, { mako: false }, { opti: false }]) {
+    assert.equal(dirty(patch), true);
+    assert.equal(dirty(patch, true), false);
+  }
+  assert.equal(dirty({ id: "43", mako: false }), false);
+});
+
+test("Native games, Rise and the home page expose the appropriate components", () => {
+  assert.deepEqual(visibleParts(true, "", "42", "v1"), ["mako"]);
+  assert.deepEqual(visibleParts(false, "", "42", "v1"), ["opti", "mako"]);
+  assert.deepEqual(visibleParts(false, "rise", "1446780"), ["opti", "mako", "ref"]);
+  assert.deepEqual(visibleParts(false, "", undefined, "v1"), ["opti", "mako", "ref"]);
+  assert.equal(sections(profile, false, true, false, false).showOptiSection, false);
+});
+
+test("In-game controls follow the components actually loaded", () => {
+  for (const loaded of [[], ["MAKO"]]) {
+    const result = sections({ ...profile, loaded }, true, false, false, false);
+    assert.equal(result.showMako, loaded.length > 0);
+    assert.equal(result.showOptiSection, false);
+  }
+  assert.deepEqual(
+    factors.map((f) => f.label),
+    ["1X", "2X", "3X", "4X"]
+  );
+  assert.deepEqual(
+    reserves.map((f) => f.label),
+    ["Off", "5%", "10%", "15%", "20%"]
+  );
+});
+
+test("Rapid changes are serialized and a failure restores the last successful setting", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Promise.withResolvers(),
+    calls = [],
+    reports = [];
+  const enqueue = liveQueue(
+    (id, factor) => {
+      calls.push(factor);
+      return calls.length === 1 ? first.promise : Promise.resolve({ error: "busy" });
+    },
+    profile,
+    true,
+    (...args) => reports.push(args)
+  );
+  const saved = { ...profile, factor: 3 };
+  enqueue(saved);
+  t.mock.timers.tick(timing.live);
+  enqueue(profile);
+  enqueue({ ...profile, factor: 4 });
+  t.mock.timers.tick(timing.live);
+  assert.deepEqual(calls, [3]);
+  first.resolve({ message: "ok" });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [3, 4]);
+  assert.deepEqual(reports, [["busy", saved]]);
+});
+
+test("A lost Decky connection restores the saved profile", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reports = [];
+  const enqueue = liveQueue(
+    async () => {
+      throw new Error("offline");
+    },
+    profile,
+    true,
+    (...args) => reports.push(args)
+  );
+  enqueue({ ...profile, factor: 0 });
+  t.mock.timers.tick(timing.live);
+  await new Promise(setImmediate);
+  assert.deepEqual(reports, [[connectionError, profile]]);
+});

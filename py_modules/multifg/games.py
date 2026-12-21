@@ -11,7 +11,8 @@ from . import cleanup, fsr4lite as amd, reframework as ref, restore
 from .target import Target
 from .releases import enable_dx11
 
-HOOKS = ("dxgi.dll","winmm.dll","version.dll","dbghelp.dll","d3d12.dll","wininet.dll","winhttp.dll")
+from .defaults import DEFAULT_HOOK, FPS, HOOKS, MODES, RESERVES, RISE_HOOK, TUNING
+
 SUPPORT = ("OptiScaler.ini", "OptiScaler")
 
 
@@ -25,20 +26,19 @@ def override(hook, mode=""):
 def tuning(value=None):
     if value is None:
         value = {}
-    defaults = dict(cap=0, adaptive=False, target=144, reserve=0)
+    defaults = TUNING
     if not isinstance(value,dict) or value.keys() - defaults.keys():
         raise ValueError("Options MAKO invalides.")
     opts = {**defaults,**value}
     if (any(type(opts[k]) is not type(v) for k,v in defaults.items())
-            or not 0 <= opts["cap"] <= 144 or not 30 <= opts["target"] <= 240
-            or opts["reserve"] not in (0,5,10,15,20)):
+            or not 0 <= opts["cap"] <= FPS["capMax"] or not FPS["targetMin"] <= opts["target"] <= FPS["targetMax"]
+            or opts["reserve"] not in RESERVES):
         raise ValueError("Options MAKO invalides.")
     return opts
 
 
-MODES = ("quality", "balanced", "performance", "extra-performance")
 RUN = re.compile(r"""(?:MAKO_PROFILE=(?:legion|optimako)-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
-OPTI = override("dxgi.dll")
+OPTI = override(DEFAULT_HOOK)
 
 
 def legacy_options(app, current):
@@ -60,7 +60,7 @@ def original_options(app, current, old, home):
     line = current
     patch = old.get("opti")
     if patch:
-        line = line.removeprefix(override(patch.get("hook","dxgi.dll"),
+        line = line.removeprefix(override(patch.get("hook",DEFAULT_HOOK),
                                 (patch.get("reframework") or {}).get("mode","")))
     if old.get("mako"):
         for prefix in ("legion", "optimako"):
@@ -128,7 +128,7 @@ def launcher_config(home, app, hdr):
     return target
 
 
-def options(current, app, runner, opti, mako, config=None, hook="dxgi.dll", ref_mode=""):
+def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode=""):
     base = current.strip()
     if mako and (RUN.search(base) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=",base)):
         raise ValueError("MAKO est déjà présent dans les options Steam. Vérifie la ligne avant de continuer.")
@@ -258,11 +258,11 @@ def _check_unchanged(folder, originals):
             raise ValueError(f"{name} a changé. Réessaie une fois le jeu fermé.")
 
 
-def deploy(game, bundle, old, enable, hook="dxgi.dll", *, commit=None, defaults=False):
+def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, defaults=False):
     mode = game.get("ref_mode","") if enable else ""
-    if mode=="rise" and hook!="d3d12.dll":
+    if mode=="rise" and hook!=RISE_HOOK:
         raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
-    previous = old.get("hook","dxgi.dll") if old else hook
+    previous = old.get("hook",DEFAULT_HOOK) if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
     dirs, archive, transient = [], [], {}

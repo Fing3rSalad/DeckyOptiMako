@@ -142,10 +142,6 @@ def all_shortcuts(home: Path) -> list[dict]:
     return out
 
 
-def find(home: Path, appid: str) -> dict | None:
-    return next((s for s in all_shortcuts(home) if s["appid"] == str(appid)), None)
-
-
 def _exe_names(folder: str) -> list[str]:
     try:
         with os.scandir(folder) as it:
@@ -372,43 +368,27 @@ def evolution_folder(sc: dict) -> str | None:
     return str((named or sorted(pool))[0])
 
 
-def resolve(home: Path, sc: dict) -> dict:
-    """Where a shortcut's game is: {folder (or None), source: "shortcut" | "heroic" | "lutris" | None, launcher}."""
+def resolve(home: Path, sc: dict) -> str | None:
+    """Resolve the installation directory of a Windows shortcut."""
     exe, start, launch = sc["exe"], sc["start_dir"], sc["launch"]
     found = launcher(sc)
     client = _client(exe)
-    folder, source = None, None
+    folder = None
     if exe.lower().endswith(".exe") and os.path.isfile(exe) and not client:
-        folder, source = game_root(os.path.dirname(exe)), "shortcut"
+        folder = game_root(os.path.dirname(exe))
         if is_evolution_public(folder) and not has_evolution_exe(folder):
             folder = evolution_folder(sc) or folder   # the launcher's folder; the game may be elsewhere
     elif not client and (de := evolution_folder(sc)):
-        folder, source = de, "shortcut"
+        folder = de
     elif not client and start and os.path.isdir(start) and (names := _exe_names(start)) \
             and not any(_client(n) for n in names):
-        folder, source = game_root(start), "shortcut"
+        folder = game_root(start)
     elif found == "Heroic":
         app = heroic_app(f"{exe} {launch}")
         folder = heroic_folder(home, app) if app else None
-        source = "heroic" if folder else None
     elif found == "Lutris":
         folder = lutris_folder(home, f"{exe} {launch}")
-        source = "lutris" if folder else None
-    return {"folder": os.path.normpath(folder) if folder else None, "source": source,
-            "launcher": found if source != "shortcut" else None}
-
-
-def record(home: Path, sc: dict, picked: str | None = None) -> dict:
-    """A shortcut as a game record like steam_library.installed_games gives, plus where its folder came from.
-    picked: the folder the user chose in the panel, which wins over everything found."""
-    where = resolve(home, sc)
-    folder, source = where["folder"], where["source"]
-    if picked and os.path.isdir(picked):
-        folder, source = os.path.normpath(picked), "picked"
-    return {"appid": sc["appid"], "name": sc["name"] or (Path(folder).name if folder else f"App {sc['appid']}"),
-            "install_path": folder or "", "install_found": bool(folder and os.path.isdir(folder)),
-            "non_steam": True, "folder_source": source, "launcher": where["launcher"],
-            "browse_start": prefix_drive_c(sc) or folder or str(home)}
+    return os.path.normpath(folder) if folder else None
 
 
 def picker_record(home: Path, sc: dict, tool="") -> dict:
@@ -417,9 +397,9 @@ def picker_record(home: Path, sc: dict, tool="") -> dict:
     combined = (exe + " " + sc["launch"]).casefold()
     windows = exe.lower().endswith(".exe") or bool(re.search(r"\.exe\b", combined))
     if windows or launcher(sc):
-        item = record(home, sc)
-        if item["install_found"] and (windows or not compatibility.is_native(
-                item["install_path"],tool,shortcut=True)):
-            return {**item, "native": False}
+        folder = resolve(home,sc)
+        if folder and os.path.isdir(folder) and (windows or not compatibility.is_native(folder,tool,shortcut=True)):
+            return {"appid":sc["appid"], "name":sc["name"] or Path(folder).name,
+                    "install_path":folder, "install_found":True, "non_steam":True, "native":False}
     return {"appid": sc["appid"], "name": sc["name"] or Path(exe).name or sc["appid"],
             "non_steam": True, "native": True, "install_path": "", "install_found": False}

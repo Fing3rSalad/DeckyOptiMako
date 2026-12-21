@@ -193,7 +193,3 @@ def _common_dir(steamapps: Path) -> Path:
     except OSError:
         pass
     return plain
-
-
-def is_installed(home: Path, appid: str) -> bool:
-    return any(g["appid"] == appid for g in installed_games(home, appid))

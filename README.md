@@ -74,6 +74,6 @@ Jeu fermé, ouvre **Composants**, puis sélectionne **Réinitialiser ce profil�
 
 ## Compilation
 
-Avec Node.js, pnpm et Python 3.10 ou plus récent, lance `pnpm install --frozen-lockfile`, `pnpm typecheck`, `python -m unittest discover -s tests -v`, puis `pnpm package`. Le ZIP se trouve dans out/. Sur la console, curl, 7z et Bash sont nécessaires. Aucun binaire AMD, MAKO ou OptiScaler n’est inclus.
+Avec Node.js 24, pnpm et Python 3.10 ou plus récent, lance `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, puis `pnpm package`. Le ZIP se trouve dans out/. Sur la console, curl, 7z et Bash sont nécessaires. Aucun binaire AMD, MAKO ou OptiScaler n’est inclus.
 
 Licence GPL-3.0-or-later. Les bibliothèques téléchargées restent soumises à leurs licences respectives.

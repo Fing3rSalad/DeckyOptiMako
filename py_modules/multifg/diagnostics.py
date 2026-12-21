@@ -1,5 +1,6 @@
 """One snapshot on opening a profile. No worker, timer or background scan."""
 from pathlib import Path
+from .defaults import DEFAULT_HOOK
 from contextlib import contextmanager
 import re, shutil, tempfile, time
 from . import games, cleanup, reframework as ref, fsr4lite as amd
@@ -7,7 +8,7 @@ from . import games, cleanup, reframework as ref, fsr4lite as amd
 
 def health(cache, patch):
     folder = Path(patch["folder"])
-    required = {patch.get("hook","dxgi.dll"):patch["proxy"],"OptiScaler.ini":None}
+    required = {patch.get("hook",DEFAULT_HOOK):patch["proxy"],"OptiScaler.ini":None}
     meta = patch.get("reframework")
     if meta:
         required[ref.filename(meta["mode"])] = meta["sha"]
@@ -90,7 +91,7 @@ def inspect(home, cache, app, data, running):
     if patch:
         try:
             if running:
-                hook = patch.get("hook","dxgi.dll")
+                hook = patch.get("hook",DEFAULT_HOOK)
                 meta = patch.get("reframework")
                 names = {"OptiScaler":hook}
                 if meta:
@@ -163,7 +164,7 @@ def preflight(home, app, current, data, opti, mako, hook, records):
     conflicts = set()
     if not old:
         conflicts.update((*games.SUPPORT,"OptiScaler.dll","FRAMEGEN_PATCH","amdxcffx64.dll"))
-    if not old or old.get("hook","dxgi.dll")!=hook:
+    if not old or old.get("hook",DEFAULT_HOOK)!=hook:
         conflicts.add(hook)
     names = {name.casefold() for name in conflicts}
     for path in folder.iterdir():
@@ -174,7 +175,7 @@ def preflight(home, app, current, data, opti, mako, hook, records):
 
 def replacements(cache,patch):
     folder=Path(patch["folder"])
-    required={patch.get("hook","dxgi.dll"):patch["proxy"]}
+    required={patch.get("hook",DEFAULT_HOOK):patch["proxy"]}
     required.update(games.support_files(cache/"opti",patch))
     if meta:=patch.get("reframework"):
         required[ref.filename(meta["mode"])]=meta["sha"]
@@ -222,7 +223,7 @@ def preserve_replaced(game,cache,app,patch,confirmed):
 
 
 def injector_warning(folder,old):
-    owned={old.get("hook","dxgi.dll")} if old else set()
+    owned={old.get("hook",DEFAULT_HOOK)} if old else set()
     if (old or {}).get("reframework"):
         owned.add(ref.filename(old["reframework"]["mode"]).casefold())
     candidates={"reshade.ini","reshade64.dll","reshade32.dll","reshade-shaders","dinput8.dll",

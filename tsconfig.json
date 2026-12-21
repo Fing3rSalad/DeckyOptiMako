@@ -16,6 +16,7 @@
     "strict": true,
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
+    "rewriteRelativeImportExtensions": true,
     "resolveJsonModule": true
   },
   "include": [

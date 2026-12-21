@@ -1,0 +1,11 @@
+{
+  "hooks": ["dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "d3d12.dll", "wininet.dll", "winhttp.dll"],
+  "riseHook": "d3d12.dll",
+  "modes": {"quality": "Qualité", "balanced": "Équilibré", "performance": "Performance", "extra-performance": "Performance maximale"},
+  "factor": 2,
+  "mode": "balanced",
+  "reserveStep": 5,
+  "reserveLevels": 5,
+  "fps": {"targetMin": 30, "targetMax": 240, "off": 29, "capMax": 144},
+  "tuning": {"cap": 0, "adaptive": false, "target": 144, "reserve": 0}
+}
