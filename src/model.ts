@@ -1,6 +1,7 @@
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
 export type Part = "opti" | "mako" | "ref" | "patcher";
 export type Game = {
+  unavailable?: boolean;
   removalOnly?: boolean;
   patcher?: boolean;
   refMode?: string;
@@ -9,6 +10,20 @@ export type Game = {
   native: boolean;
   shortcut: boolean;
 };
+// An empty result for a closed game means no installation and no saved Steam profile.
+// A running app can still provide live diagnostics even if its manifest is unavailable.
+export function panelGame(app: string, record: Game | undefined, running: boolean, shortcut: boolean): Game {
+  return (
+    record ?? {
+      id: app,
+      name: "Jeu Steam " + app,
+      native: shortcut,
+      shortcut,
+      unavailable: !running,
+    }
+  );
+}
+
 export type Tuning = { cap: number; adaptive: boolean; target: number; reserve: number };
 export type Profile = {
   replaced?: Record<string, string>;

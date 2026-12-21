@@ -3,7 +3,8 @@ import { showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
 import { previousVersion, forgetProfile, orphanProfiles } from "./backend";
-import { loadComponents, onDialog, pick, viewed, runComponentAction } from "./state/session";
+import { steamTitle } from "./steamTitle";
+import { games, loadComponents, onDialog, pick, viewed, runComponentAction } from "./state/session";
 import { isShortcut, readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { parts, timing, type Part, type Orphan } from "./model";
 import type { Panel } from "./state/panel";
@@ -63,7 +64,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       }
       const problem = await forgetProfile(item.id, item.token);
       if (problem) say(problem);
-      else success("Profil supprimé.");
+      else {
+        games.clear();
+        success("Profil supprimé.");
+      }
     } catch {
       error();
     } finally {
@@ -73,7 +77,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
   async function cleanupProfiles() {
     wait(true);
     try {
-      const items = await orphanProfiles();
+      const items = (await orphanProfiles()).map((item) => ({
+        ...item,
+        name: steamTitle(item.id) || item.name,
+      }));
       if (!ref.current?.isConnected || !viewed.read()) return;
       if (!items.length) return success("Aucun profil orphelin.");
       onDialog(true);

@@ -11,7 +11,7 @@ type PanelState = {
   pending: boolean;
   msg: string;
 };
-function createPanel(key: string, id: string, native: boolean, running: boolean) {
+function createPanel(key: string, id: string, running: boolean) {
   const state = store<PanelState>({ saving: false, pending: false, msg: "" });
   const patch = (changes: Partial<PanelState>) => state.write({ ...state.read(), ...changes });
   let enqueue: ReturnType<typeof liveQueue> | undefined;
@@ -66,7 +66,7 @@ function createPanel(key: string, id: string, native: boolean, running: boolean)
                 p.repair = true;
               }
             }
-            reset({ ...p, id, opti: !native && p.opti });
+            reset({ ...p, id });
           })
           .catch(() => {
             loaded = false;
@@ -107,7 +107,7 @@ export function usePanel(id: string, native: boolean, running: boolean) {
   const key = JSON.stringify([id, native, running]);
   let panel = panels.get(key);
   if (!panel) {
-    panel = createPanel(key, id, native, running);
+    panel = createPanel(key, id, running);
     panels.set(key, panel);
   }
   const state = useSyncExternalStore(panel.subscribe, panel.read);

@@ -15,6 +15,7 @@ export function useApplyProfile(
   busy: boolean,
   gameName: string | undefined,
   removalOnly: boolean,
+  native: boolean,
   error: () => void
 ) {
   const { profile, baseline, pending, saving, say, success, wait, reset } = panel;
@@ -94,7 +95,8 @@ export function useApplyProfile(
       !profile.opti &&
       !profile.mako &&
       !!(baseline?.opti || baseline?.mako || profile.unconfirmed)
-    : profileChanged(running, baseline, profile, refMode, info?.installed, patcher);
+    : !(native && profile?.opti) &&
+      profileChanged(running, baseline, profile, refMode, info?.installed, patcher);
   const [warning, warn] = useState("");
   useEffect(() => {
     warn("");

@@ -60,6 +60,7 @@ Le fichier `OptiScaler/plugins/OptiPatcher.asi` est installé et le chargement A
 | Options Steam non confirmées | Ferme le jeu, vérifie les propriétés Steam, puis rouvre le profil et réapplique-le. Une réponse Steam absente ne vaut pas une ligne vide. |
 | Fichier déjà présent ou remplacé | Identifie le propriétaire de la DLL. Déplace la copie personnelle avant de réessayer. Annule la réparation si tu souhaites conserver un mod à cet emplacement. |
 | Fichiers absents après vérification Steam | Attends la fin du téléchargement puis utilise **Réparer le profil**. Une DLL remplacée après changement de version du jeu peut être conservée dans `preserved/` après confirmation. |
+| Lanceur MAKO absent | Réinstalle MAKO puis réapplique le profil, ou désactive MAKO et applique le changement pour retirer le lanceur des options Steam. |
 | Le jeu ne démarre plus | Désactive les composants et applique le profil. Si nécessaire, restaure tes options Steam sauvegardées et vérifie les fichiers du jeu. Ne supprime pas en bloc les DLL, les scripts ou les dossiers de mods. |
 | Un composant mis à jour ne fonctionne plus | **Composants** peut proposer la version précédente du cache OptiScaler ou du moteur partagé MAKO. Restaure-la jeu fermé et réapplique les profils OptiScaler concernés. |
 | Profil illisible | Sauvegarde le fichier concerné dans un dossier privé. Restaure une copie valide et vérifie la ligne Steam avant de poursuivre. Ne crée pas de profil vierge par-dessus une installation active. |
@@ -69,6 +70,14 @@ Le fichier `OptiScaler/plugins/OptiPatcher.asi` est installé et le chargement A
 Après désinstallation d’un jeu, reconnecte d’abord toutes les bibliothèques externes. Depuis l’accueil, ouvre **Composants → Profils orphelins**. Si un jeu porte la mention **À nettoyer**, sélectionne-le ou ouvre sa fiche Steam. Désactive l’interrupteur puis choisis **Appliquer au jeu** pour retirer les fichiers gérés et rétablir les options Steam en conservant tes préférences. **Réinitialiser ce profil…** permet aussi de repartir des réglages par défaut. Si le disque contenant les fichiers OptiScaler est inaccessible ou si Steam réinstalle le jeu, le nettoyage est bloqué.
 
 Pour effacer ensuite les réglages du profil, retourne dans **Profils orphelins** et confirme sa suppression individuelle.
+
+## Désinstaller OptiMako
+
+Retirer OptiMako depuis Decky laisse les options Steam et les fichiers déployés en place. OptiScaler, OptiPatcher et REFramework se chargent depuis le dossier du jeu. Steam lance MAKO via `~/.local/bin/mako-launch` ou l’ancien `mako-run`, avec les réglages de `~/.config/mako-render/`. Ces composants peuvent donc continuer à fonctionner sans le panneau. Les commandes Decky, la détection des mises à jour et les réparations depuis le plugin deviennent indisponibles.
+
+Pour revenir à la configuration initiale, ferme les jeux, désactive les composants de chaque profil et applique les changements **avant** de retirer le plugin. Vérifie les options de lancement, y compris celles des raccourcis hors Steam. Si tu as déjà supprimé le plugin, réinstalle-le en conservant ses données et vérifie que les profils sont retrouvés. Si les profils manquent, garde une copie des lignes Steam et des mods personnels avant toute intervention manuelle.
+
+**N’efface pas le lanceur MAKO tant qu’une ligne Steam l’utilise.** Son absence peut empêcher le jeu de démarrer. MAKO est partagé avec d’autres applications. Désactiver un profil ne désinstalle pas son moteur.
 
 ## Données locales
 

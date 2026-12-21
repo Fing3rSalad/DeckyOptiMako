@@ -35,7 +35,7 @@ export function ComponentsSection({
       {showParts && (
         <>
           {available.map((k, i) => {
-            const last = i === available.length - 1 && running && !info?.message;
+            const last = i === available.length - 1 && (running || (selected && !profile)) && !info?.message;
             const bottomSeparator = last ? "none" : "standard";
             const v = info?.installed[k],
               next = info?.latest[k];
@@ -62,7 +62,7 @@ export function ComponentsSection({
                 <ButtonItem
                   layout="below"
                   bottomSeparator={bottomSeparator}
-                  disabled={busy || info?.checking}
+                  disabled={busy || saving || info?.checking}
                   label={parts[k] + " · " + (v || "Non installé")}
                   description={
                     action === "unknown"

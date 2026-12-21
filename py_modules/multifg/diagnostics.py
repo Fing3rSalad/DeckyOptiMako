@@ -2,7 +2,7 @@
 from pathlib import Path
 from .defaults import DEFAULT_HOOK
 from contextlib import contextmanager
-import re, shutil, tempfile, time
+import re, shlex, shutil, tempfile, time
 from . import optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd
 
 
@@ -87,6 +87,19 @@ def rendering(folder):
     return False
 
 
+def mako_health(home, app, written):
+    # Check only known paths, never execute or follow arbitrary arguments from Steam.
+    for name in ("mako-launch", "mako-run"):
+        binary = home/".local/bin"/name
+        if shlex.quote(str(binary))+" %command%" in written and not binary.is_file():
+            return "Lanceur MAKO absent. Réinstalle MAKO ou désactive-le avant de lancer le jeu."
+    for prefix in ("optimako", "legion"):
+        config = home/".config/mako-render"/f"{prefix}-{app}.conf"
+        if "MAKO_LAUNCH_CONFIG="+shlex.quote(str(config))+" " in written and not config.is_file():
+            return "Configuration de lancement MAKO absente. Réapplique le profil."
+    return ""
+
+
 def inspect(home, cache, app, data, running):
     patch = data.get("opti")
     note,repair = "",False
@@ -121,6 +134,11 @@ def inspect(home, cache, app, data, running):
                 note,repair = health(cache,patch)
         except (OSError,ValueError,KeyError,RuntimeError):
             note = "Installation non vérifiable. Vérifie le dossier du jeu."
+    if not running and data.get("mako"):
+        problem = mako_health(home,app,data.get("written",""))
+        if problem:
+            note = " ".join(filter(None,(note,problem)))
+            repair = True
     if running and data.get("mako"):
         session = games.live_session(home,app)
         applied = session.get("applied",{})

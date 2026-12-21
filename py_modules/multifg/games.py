@@ -47,8 +47,16 @@ def original_options(app, current, old, home):
         return current
     if current == old["written"] or current == old.get("pending_from"):
         return old["original"]
-    line = current
+    # Steam users often prepend environment variables. Only peel off a complete
+    # generated prefix copied verbatim from the saved launch command.
     patch = old.get("opti")
+    line = current
+    head = ""
+    if (patch or old.get("mako")) and "%command%" in old["written"]:
+        generated = old["written"].split("%command%",1)[0] + "%command%"
+        offset = current.find(generated)
+        if offset>0 and current[offset-1].isspace() and current.count("%command%")==1:
+            head,line = current[:offset],current[offset:]
     if patch:
         line = line.removeprefix(override(patch.get("hook",DEFAULT_HOOK),
                                 (patch.get("reframework") or {}).get("mode","")))
@@ -67,7 +75,14 @@ def original_options(app, current, old, home):
     if (patch and app==op.PALWORLD and not API_OPTION.search(old["original"])
             and "%command% -dx12" in old["written"]):
         line = re.sub(r"%command% -dx12(?=\s|$)","%command%",line,count=1)
-    return line
+    # If an edit split a generated block, do not report success and discard
+    # the only record of the wrapper still in Steam.
+    if "%command%" in line:
+        before = line.split("%command%",1)[0]
+        if ((patch and old["written"].startswith("WINEDLLOVERRIDES=") and old["written"].split()[0] in before)
+                or (old.get("mako") and (RUN.search(line) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=",before)))):
+            raise ValueError("Options Steam modifiées. Vérifie les paramètres OptiScaler ou MAKO avant le retrait.")
+    return head+line
 
 
 def atomic_write(path, data):

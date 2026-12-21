@@ -283,6 +283,52 @@ class Reliability(unittest.TestCase):
         self.assertEqual(self.apply(line,False),original)
         self.assertEqual(self.apply(line,False),original)
 
+    def test_proton_to_native_can_remove_but_not_install(self):
+        line=self.apply("-custom")
+        self.game["native"]=True
+        with self.assertRaises(ValueError):
+            self.apply(line)
+        self.assertEqual(self.apply(line,False),"-custom")
+        self.assertFalse((self.folder/"dxgi.dll").exists())
+
+    def test_proton_to_native_does_not_clean_a_moved_game(self):
+        line=self.apply()
+        self.game.update(native=True,install_path=str(self.home/"Other"))
+        with self.assertRaises(ValueError):
+            self.apply(line,False)
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+
+    def test_missing_mako_launcher_or_config_and_recovery(self):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=self.apply("--skip",False,True)
+            status=lambda:asyncio.run(main.Plugin().game("45"))
+            self.assertFalse(status()["repair"])
+            (self.conf/"optimako-45.conf").unlink()
+            self.assertTrue(status()["repair"])
+            self.assertEqual(self.apply(line,False,True),line)
+            self.assertFalse(status()["repair"])
+            self.runner.unlink()
+            self.assertIn("MAKO",status()["note"])
+            self.assertEqual(self.apply(line,False,False),"--skip")
+
+    def test_manual_prefix_and_suffix_around_both_components(self):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=self.apply("--skip",mako=True)
+        self.assertEqual(self.apply("MANGOHUD=1 "+line+" --v",False),"MANGOHUD=1 %command% --skip --v")
+
+    def test_user_replaced_launch_options_survive_removal(self):
+        self.apply()
+        custom="WINEDLLOVERRIDES=example=n %command% --custom"
+        self.assertEqual(self.apply(custom,False),custom)
+
+    def test_ambiguous_launch_edit_preserves_profile(self):
+        line=self.apply()
+        before=self.file.read_bytes()
+        with self.assertRaises(ValueError):
+            self.apply(line.replace(" SteamDeck=0"," X=1 SteamDeck=0"),False)
+        self.assertEqual(self.file.read_bytes(),before)
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+
     def test_keep_manual_changes(self):
         with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
             line=self.apply("env FLAG=1 %command% --a",mako=True)

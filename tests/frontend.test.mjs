@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { sharedSource, requestCache } from "../src/state/store.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
 import {
+  panelGame,
   sections,
   profileChanged,
   visibleParts,
@@ -11,6 +12,15 @@ import {
   factors,
   connectionError,
 } from "../src/model.ts";
+
+test("An absent Steam game offers no fresh profile, but a saved one remains removable", () => {
+  assert.equal(panelGame("42", undefined, false, false).unavailable, true);
+  assert.equal(panelGame("42", undefined, true, false).unavailable, false);
+  const old = { id: "42", removalOnly: true };
+  assert.equal(panelGame("42", old, false, false), old);
+  const installed = { id: "42", native: true };
+  assert.equal(panelGame("42", installed, false, false), installed);
+});
 
 const profile = {
   id: "42",

@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { showModal } from "@decky/ui";
 import { useTouchScroll } from "./touchScroll";
+import { steamTitle } from "./steamTitle";
 import { isShortcut } from "./launchOptions";
 import { useSelectedGame } from "./hooks/useSelectedGame";
 import { useModeMenu } from "./hooks/useModeMenu";
@@ -15,7 +16,7 @@ import {
   useFolds,
   viewed,
 } from "./state/session";
-import { connectionError, sections, visibleParts, type Game } from "./model";
+import { connectionError, panelGame, sections, visibleParts, type Game } from "./model";
 import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
 import { PanelStyles, Footer, SectionDivider } from "./components/Layout";
@@ -31,7 +32,8 @@ export function Content() {
   const { visible, qamVisible, selected, app } = useSelectedGame(ref);
   const openMode = useModeMenu(ref, app, qamVisible);
   const selectedRecord = record?.id === app ? record : undefined;
-  const id = selectedRecord?.id;
+  const unavailable = !!selectedRecord?.unavailable;
+  const id = unavailable ? undefined : selectedRecord?.id;
   const running = selected?.source === "running";
   const native = selectedRecord?.native ?? !!app;
 
@@ -49,21 +51,16 @@ export function Content() {
     library
       .get(app)
       .then((items) => {
-        if (active)
-          setRecord(
-            items[0] ?? {
-              id: app,
-              name: "Jeu Steam " + app,
-              native: isShortcut(Number(app)),
-              shortcut: false,
-            }
-          );
+        if (!active) return;
+        const game = panelGame(app, items[0], running, isShortcut(Number(app)));
+        const title = game.removalOnly ? steamTitle(app) : undefined;
+        setRecord(title ? { ...game, name: title } : game);
       })
       .catch(error);
     return () => {
       active = false;
     };
-  }, [app, info?.installed.patcher, info?.installed.ref]);
+  }, [app, running, info?.installed.patcher, info?.installed.ref]);
   useEffect(() => {
     if (visible) loadComponents().catch(error);
   }, [visible]);
@@ -107,10 +104,14 @@ export function Content() {
     busy,
     gameName,
     removalOnly,
+    native,
     error
   );
   const missing =
-    !!info && !!profile && ((profile.opti && !info.installed.opti) || (profile.mako && !info.installed.mako));
+    !removalOnly &&
+    !!info &&
+    !!profile &&
+    ((profile.opti && !info.installed.opti) || (profile.mako && !info.installed.mako));
   const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
   const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
   const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
@@ -131,7 +132,7 @@ export function Content() {
           busy={busy}
           missing={missing}
           applyProfile={applyProfile}
-          warning={warning}
+          warning={unavailable ? "Jeu non installé ou bibliothèque inaccessible." : warning}
           running={running}
           native={native}
           showMako={showMako}

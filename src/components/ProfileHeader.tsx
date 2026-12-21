@@ -142,6 +142,17 @@ export function ProfileHeader({
           />
         </Row>
       )}
+      {native && !running && !removalOnly && baseline?.opti && profile && (
+        <Row>
+          <ToggleField
+            label="Activer OptiScaler"
+            description="Version Linux détectée. Désactive OptiScaler pour retirer les fichiers Windows."
+            checked={profile.opti}
+            disabled={busy}
+            onChange={(opti) => panel.edit({ opti })}
+          />
+        </Row>
+      )}
       {issues && (
         <Row>
           <Field label={issues} />

@@ -141,9 +141,14 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         game = maintenance.removal_target(HOME,app,old)
     if game.get("native") and opti:
         raise ValueError("OptiScaler nécessite un jeu Windows compatible.")
+    if game.get("native") and old.get("opti"):
+        # A previous Proton setup may still be present after switching to Linux.
+        # Never follow a redirected path into a different installation.
+        saved = Path(old["opti"]["folder"])
+        if (not game.get("install_path") or not saved.is_dir() or saved.resolve()!=saved
+                or not saved.is_relative_to(Path(game["install_path"]).resolve())):
+            raise ValueError("Ancien dossier Windows introuvable. Vérifie le jeu avant le retrait.")
     mode_ref = game.get("ref_mode","") if opti else ""
-    if old.get("opti") and game.get("native"):
-        raise ValueError("Le dossier Windows du profil OptiScaler est introuvable. Vérifie le jeu.")
     if (opti or old.get("opti")) and not game.get("settled",True):
         raise ValueError("Attends la fin de l’installation ou de la vérification Steam.")
     if mode_ref and ref.incompatible_branch(app,game.get("branch","")):
@@ -224,7 +229,8 @@ class Plugin:
             try:
                 _,data = await asyncio.to_thread(state,app)
             except (OSError,ValueError):
-                return []
+                # Load the profile in the panel so game() can surface the actual read error.
+                return [dict(id=app,name="Jeu Steam "+app,native=False,shortcut=False,removalOnly=True)]
             if data:
                 return [dict(id=app,name=data.get("name") or "Jeu "+app,native=False,shortcut=False,removalOnly=True)]
         return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())

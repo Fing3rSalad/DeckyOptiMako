@@ -37,6 +37,8 @@ Les catalogues suivent les versions de REFramework et d’OptiPatcher. Pour mett
 
 ## Retirer les modifications
 
+Retirer le plugin de Decky laisse les intégrations actives dans les jeux. Consulte le [guide de désinstallation](GUIDE.md#désinstaller-optimako) pour les conséquences et la récupération.
+
 **Avant de désinstaller OptiMako**, ferme chaque jeu configuré, désactive les deux interrupteurs puis sélectionne **Appliquer au jeu**. Vérifie ses options de lancement dans Steam. Les fichiers gérés sont retirés et la ligne d’origine est restaurée si elle n’a pas été modifiée entre-temps. En cas de conflit, conserve les fichiers personnels et suis le [guide de récupération](GUIDE.md#récupération).
 
 Les profils, les préférences sauvegardées, le cache et le moteur partagé de MAKO peuvent rester sur le disque. La vérification des fichiers par Steam ne garantit pas la suppression des fichiers ajoutés par un mod.
