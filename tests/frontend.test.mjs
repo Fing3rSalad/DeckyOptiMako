@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sharedSource, requestCache } from "../src/state/store.ts";
-import { orphanStatus } from "../src/state/orphans.ts";
+import { listStatus } from "../src/state/listStatus.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
 import {
   panelGame,
@@ -25,7 +25,7 @@ test("An absent Steam game offers no fresh profile, but a saved one remains remo
 
 test("The orphan hint is shared, refreshed and hidden on errors or stale reads", async () => {
   const requests = [];
-  const status = orphanStatus(() => {
+  const status = listStatus(() => {
     const req = Promise.withResolvers();
     requests.push(req);
     return req.promise;
@@ -54,6 +54,26 @@ test("The orphan hint is shared, refreshed and hidden on errors or stale reads",
   assert.equal(requests.length, 5);
   requests[4].resolve([]);
   c();
+});
+
+test("Integration and orphan hints reflect independent lists after disabling games", async () => {
+  let profiles = [{ id: "42" }];
+  const active = listStatus(async () => profiles);
+  const orphans = listStatus(async () => []);
+  const a = active.subscribe(() => {});
+  const b = orphans.subscribe(() => {});
+  await Promise.resolve();
+  assert.equal(active.read(), false);
+  assert.equal(orphans.read(), true);
+  profiles = [];
+  await active.refresh();
+  assert.equal(active.read(), true);
+  profiles = [{ id: "45" }];
+  await active.refresh();
+  assert.equal(active.read(), false);
+  assert.equal(orphans.read(), true);
+  a();
+  b();
 });
 
 const profile = {

@@ -1,30 +1,36 @@
 import { useSyncExternalStore } from "react";
-import { orphans } from "../state/session";
+import { activeProfiles, orphans } from "../state/session";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
 import { labels, parts, type Status, type Part } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
 import type { Maintenance } from "../maintenance";
-function OrphanButton({
+function MaintenanceButton({
+  status,
+  label,
+  hint,
   busy,
-  message,
+  separator,
   open,
 }: {
   busy: boolean;
-  message: boolean;
+  separator: boolean;
+  status: Pick<typeof orphans, "subscribe" | "read">;
+  label: string;
+  hint: string;
   open: Maintenance["cleanupProfiles"];
 }) {
-  const empty = useSyncExternalStore(orphans.subscribe, orphans.read);
+  const empty = useSyncExternalStore(status.subscribe, status.read);
   return (
     <Row>
       <ButtonItem
         layout="below"
         disabled={busy}
-        bottomSeparator={message ? "standard" : "none"}
-        description={empty ? <span style={{ fontSize: "12px" }}>Aucun profil orphelin</span> : undefined}
+        bottomSeparator={separator ? "standard" : "none"}
+        description={empty ? <span style={{ fontSize: "12px" }}>{hint}</span> : undefined}
         onClick={() => void open()}
       >
-        Profils orphelins…
+        {label}
       </ButtonItem>
     </Row>
   );
@@ -130,14 +136,24 @@ export function ComponentsSection({
           );
         })}
       {showParts && !selected && !running && (
-        <Row>
-          <ButtonItem layout="below" disabled={busy} onClick={() => void disableAll()}>
-            Désactiver toutes les intégrations
-          </ButtonItem>
-        </Row>
+        <MaintenanceButton
+          status={activeProfiles}
+          label="Désactiver toutes les intégrations"
+          hint="Aucune intégration active"
+          busy={busy}
+          separator
+          open={disableAll}
+        />
       )}
       {showParts && !selected && (
-        <OrphanButton busy={busy} message={!!info?.message} open={cleanupProfiles} />
+        <MaintenanceButton
+          status={orphans}
+          label="Profils orphelins…"
+          hint="Aucun profil orphelin"
+          busy={busy}
+          separator={!!info?.message}
+          open={cleanupProfiles}
+        />
       )}
       {showParts && profile && !running && (
         <Row>

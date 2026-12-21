@@ -4,9 +4,10 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import { integrations, disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
+import { disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
+  activeProfiles,
   orphans,
   disabling,
   games,
@@ -78,6 +79,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       else {
         games.clear();
         success("Profil supprimé.");
+        void activeProfiles.refresh().catch(() => {});
         void orphans.refresh().catch(() => {});
       }
     } catch {
@@ -133,12 +135,12 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
     wait(true);
     say("");
     try {
-      const items = (await integrations()).map((item) => ({
+      const items = (await activeProfiles.refresh()).map((item) => ({
         ...item,
         name: steamTitle(item.id) || item.name,
       }));
       if (!ref.current?.isConnected || !viewed.read()) return;
-      if (!items.length) return success("Aucune intégration active.");
+      if (!items.length) return;
       const names = items.map((item) => item.name).join(", ");
       const preview = names.length > 155 ? names.slice(0, 152) + "…" : names;
       confirm(
@@ -171,6 +173,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
           } finally {
             wait(false);
             disabling.write(false);
+            void activeProfiles.refresh().catch(() => {});
           }
         }
       );

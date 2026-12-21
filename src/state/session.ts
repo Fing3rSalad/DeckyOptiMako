@@ -1,7 +1,7 @@
 import { useSyncExternalStore, useState, useEffect } from "react";
 import { store, requestCache } from "./store";
-import { orphanStatus } from "./orphans";
-import { orphanProfiles, library, status, checkComponent, update } from "../backend";
+import { listStatus } from "./listStatus";
+import { integrations, orphanProfiles, library, status, checkComponent, update } from "../backend";
 import { timing, type Part, type Status } from "../model";
 // One request per opening, shared by Decky and Quick Tab. No idle timers.
 export const disabling = store(false);
@@ -41,7 +41,8 @@ export async function runComponentAction(kind: Part, checkOnly: boolean) {
   await loadComponents();
   return started;
 }
-export const orphans = orphanStatus(orphanProfiles);
+export const activeProfiles = listStatus(integrations);
+export const orphans = listStatus(orphanProfiles);
 export const games = requestCache(library);
 export const picker = store<string | null>(null);
 export const pick = picker.write;

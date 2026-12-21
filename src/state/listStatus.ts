@@ -1,7 +1,7 @@
 import { sharedSource } from "./store.ts";
 
 // Only publish a confirmed empty list. A failed or outdated read says nothing.
-export function orphanStatus<T>(load: () => Promise<T[]>) {
+export function listStatus<T>(load: () => Promise<T[]>) {
   let publish: ((empty: boolean) => void) | undefined;
   let revision = 0;
   async function refresh() {
