@@ -25,7 +25,9 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
 }
 
 export type Tuning = { cap: number; adaptive: boolean; target: number; reserve: number };
+export type ExternalKind = "opti" | "mako";
 export type Profile = {
+  external?: Partial<Record<ExternalKind, boolean>>;
   replaced?: Record<string, string>;
   expected?: string;
   note: string;
@@ -64,6 +66,7 @@ export type Status = {
   latest: Partial<Record<Part, string>>;
 };
 export type Orphan = {
+  shortcutCleanup?: boolean;
   id: string;
   name: string;
   removalOnly?: boolean;

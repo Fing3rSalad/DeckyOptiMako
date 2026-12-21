@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from . import optipatcher as op, cleanup, fsr4lite as amd, reframework as ref, restore
+from . import optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore
 from .target import Target
 from .releases import enable_dx11
 
@@ -139,11 +139,11 @@ def launcher_config(home, app, hdr):
 
 def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode=""):
     base = current.strip()
-    if mako and (RUN.search(base) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=",base)):
+    if mako and (RUN.search(base) or external.detected(base,"mako")):
         raise ValueError("MAKO est déjà présent dans les options Steam. Vérifie la ligne avant de continuer.")
     if (mako or opti) and base.count("%command%") > 1:
         raise ValueError("Plusieurs commandes Steam détectées. Vérifie les options du jeu.")
-    if opti and "WINEDLLOVERRIDES=" in base:
+    if opti and ("WINEDLLOVERRIDES=" in base or external.detected(base,"opti")):
         raise ValueError("Conflit avec les options DLL existantes. Vérifie les propriétés Steam.")
     if not (opti or mako):
         return current
@@ -425,7 +425,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             raise ValueError("Exécutable Windows introuvable.")
         managed = ref.check(folder,None,mode) if mode else ()
         names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
-        if any(p.name.casefold() in names for p in folder.iterdir()):
+        if any(p.name.casefold() in names for p in folder.iterdir()) or external.inventory(folder)[0]:
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
     with tempfile.TemporaryDirectory(dir=folder,prefix=".optimako-") as work:
         work = Path(work)

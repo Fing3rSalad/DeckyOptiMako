@@ -4,7 +4,7 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import { disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
+import { cleanupShortcut, disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
   activeProfiles,
@@ -64,6 +64,14 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       const eligible = await orphans.refresh();
       if (!eligible.some((p) => p.id === item.id && p.token === item.token))
         return say("La liste a changé. Réessaie.");
+      if (item.shortcutCleanup) {
+        const problem = await cleanupShortcut(item.id, item.token);
+        if (problem) return say(problem);
+        games.clear();
+        void activeProfiles.refresh().catch(() => {});
+        void orphans.refresh().catch(() => {});
+        return success("Intégrations retirées. Profil conservé.");
+      }
       if (item.active && !isShortcut(Number(item.id))) {
         const current = await readLaunchOptions(Number(item.id));
         if (current === item.written && current !== item.original) {
@@ -103,11 +111,23 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
           title="Profils de jeux absents"
           onDialog={onDialog}
           options={items.map((item) => ({
-            label: item.name + (item.removalOnly ? " · À nettoyer" : ""),
+            label: item.name + (item.removalOnly || item.shortcutCleanup ? " · À nettoyer" : ""),
             data: item.id,
           }))}
           onPick={(o) => {
             const item = items.find((p) => p.id === o.data);
+            if (item?.shortcutCleanup) {
+              requestAnimationFrame(() =>
+                confirm(
+                  "Nettoyer ce raccourci supprimé ?",
+                  item.name +
+                    " · Retire uniquement les fichiers gérés par OptiMako. Le profil sera conservé. Aucune option Steam ne sera écrite.",
+                  "Nettoyer",
+                  () => removeOrphan(item)
+                )
+              );
+              return;
+            }
             if (item?.removalOnly) return pick(item.id);
             if (item)
               requestAnimationFrame(() =>

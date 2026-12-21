@@ -45,22 +45,23 @@ function createPanel(key: string, id: string, running: boolean) {
       const detach = state.subscribe(fn);
       if (id && !loaded) {
         loaded = true;
-        game(id, running)
-          .then(async (p) => {
+        (running ? Promise.resolve(null) : readLaunchOptions(Number(id)))
+          .then(async (line) => {
+            const p = await game(id, running, running ? null : (line ?? ""));
             if ("error" in p) {
               loaded = false;
               patch({ msg: p.error });
               return;
             }
             if (p.unconfirmed) {
-              const current = await readLaunchOptions(Number(id));
+              const current = running ? await readLaunchOptions(Number(id)) : line;
               if (current !== null && (await confirmLaunch(id, current))) p.unconfirmed = false;
               else
                 patch({
                   msg: "Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé.",
                 });
             } else if (p.expected && !p.note && !running) {
-              const current = await readLaunchOptions(Number(id));
+              const current = line;
               if (current !== null && current !== p.expected) {
                 p.note = "Options Steam modifiées. Vérifie-les avant de réappliquer le profil.";
                 p.repair = true;

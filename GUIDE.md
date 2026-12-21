@@ -8,6 +8,16 @@ Le panneau donne la priorité au jeu lancé, puis à la fiche Steam ouverte. Dep
 
 L’analyse se fait à la sélection. Elle utilise le choix de compatibilité Steam, les exécutables et les bibliothèques graphiques. Les dossiers de lanceurs multiples, les émulateurs et les raccourcis complexes peuvent rendre le résultat incertain. Vérifie la cible avant d’appliquer. Quand le profil est ouvert depuis Decky et Quick Tab, les deux vues partagent les mêmes réglages.
 
+## Installation externe
+
+Jeu fermé, OptiMako recherche les intégrations à l’ouverture du profil. Un interrupteur grisé accompagné de **Nettoyer** signale une installation externe. Utilise de préférence son gestionnaire d’origine. Pour retirer l’intégration détectée avec OptiMako, sélectionne **Nettoyer**, vérifie la ligne Steam proposée puis confirme. Si les deux composants sont externes, traite chacun séparément. La désactivation collective concerne uniquement les profils d’OptiMako.
+
+Le contrôle porte sur les emplacements habituels des exécutables, les marqueurs internes des DLL candidates, les lanceurs, les variables MAKO et les options Steam identifiables. Une DLL générique comme `dxgi.dll` ou une surcharge Wine isolée ne suffit pas à attribuer un fichier à OptiScaler. Les scripts opaques, liens, dossiers partagés et installations atypiques peuvent nécessiter une intervention depuis l’autre gestionnaire. Les fichiers inconnus restent en place et peuvent bloquer une nouvelle installation. Ne supprime pas les DLL natives du jeu.
+
+Le nettoyage conserve les fichiers retirés et la commande précédente dans `external-backups/APPID-…/` sous les données OptiMako. Pour une restauration manuelle, jeu fermé, consulte `restore.json` et recopie les fichiers de `files/` aux chemins relatifs indiqués, sans écraser un mod ou une mise à jour. Rétablis la ligne Steam seulement si elle est toujours adaptée. Garde ces copies privées. Elles peuvent contenir des options personnelles. Le moteur MAKO partagé et les réglages de l’autre gestionnaire sont conservés. Celui-ci peut réactiver son intégration.
+
+Pour un raccourci hors Steam déjà supprimé, ouvre **Composants → Profils orphelins → À nettoyer**. Le retrait vérifie le dossier et l’inventaire d’origine avant de toucher aux fichiers gérés. En cas de disque inaccessible ou de dossier partagé, vérifie les autres profils et reconnecte les supports. Le nettoyage ne recrée pas le raccourci. Il conserve le profil, que tu peux ensuite supprimer séparément.
+
 ## Régler MAKO
 
 | Commande | Effet |

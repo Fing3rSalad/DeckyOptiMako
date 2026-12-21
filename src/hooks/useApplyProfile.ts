@@ -52,7 +52,7 @@ export function useApplyProfile(
         confirmedFiles ?? null
       );
       if (r.launch === undefined) return say(r.error || "Échec de la configuration.");
-      const updated = await game(id, false);
+      const updated = await game(id, false, r.launch);
       if ("error" in updated) return say(updated.error);
       const saved = { ...updated, id, unconfirmed: true };
       reset(saved);

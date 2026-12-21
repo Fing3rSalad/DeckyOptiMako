@@ -16,6 +16,7 @@ MODULES = [
     "defaults.json",
     "defaults.py",
     "diagnostics.py",
+    "external.py",
     "fsr4lite.py",
     "games.py",
     "maintenance.py",

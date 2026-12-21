@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from . import cleanup, fsr4lite as amd, games, steam_library
+from . import cleanup, fsr4lite as amd, games, steam_library, shortcuts
 
 
 def refresh_rate():
@@ -241,6 +241,55 @@ def removal_target(home,app,data):
     return target
 
 
+def orphan_shortcut(home,settings,cache,records,app,file,data,token):
+    """No Steam command remains to edit. Only use the saved, marked game folder."""
+    patch=data.get("opti")
+    if not 2**31<=int(app)<2**32 or not patch or not token:
+        raise ValueError("Raccourci non reconnu.")
+    folder=Path(patch["folder"])
+    local=home.resolve()
+    mounted=any(p.is_mount() and p!=Path(p.anchor) for p in folder.parents)
+    if (folder.resolve()!=folder or ".." in folder.parts or folder==local
+            or not (folder.is_relative_to(local) or mounted) or folder.is_relative_to(settings.resolve())
+            or folder.is_relative_to(cache.resolve())):
+        raise ValueError("Dossier inaccessible ou déplacé. Reconnecte le disque.")
+    def verify():
+        if (app in records(app) or games.live_session(home,app) or not cleanup.regular(settings,file.name)
+                or amd.sha256_file(file)!=token):
+            raise ValueError("Raccourci rétabli, actif ou profil modifié.")
+        for g in steam_library.installed_games(home):
+            if folder.is_relative_to(Path(g["install_path"]).resolve()):
+                raise ValueError("Dossier utilisé par un jeu Steam.")
+        for sc in shortcuts.all_shortcuts(home,strict=True):
+            if str(sc["appid"])==app:
+                raise ValueError("Raccourci rétabli. Profil conservé.")
+            target=shortcuts.resolve(home,sc)
+            if target and folder.is_relative_to(Path(target).resolve()):
+                raise ValueError("Un autre raccourci utilise ce dossier.")
+        for other in settings.glob("game-*.json"):
+            if other==file or not cleanup.regular(settings,other.name):
+                continue
+            other_data=json.loads(other.read_text(encoding="utf-8"))
+            path=(other_data.get("opti") or {}).get("folder")
+            if path and Path(path).resolve()==folder:
+                raise ValueError("Un autre profil utilise ce dossier.")
+    verify()
+    def commit(_):
+        verify()
+        updated=dict(data,opti=None,mako=False,written=data["original"])
+        updated.pop("pending_from",None)
+        games.atomic_write(file,json.dumps(updated).encode())
+    if not folder.exists():
+        if not folder.is_relative_to(local) or not folder.parent.is_dir():
+            raise ValueError("Dossier inaccessible. Vérifie le disque.")
+        commit(None)
+        return
+    if not any(cleanup.regular(folder,"OptiScaler/"+marker) for marker in (".optimako-owned",".legion-owned")):
+        raise ValueError("Marqueur OptiMako absent. Aucun fichier retiré.")
+    game=dict(appid=app,install_path=str(folder),install_found=True,name=data.get("name") or app)
+    games.deploy(game,cache/"opti",patch,False,commit=commit)
+
+
 def orphans(home,settings,records):
     present=set(records())
     present.update(g["appid"] for g in steam_library.installed_games(home))
@@ -258,17 +307,18 @@ def orphans(home,settings,records):
             managed=0<int(app)<2**31 and bool(patch or data.get("mako") or "pending_from" in data)
             if games.live_session(home,app):
                 continue
-            if not managed and ("pending_from" in data or (patch and Path(patch["folder"]).exists())):
+            shortcut=bool(2**31<=int(app)<2**32 and patch)
+            if not managed and not shortcut and ("pending_from" in data or patch):
                 continue
             result.append(dict(id=app,name=data.get("name") or (Path(patch["folder"]).name if patch else "Jeu "+app),
-                               removalOnly=managed,token=amd.sha256_file(file),active=bool(patch or data.get("mako")),original=data.get("original",""),written=data.get("written","")))
+                               shortcutCleanup=shortcut,removalOnly=managed,token=amd.sha256_file(file),active=bool(patch or data.get("mako")),original=data.get("original",""),written=data.get("written","")))
         except (ValueError,KeyError,TypeError,AttributeError,OSError):
             continue
     return result
 
 
 def forget(home,settings,records,app,token):
-    if not any(not item["removalOnly"] and item["id"]==app and item["token"]==token for item in orphans(home,settings,records)):
+    if not any(not item["removalOnly"] and not item["shortcutCleanup"] and item["id"]==app and item["token"]==token for item in orphans(home,settings,records)):
         raise ValueError("Profil modifié ou jeu à nouveau présent.")
     file=settings/f"game-{app}.json"
     folder=home/".config/mako-render"

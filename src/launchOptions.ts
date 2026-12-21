@@ -55,7 +55,7 @@ export async function finishLaunch(
   id: string,
   current: string,
   launch: string,
-  confirmLaunch: (id: string, line: string) => Promise<boolean>
+  confirmLaunch?: (id: string, line: string) => Promise<boolean>
 ) {
   if (current !== launch) {
     const latest = await readLaunchOptions(Number(id));
@@ -72,7 +72,25 @@ export async function finishLaunch(
       break;
     }
   }
-  if (!confirmed || !(await confirmLaunch(id, launch)))
+  if (!confirmed || (confirmLaunch && !(await confirmLaunch(id, launch))))
     return "Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.";
   return "";
+}
+
+export async function cleanExternalLaunch(
+  id: string,
+  current: string,
+  launch: string,
+  commit: () => Promise<string>
+) {
+  if ((await readLaunchOptions(Number(id))) !== current) return "Options Steam modifiées. Réessaie.";
+  if (current === launch) return commit();
+  const failure = await finishLaunch(id, current, launch);
+  if (failure) return failure;
+  const problem = await commit();
+  if (problem && (await readLaunchOptions(Number(id))) === launch) {
+    const rollback = await finishLaunch(id, launch, current);
+    if (rollback) return rollback;
+  }
+  return problem;
 }

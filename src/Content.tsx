@@ -22,6 +22,7 @@ import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
 import { PanelStyles, Footer, SectionDivider } from "./components/Layout";
 import { ProfileHeader } from "./components/ProfileHeader";
+import { ExternalSection } from "./components/ExternalSection";
 import { MakoSection } from "./components/MakoSection";
 import { OptiSection } from "./components/OptiSection";
 import { ComponentsSection } from "./components/ComponentsSection";
@@ -140,29 +141,39 @@ export function Content() {
           showMako={showMako}
           shortcuts={shortcuts}
         />
-        {profile && !removalOnly && showMako && (
-          <MakoSection
-            profile={profile}
-            running={running}
-            busy={busy}
-            edit={edit}
-            advanced={advanced}
-            setAdvanced={setAdvanced}
-            openMode={openMode}
-          />
-        )}
-        {profile && !removalOnly && showOptiSection && (
-          <OptiSection
-            profile={profile}
-            busy={busy}
-            edit={edit}
-            config={config}
-            setConfig={setConfig}
-            refMode={refMode}
-            shortcuts={shortcuts}
-            installed={info?.installed.opti}
-          />
-        )}
+        {profile &&
+          !removalOnly &&
+          showMako &&
+          (profile.external?.mako && !running ? (
+            <ExternalSection kind="mako" panel={panel} busy={busy || (dirty && !panel.baseline?.repair)} />
+          ) : (
+            <MakoSection
+              profile={profile}
+              running={running}
+              busy={busy}
+              edit={edit}
+              advanced={advanced}
+              setAdvanced={setAdvanced}
+              openMode={openMode}
+            />
+          ))}
+        {profile &&
+          !removalOnly &&
+          showOptiSection &&
+          (profile.external?.opti && !running ? (
+            <ExternalSection kind="opti" panel={panel} busy={busy || (dirty && !panel.baseline?.repair)} />
+          ) : (
+            <OptiSection
+              profile={profile}
+              busy={busy}
+              edit={edit}
+              config={config}
+              setConfig={setConfig}
+              refMode={refMode}
+              shortcuts={shortcuts}
+              installed={info?.installed.opti}
+            />
+          ))}
         <SectionDivider afterFold={!removalOnly && endsWithFold} />
         <ComponentsSection
           panel={panel}

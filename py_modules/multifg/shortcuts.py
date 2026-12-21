@@ -105,13 +105,15 @@ def _unquote(value: str) -> str:
     return str(value or "").strip().strip('"').strip()
 
 
-def all_shortcuts(home: Path) -> list[dict]:
+def all_shortcuts(home: Path, *, strict=False) -> list[dict]:
     """Every Steam user's non-Steam shortcuts: {appid (unsigned, as text), name, exe, start_dir, launch, steam_root}."""
     out, seen_files, seen_ids = [], set(), set()
     for root in steam_library.steam_root_candidates(home):
         try:
             files = list(root.glob("userdata/*/config/shortcuts.vdf"))
         except OSError:
+            if strict:
+                raise
             continue
         for f in files:
             try:
@@ -121,7 +123,11 @@ def all_shortcuts(home: Path) -> list[dict]:
                 seen_files.add(key)
                 raw = _read_capped(f, MAX_VDF)
                 data = read_binary_vdf(raw) if raw else {}
-            except (OSError, ValueError, struct.error, IndexError):
+                if strict and (not raw or not raw.endswith(b"\x08\x08") or not isinstance(data.get("shortcuts"),dict)):
+                    raise ValueError("Liste de raccourcis incomplète.")
+            except (OSError, ValueError, struct.error, IndexError) as exc:
+                if strict:
+                    raise ValueError("Raccourcis Steam illisibles. Profil conservé.") from exc
                 continue
             if not isinstance(data.get("shortcuts"),dict):
                 continue

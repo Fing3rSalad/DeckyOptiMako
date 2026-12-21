@@ -19,6 +19,8 @@ OptiMako ajoute le panneau **Framegen et Upscaling** à [Decky Loader](https://g
 
 OptiScaler utilise une entrée de mise à l’échelle temporelle du jeu, par exemple DLSS, FSR 2/3 ou XeSS. Sa présence dans le panneau ne garantit pas qu’une entrée fonctionne. Consulte la [liste de compatibilité d’OptiScaler](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) pour les particularités de chaque titre.
 
+Si un autre gestionnaire a déjà activé OptiScaler ou MAKO, consulte le [nettoyage des installations externes](GUIDE.md#installation-externe) avant de changer de plugin.
+
 ## Installer et configurer
 
 1. Prépare Decky Loader sous Linux et vérifie que `curl`, `7z` et Bash sont disponibles. Prévois une connexion Internet pour les téléchargements et un accès en écriture au jeu. Lance le jeu une première fois sans mod, puis ferme-le.

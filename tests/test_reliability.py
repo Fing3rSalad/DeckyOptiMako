@@ -372,6 +372,158 @@ class Reliability(unittest.TestCase):
         self.assertEqual(main.disable_integration("45",line,row["token"]),{"launch":"--launcher-skip"})
         self.assertFalse(dest.exists())
 
+    def third_party(self):
+        proxy=self.folder/"winmm.dll"
+        proxy.write_bytes(b"MZ...OptiScaler.dll...OptiScaler.ini")
+        (self.folder/"OptiScaler.ini").write_bytes(b"settings")
+        folder=self.folder/"OptiScaler"
+        folder.mkdir()
+        (folder/"libxess.dll").write_bytes(b"xess")
+        return proxy
+
+    def test_external_optiscaler_selective_recovery(self):
+        proxy=self.third_party()
+        mod=self.folder/"OptiScaler"/"private.lua"
+        mod.write_bytes(b"mod")
+        native=self.folder/"amd_fidelityfx_upscaler_dx12.dll"
+        native.write_bytes(b"game")
+        line='WINEDLLOVERRIDES="winmm=n,b;other=n" SteamDeck=0 MAKO_PROFILE=abc /tmp/mako-launch -- %command% --skip'
+        check=asyncio.run(main.Plugin().game("45",False,line))
+        self.assertEqual(check["external"],{"opti":True,"mako":True})
+        with self.assertRaises(ValueError):
+            self.apply()
+        self.assertEqual(main.integration_list(),[])
+        plan=main.external_action("45",line,"opti","")
+        self.assertEqual(len(plan["files"]),3)
+        self.assertTrue(proxy.exists())
+        result=main.external_action("45",line,"opti",plan["token"])
+        self.assertEqual(result["launch"],"WINEDLLOVERRIDES=other=n MAKO_PROFILE=abc /tmp/mako-launch -- %command% --skip")
+        self.assertFalse(proxy.exists() or self.file.exists())
+        self.assertEqual(mod.read_bytes(),b"mod")
+        self.assertEqual(native.read_bytes(),b"game")
+        backup,=(self.home/"external-backups").iterdir()
+        self.assertEqual((backup/"files/OptiScaler.ini").read_bytes(),b"settings")
+        self.assertEqual(main.external.rewrite(result["launch"],"mako"),"WINEDLLOVERRIDES=other=n %command% --skip")
+
+    def test_external_layer_does_not_remove_other_layers(self):
+        line="VK_INSTANCE_LAYERS=VK_LAYER_OTHER:VK_LAYER_MAKO_FG LD_PRELOAD=/a/libmako-fg.so:/other.so %command%"
+        self.assertEqual(main.external.rewrite(line,"mako"),"VK_INSTANCE_LAYERS=VK_LAYER_OTHER LD_PRELOAD=/other.so %command%")
+        self.assertEqual(main.external.rewrite(line,"opti"),line)
+
+    def test_external_skips_another_optimako_profile(self):
+        self.third_party()
+        (self.folder/"OptiScaler/.optimako-owned").touch()
+        with self.assertRaises(ValueError):
+            main.external_action("45","","opti","")
+
+    def test_external_stale_or_running(self):
+        proxy=self.third_party()
+        plan=main.external_action("45","","opti","")
+        with patch.object(games.Target,"_is_game_running",return_value=True),self.assertRaises(ValueError):
+            main.external_action("45","","opti",plan["token"])
+        proxy.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            main.external_action("45","","opti",plan["token"])
+        self.assertEqual(proxy.read_bytes(),b"changed")
+
+    def test_external_rollback(self):
+        self.apply("",False)
+        proxy=self.third_party()
+        line="WINEDLLOVERRIDES=winmm=n,b SteamDeck=0 %command%"
+        preview=main.external_action("45",line,"opti","")
+        self.assertEqual(preview["launch"],"")
+        with self.fail_manifest(),self.assertRaises(OSError):
+            main.external_action("45",line,"opti",preview["token"])
+        self.assertTrue(proxy.exists())
+        self.assertEqual((self.folder/"OptiScaler.ini").read_bytes(),b"settings")
+
+    def test_external_mako_wrappers(self):
+        for wrapper in ['"/path with spaces/mako-launch" --','mako-run --profile game --',
+                        'MAKO_PROFILE=game /path/mako-run','MAKO_LAUNCH_CONFIG="/a b" mako-launch',
+                        'env MAKO_PROFILE=test bash "/other/mako-wrapper.sh" --']:
+            line=wrapper+' %command% --skip "personal settings"'
+            with self.assertRaises(ValueError):
+                games.options(line,"45","mako-launch",False,True)
+            self.assertEqual(main.external.rewrite(line,"mako"),'%command% --skip "personal settings"')
+        self.assertEqual(main.external.rewrite("mako-run %command%","mako"),"")
+        self.assertEqual(main.external.rewrite("MANGOHUD=1 mako-launch -- %command%","mako"),"MANGOHUD=1 %command%")
+        self.assertEqual(main.external.rewrite("optiscaler.sh %command%","opti"),"")
+        with self.assertRaises(ValueError):
+            main.external.rewrite("mako-launch --other 1 %command%","mako")
+        for value in ["%command% --title mako-run","/other/script %command%","WINEDLLOVERRIDES=dxgi=n,b %command%"]:
+            self.assertEqual(main.external.rewrite(value,"opti"),value)
+            self.assertEqual(main.external.rewrite(value,"mako"),value)
+
+    def test_foreign_mako_and_managed_opti(self):
+        original='MAKO_PROFILE=X /custom/mako-launch -- %command% --skip'
+        line=self.apply(original)
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+        with self.assertRaises(ValueError):
+            main.external_action("45",line,"opti","")
+        preview=main.external_action("45",line,"mako","")
+        result=main.external_action("45",line,"mako",preview["token"])
+        self.assertEqual(result["launch"],games.override("dxgi.dll")+"%command% --skip")
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+        self.assertEqual(self.apply(result["launch"],False),"%command% --skip")
+
+    def test_foreign_opti_and_managed_mako(self):
+        proxy=self.third_party()
+        original='WINEDLLOVERRIDES=winmm=n,b SteamDeck=0 %command% --skip'
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=self.apply(original,False,True)
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+        self.assertTrue(proxy.exists())
+        preview=main.external_action("45",line,"opti","")
+        result=main.external_action("45",line,"opti",preview["token"])
+        self.assertIn("MAKO_PROFILE=",result["launch"])
+        self.assertFalse(proxy.exists())
+        self.assertEqual(self.apply(result["launch"],False),"%command% --skip")
+
+    def test_external_renamed_proxy_or_unrelated_mod(self):
+        alt=self.folder/"custom.dll"
+        alt.write_bytes(b"MZ"+"OptiScaler.dll OptiScaler.ini".encode("utf-16le"))
+        (self.folder/"version.dll").write_bytes(b"MZ ReShade mentions OptiScaler.ini")
+        line="WINEDLLOVERRIDES=custom=n,b %command%"
+        plan=main.external_action("45",line,"opti","")
+        self.assertEqual(plan["files"],["custom.dll"])
+        self.assertEqual(plan["launch"],"")
+        self.assertFalse(main.external.is_proxy(self.folder/"version.dll"))
+
+    def test_unreadable_shortcuts_are_not_proof_of_removal(self):
+        path=self.home/".local/share/Steam/userdata/42/config/shortcuts.vdf"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"\x00shortcuts\x00")
+        with self.assertRaises(ValueError):
+            shortcuts.all_shortcuts(self.home,strict=True)
+        path.write_bytes(b"\x00shortcuts\x00\x08\x08")
+        self.assertEqual(shortcuts.all_shortcuts(self.home,strict=True),[])
+
+    def test_removed_windows_shortcut(self):
+        app="3123456789"
+        main.CACHE=self.home/"cache"
+        main.CACHE.mkdir()
+        self.bundle.rename(main.CACHE/"opti")
+        self.game.update(appid=app,non_steam=True)
+        main.records.return_value={app:self.game}
+        main.apply(app,"--skip",True,False,2,"balanced")
+        plugin=main.Plugin()
+        main.records.return_value={}
+        mod=self.folder/"private.lua"
+        mod.write_bytes(b"mine")
+        with patch.object(main.shortcuts,"all_shortcuts",return_value=[]),patch.object(steam_library,"installed_games",return_value=[]):
+            row,=asyncio.run(plugin.orphan_profiles())
+            self.assertTrue(row["shortcutCleanup"])
+            self.assertTrue(asyncio.run(plugin.forget_profile(app,row["token"])))
+            self.assertTrue(asyncio.run(plugin.cleanup_shortcut(app,"stale")))
+            main.records.return_value={app:self.game}
+            self.assertTrue(asyncio.run(plugin.cleanup_shortcut(app,row["token"])))
+            main.records.return_value={}
+            self.assertEqual(asyncio.run(plugin.cleanup_shortcut(app,row["token"])),"")
+            self.assertFalse((self.folder/"dxgi.dll").exists())
+            self.assertTrue(mod.is_file())
+            self.assertFalse(main.state(app)[1]["opti"])
+            self.assertFalse(asyncio.run(plugin.orphan_profiles())[0]["shortcutCleanup"])
+
     def test_keep_manual_changes(self):
         with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
             line=self.apply("env FLAG=1 %command% --a",mako=True)

@@ -5,7 +5,7 @@ import time
 from pathlib import Path, PureWindowsPath
 import decky
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
-from multifg import optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
+from multifg import external, optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -25,6 +25,7 @@ def records(app=None):
         if not g["native"]:
             g["ref_mode"] = ref.plan(g["appid"],cache=CACHE/"reframework")
         g["patcher"] = op.detect(g,candidates,CACHE)
+        g["_executables"] = candidates
         return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
         key = str(shortcut["appid"])
@@ -37,6 +38,7 @@ def records(app=None):
                 candidates = []
                 compatibility.is_native(g["install_path"],executables=candidates)
                 g["patcher"] = op.detect(g,candidates,CACHE)
+                g["_executables"] = candidates
             result.append(g)
     return {str(g["appid"]):g for g in result}
 
@@ -203,6 +205,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     binary = runner() if mako else None
     if mako and not binary:
         raise ValueError("Installe MAKO.")
+    if opti and not old.get("opti") and external.scan(game,current)[0]:
+        raise ValueError("OptiScaler externe détecté. Retire cette installation avant de continuer.")
     if opti and not versions()["opti"]:
         raise ValueError("Installe OptiScaler.")
     base = games.original_options(app,current,old,HOME)
@@ -242,6 +246,30 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     else:
         commit(None)
     return {"launch":launch}
+
+
+def external_action(app,current,kind,token):
+    file,data=state(app)
+    identity=games._identity(file)
+    game=records(app).get(app)
+    if not isinstance(current,str) or not game or games.live_session(HOME,app):
+        raise ValueError("Jeu absent ou encore actif.")
+    plan=external.plan(game,current,data,kind)
+    if not token:
+        return dict(token=plan["token"],launch=plan["launch"],files=list(plan["files"]))
+    if plan["token"]!=token:
+        raise ValueError("Installation modifiée depuis la confirmation.")
+    def verify():
+        if (file.is_symlink() or games._identity(file)!=identity or games.live_session(HOME,app)
+                or (game.get("install_path") and games.Target()._is_game_running(game))):
+            raise ValueError("Jeu lancé ou profil modifié. Nettoyage annulé.")
+    def commit():
+        verify()
+        if data and current!=plan["launch"]:
+            games.atomic_write(file,json.dumps(dict(data,original=plan["original"],written=plan["launch"])).encode())
+    verify()
+    external.preserve(CACHE,app,plan["folder"],plan["files"],current,commit)
+    return dict(launch=plan["launch"])
 
 
 async def perform(kind):
@@ -324,6 +352,20 @@ class Plugin:
                 decky.logger.exception("Désactivation du profil")
                 return {"error":"Retrait impossible. Consulte le journal Decky."}
 
+    async def cleanup_shortcut(self,app:str,token:str):
+        if LOCK.locked() or JOB["busy"]:
+            return "Modification en cours."
+        async with LOCK:
+            try:
+                file,data=state(app)
+                await asyncio.to_thread(maintenance.orphan_shortcut,HOME,SETTINGS,CACHE,records,app,file,data,token)
+                return ""
+            except ValueError as exc:
+                return str(exc)
+            except Exception:
+                decky.logger.exception("Raccourci supprimé")
+                return "Nettoyage impossible. Vérifie le dossier du jeu."
+
     async def orphan_profiles(self):
         return await asyncio.to_thread(maintenance.orphans,HOME,SETTINGS,records)
 
@@ -353,7 +395,19 @@ class Plugin:
         except (ValueError,OSError) as exc:
             return str(exc)
 
-    async def game(self, app:str,running:bool=False):
+    async def external_cleanup(self,app:str,current:str,kind:str,token:str):
+        if LOCK.locked() or JOB["busy"]:
+            return {"error":"Modification en cours."}
+        async with LOCK:
+            try:
+                return await asyncio.to_thread(external_action,app,current,kind,token)
+            except ValueError as exc:
+                return {"error":str(exc)}
+            except Exception:
+                decky.logger.exception("Nettoyage externe")
+                return {"error":"Nettoyage interrompu. Vérifie les fichiers et les sauvegardes."}
+
+    async def game(self, app:str,running:bool=False,current=None):
         try:
             data = state(app)[1]
         except (ValueError,OSError) as exc:
@@ -369,6 +423,11 @@ class Plugin:
                 changed=await asyncio.to_thread(diagnostics.replacements,CACHE,data["opti"])
                 if changed:
                     check.update(repair=True,replaced=changed,note="DLL remplacée. Vérifie les fichiers avant réparation.")
+        if not running and isinstance(current,str) and not (data.get("opti") and data.get("mako")):
+            try:
+                check["external"]=await asyncio.to_thread(lambda:external.inspect(records(app).get(app),current,data))
+            except (OSError,ValueError):
+                check["note"]=check.get("note") or "Intégrations externes non vérifiables."
         return dict(**check,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
