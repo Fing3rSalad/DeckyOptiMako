@@ -3,6 +3,7 @@ export type Part = "opti" | "mako" | "ref" | "patcher";
 export type Game = {
   patcher?: boolean;
   refMode?: string;
+  refSupported?: boolean;
   id: string;
   name: string;
   native: boolean;
@@ -116,12 +117,13 @@ export function visibleParts(
   id?: string,
   installedRef?: string,
   patcher = false,
-  installedPatcher?: string
+  installedPatcher?: string,
+  refSupported = false
 ) {
   return (Object.keys(parts) as Part[]).filter((k) => {
     if (k === "mako") return true;
     if (native) return false;
-    if (k === "ref") return !!refMode || (!id && !!installedRef);
+    if (k === "ref") return refSupported || !!refMode || (!id && !!installedRef);
     if (k === "patcher") return patcher || (!id && !!installedPatcher);
     return true;
   });

@@ -15,21 +15,91 @@ ARCHIVE = "0256d8a31f9a8fc6b31ee295ce12a3f348288d316084dd3a2e9c32cee3de9155"
 DLL = "02fbd5fd044106e3bd95449d753f59682976c5173ee257f5a96314a9f9bf865b"
 CONFIG = "re2_fw_config.txt"
 RISE = "1446780"
-GAMES = {
-    RISE:"monsterhunterrise.exe", "2246340":"monsterhunterwilds.exe",
-    "2054970":"dd2.exe", "601150":"devilmaycry5.exe", "3357650":"pragmata.exe",
-    "883710":"re2.exe", "952060":"re3.exe", "2050650":"re4.exe",
-    "418370":"re7.exe", "1196590":"re8.exe", "3764200":"re9.exe",
+# tests/run/games.json at BUILD. Recognition alone never authorizes deploying a DLL.
+BUNDLED = {
+    "883710": "re2.exe",
+    "952060": "re3.exe",
+    "2050650": "re4.exe",
+    "418370": "re7.exe",
+    "1196590": "re8.exe",
+    "3764200": "re9.exe",
+    "601150": "devilmaycry5.exe",
+    "1364780": "streetfighter6.exe",
+    "1446780": "monsterhunterrise.exe",
+    "2246340": "monsterhunterwilds.exe",
+    "2852190": "monster_hunter_stories_3_twisted_reflection.exe",
+    "2054970": "dd2.exe",
+    "3357650": "pragmata.exe",
+    "2510710": "kunitsugami.exe",
+    "1375400": "makaimura_gg_re.exe",
+    "2187220": "gs456.exe",
+    "3046600": "onimusha2.exe",
+    "2527390": "drdr.exe",
+    "2638890": "onimushawots.exe",
+    "3500390": "megaman_starforce_legacy_collection.exe"
 }
+AUTOMATIC = frozenset((RISE,"2246340","2054970","601150","3357650",
+                       "883710","952060","2050650","418370","1196590","3764200"))
+
+
+def validate(rows, previous=BUNDLED):
+    if not isinstance(rows,list) or not 1<=len(rows)<=1024:
+        raise ValueError("Format du catalogue REFramework invalide.")
+    games = {}
+    seen = set()
+    for row in rows:
+        app = row.get("appid") if isinstance(row,dict) else None
+        exe = row.get("exe") if isinstance(row,dict) else None
+        if (type(app) is not int or not 0<app<2**31 or not isinstance(exe,str)
+                or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_ .&'()-]{0,150}\.exe",exe,re.I)
+                or ".." in exe or exe.casefold() in {"game.exe","launcher.exe","setup.exe"}
+                or str(app) in games or exe.casefold() in seen):
+            raise ValueError("Identifiant ou exécutable REFramework invalide ou ambigu.")
+        games[str(app)] = exe.casefold()
+        seen.add(exe.casefold())
+    if (any(games.get(app)!=BUNDLED[app] for app in AUTOMATIC) or
+            any(len(games.keys() & known.keys())*10 < len(known)*9 for known in (previous,BUNDLED))):
+        raise ValueError("Catalogue REFramework incomplet ou incompatible avec les profils automatiques.")
+    return games
+
+
+def fetch_catalog(build, previous):
+    if not version(build):
+        raise ValueError("Révision REFramework invalide.")
+    commit = build.rsplit("-",1)[1]
+    url = f"https://raw.githubusercontent.com/praydog/REFramework/{commit}/tests/run/games.json"
+    try:
+        raw = subprocess.check_output(["curl","-q","-fsSL","--proto","=https","--max-filesize","524288",
+                                       "--max-time","25",url],env=amd._env(),timeout=30)
+        rows = json.loads(raw)["games"]
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as exc:
+        raise ValueError("Catalogue REFramework indisponible. Version précédente conservée.") from exc
+    return validate(rows,previous)
+
+
+def catalogue(cache):
+    if cache is not None:
+        try:
+            meta = metadata(cache)
+            if meta and (cache/(meta["build"]+".dll")).is_file():
+                return validate(meta["games"])
+        except (ValueError,KeyError,OSError):
+            pass
+    return BUNDLED
+
+
+def identify(app, exe="", cache=None):
+    games = catalogue(cache)
+    key = str(app)
+    if key not in games and exe:
+        key = next((k for k,v in games.items() if v==exe.casefold()),"")
+    if key in AUTOMATIC:
+        return ("rise" if key==RISE else "standard"),True
+    return "",key in games
 
 
 def plan(app, exe=""):
-    app = str(app)
-    if app == RISE or exe.casefold()=="monsterhunterrise.exe":
-        return "rise"
-    if app in GAMES or exe.casefold() in GAMES.values():
-        return "standard"
-    return ""
+    return identify(app,exe)[0]
 
 
 def filename(mode):
@@ -44,14 +114,45 @@ def version(build):
     return "r"+str(int(match[1])) if match else ""
 
 
-def active(cache):
+def metadata(cache):
     try:
-        meta = json.loads((cache/"current.json").read_text())
+        path = cache/"current.json"
+        if path.is_symlink() or path.stat().st_size>524288:
+            return None
+        meta = json.loads(path.read_text(encoding="utf8"))
         if version(meta["build"]) and re.fullmatch("[a-f0-9]{64}",meta["sha"]):
-            return meta["build"],meta["sha"]
+            return meta
     except (OSError,ValueError,TypeError,KeyError):
         pass
-    return BUILD,DLL
+    return None
+
+
+def active(cache):
+    meta = metadata(cache)
+    return (meta["build"],meta["sha"]) if meta else (BUILD,DLL)
+
+
+def write_metadata(path,build,sha,games):
+    rows = [dict(appid=int(app),exe=exe) for app,exe in games.items()]
+    path.write_text(json.dumps(dict(build=build,sha=sha,games=rows)),encoding="utf8")
+
+
+def bootstrap(cache):
+    # The legacy pinned download had no manifest. Migrate it locally once.
+    dest = cache/"current.json"
+    dll = cache/(BUILD+".dll")
+    if cache.is_symlink() or dest.is_symlink() or not dll.is_file() or dll.is_symlink():
+        return
+    if dest.exists():
+        meta = metadata(cache)
+        if not meta or meta["build"]!=BUILD or "games" in meta or meta["sha"]!=DLL:
+            return
+    if amd.sha256_file(dll)!=DLL:
+        return
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        path = Path(tmp)/"current.json"
+        write_metadata(path,BUILD,DLL,BUNDLED)
+        path.replace(dest)
 
 
 def installed(cache):
@@ -60,7 +161,7 @@ def installed(cache):
     return version(build) if dll.is_file() and not dll.is_symlink() and dll.stat().st_size>=1_000_000 else ""
 
 
-def install(archive, cache, asset):
+def install(archive, cache, asset, *, pinned=False):
     build = asset["build"]
     if not version(build) or version(build)!=asset["version"] or amd.sha256_file(archive)!=asset["sha"]:
         raise ValueError("Archive REFramework invalide.")
@@ -81,11 +182,24 @@ def install(archive, cache, asset):
         sha = amd.sha256_file(out)
         if build==BUILD and sha!=DLL:
             raise ValueError("Empreinte REFramework incorrecte.")
+        games = BUNDLED if pinned and build==BUILD else fetch_catalog(build,catalogue(cache))
         meta = Path(tmp)/"current.json"
-        meta.write_text(json.dumps(dict(build=build,sha=sha)))
-        previous,_ = active(cache)
-        out.replace(cache/(build+".dll"))
-        meta.replace(cache/"current.json")
+        write_metadata(meta,build,sha,games)
+        previous,old_sha = active(cache)
+        dest = cache/(build+".dll")
+        if (dest.is_symlink() or (dest.exists() and amd.sha256_file(dest)!=sha)
+                or (previous==build and sha!=old_sha)):
+            raise ValueError("Conflit de version REFramework. Installation annulée.")
+        # DLLs are immutable per build. One atomic manifest change publishes both.
+        created = not dest.exists()
+        if created:
+            out.replace(dest)
+        try:
+            meta.replace(cache/"current.json")
+        except OSError:
+            if created:
+                dest.unlink(missing_ok=True)
+            raise
         if previous!=build:
             try:
                 (cache/(previous+".dll")).unlink(missing_ok=True)
@@ -106,17 +220,7 @@ def download(cache):
             archive = Path(tmp)/"REFramework.zip"
             subprocess.run(["curl","-q","-fsSL","--proto","=https","--max-filesize","33554432",
                             "--max-time","60","-o",str(archive),URL],check=True,env=amd._env(),timeout=65)
-            if amd.sha256_file(archive)!=ARCHIVE:
-                raise ValueError("Empreinte de l’archive REFramework incorrecte.")
-            out = Path(tmp)/"dinput8.dll"
-            with zipfile.ZipFile(archive) as z:
-                if z.getinfo("dinput8.dll").file_size != 22507008:
-                    raise ValueError("Version de REFramework inattendue.")
-                with z.open("dinput8.dll") as src, out.open("wb") as dst:
-                    shutil.copyfileobj(src,dst)
-            if amd.sha256_file(out)!=DLL:
-                raise ValueError("Empreinte de REFramework incorrecte.")
-            out.replace(dll)
+            install(archive,cache,dict(build=BUILD,version=version(BUILD),sha=ARCHIVE),pinned=True)
     except (OSError,subprocess.SubprocessError,zipfile.BadZipFile,KeyError) as exc:
         raise ValueError("Téléchargement de REFramework impossible. Réessaie avec une connexion Internet.") from exc
     return dll

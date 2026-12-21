@@ -63,7 +63,7 @@ export function Content() {
     return () => {
       active = false;
     };
-  }, [app, info?.installed.patcher]);
+  }, [app, info?.installed.patcher, info?.installed.ref]);
   useEffect(() => {
     if (visible) loadComponents().catch(error);
   }, [visible]);
@@ -112,7 +112,15 @@ export function Content() {
   const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
   const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
   const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
-  const available = visibleParts(native, refMode, id, info?.installed.ref, patcher, info?.installed.patcher);
+  const available = visibleParts(
+    native,
+    refMode,
+    id,
+    info?.installed.ref,
+    patcher,
+    info?.installed.patcher,
+    selectedRecord?.refSupported
+  );
   const actions = maintenanceActions(panel, ref, error);
   return (
     <div ref={ref} data-optimako-panel="">
@@ -162,6 +170,7 @@ export function Content() {
           panel={panel}
           info={info}
           available={available}
+          optionalRef={!!selectedRecord?.refSupported && !refMode}
           showParts={showParts}
           expand={expand}
           running={running}

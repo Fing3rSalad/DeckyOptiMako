@@ -22,7 +22,8 @@ def records(app=None):
         g = result[0]
         candidates = []
         g["native"] = compatibility.is_native(g["install_path"],tools.get(g["appid"],""),executables=candidates)
-        g["ref_mode"] = "" if g["native"] else ref.plan(g["appid"])
+        if not g["native"]:
+            g["ref_mode"],g["ref_supported"] = ref.identify(g["appid"],cache=CACHE/"reframework")
         g["patcher"] = op.detect(g,candidates,CACHE)
         return {app:g}
     for shortcut in shortcuts.all_shortcuts(HOME):
@@ -32,7 +33,7 @@ def records(app=None):
         elif key == app:
             g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
             if not g["native"]:
-                g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name)
+                g["ref_mode"],g["ref_supported"] = ref.identify(key,Path(shortcut["exe"]).name,CACHE/"reframework")
                 candidates = []
                 compatibility.is_native(g["install_path"],executables=candidates)
                 g["patcher"] = op.detect(g,candidates,CACHE)
@@ -176,7 +177,7 @@ class Plugin:
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []
         items = await asyncio.to_thread(records,app or None)
-        return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
+        return sorted([dict(id=i,name=g["name"],patcher=bool(g.get("patcher")),refSupported=g.get("ref_supported",False),refMode=g.get("ref_mode",""),native=g.get("native",False),shortcut=g.get("non_steam",False)) for i,g in items.items()], key=lambda g:g["name"].casefold())
 
     async def status(self, wait:bool=False):
         if wait:
@@ -331,6 +332,10 @@ class Plugin:
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}
 
     async def _main(self):
+        try:
+            await asyncio.to_thread(ref.bootstrap,CACHE/"reframework")
+        except (OSError,ValueError):
+            decky.logger.exception("Initialisation du catalogue REFramework")
         try:
             await asyncio.to_thread(op.bootstrap,CACHE)
         except (OSError,ValueError):
