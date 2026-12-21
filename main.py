@@ -1,9 +1,10 @@
 import asyncio
 import json
 import re
+import time
 from pathlib import Path
 import decky
-from multifg import diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
+from multifg import maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
 HOME = Path(decky.DECKY_USER_HOME)
 CACHE = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
@@ -79,7 +80,7 @@ def save_profile(file, data, app, *, config=None, legacy=False):
         games.atomic_write(file,json.dumps(data).encode())
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll", reset=False):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook="dxgi.dll", reset=False, confirmed=None):
     if reset:
         opti,mako,factor,mode,hdr,settings,hook = False,False,2,"balanced",False,None,"dxgi.dll"
     settings = games.tuning(settings)
@@ -119,7 +120,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
 
     def commit(patch):
         # Keep the previous game files until both MAKO and the manifest are durable.
-        data = dict(opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
+        data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
                     hook=hook,original=base,written=launch)
         if reset:
             backups = games.cleanup.archives(CACHE,app)
@@ -132,7 +133,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         save_profile(file,data,app,config=config)
 
     if opti or old.get("opti"):
-        games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
+        with diagnostics.preserve_replaced(game,CACHE,app,old.get("opti"),confirmed if opti else None):
+            games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
     return {"launch":launch}
@@ -146,12 +148,12 @@ async def perform(kind):
             DAILY.latest[kind] = asset["version"]
             DAILY.save()
             if daily.action(versions()[kind],asset["version"],False) not in ("install","update"):
-                JOB["message"] = "Aucune mise à jour nécessaire."
+                JOB.update(message="Aucune mise à jour nécessaire.",until=time.monotonic()+4)
                 return
-            await asyncio.to_thread(releases.install,kind,asset,HOME,CACHE)
+            await asyncio.to_thread(maintenance.install,kind,asset,HOME,CACHE,versions()[kind],releases.install)
             if versions()[kind] != asset["version"]:
                 raise ValueError("Installation à vérifier.")
-            JOB["message"] = "Installation terminée."
+            JOB.update(message="Installation terminée.",until=time.monotonic()+4)
         except Exception as exc:
             decky.logger.exception(kind)
             JOB["message"] = str(exc) if isinstance(exc,ValueError) else "Échec de l’installation. Consulte le journal Decky."
@@ -175,7 +177,37 @@ class Plugin:
         elif not JOB["busy"]:
             DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
         installed = versions()
-        return dict(**JOB, installed=installed, **DAILY.status(installed))
+        remaining=JOB.get("until",0)-time.monotonic()
+        msg=JOB["message"] if not JOB.get("until") or remaining>0 else ""
+        return dict(busy=JOB["busy"],message=msg,expires=max(0,int(remaining*1000)),
+                    previous={k:maintenance.previous(CACHE,k) for k in ("opti","mako")},
+                    installed=installed, **DAILY.status(installed))
+
+    async def previous_version(self,kind:str,version:str):
+        if LOCK.locked() or JOB["busy"] or kind not in ("opti","mako"):
+            return "Action indisponible."
+        async with LOCK:
+            try:
+                await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version)
+                if versions()[kind]!=version:
+                    return "Vérifie la version restaurée."
+                JOB.update(message="",until=0)
+                return ""
+            except (OSError,ValueError,KeyError) as exc:
+                return str(exc) if isinstance(exc,ValueError) else "Restauration impossible."
+
+    async def orphan_profiles(self):
+        return await asyncio.to_thread(maintenance.orphans,HOME,SETTINGS,records)
+
+    async def forget_profile(self,app:str,token:str):
+        if LOCK.locked() or JOB["busy"]:
+            return "Action indisponible."
+        async with LOCK:
+            try:
+                await asyncio.to_thread(maintenance.forget,HOME,SETTINGS,records,app,token)
+                return ""
+            except (OSError,ValueError) as exc:
+                return str(exc) if isinstance(exc,ValueError) else "Nettoyage impossible."
 
     async def claim_updates(self):
         return {} if JOB["busy"] else DAILY.claim(versions())
@@ -197,7 +229,16 @@ class Plugin:
         data = state(app)[1]
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
-        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=games.tuning(data.get("settings")),hook=data.get("hook","dxgi.dll"),
+        settings=games.tuning(data.get("settings"))
+        if not data and not running:
+            settings["target"]=await asyncio.to_thread(maintenance.refresh_rate)
+        if not running and data.get("opti") and check["note"] and not check["repair"]:
+            game=(await asyncio.to_thread(records,app)).get(app,{})
+            if game.get("settled",True) and game.get("build") and data.get("build")!=game["build"]:
+                changed=await asyncio.to_thread(diagnostics.replacements,CACHE,data["opti"])
+                if changed:
+                    check.update(repair=True,replaced=changed,note="DLL remplacée. Vérifie les fichiers avant réparation.")
+        return dict(**check,refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook","dxgi.dll"),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",2),mode=data.get("mode","balanced"))
@@ -218,7 +259,7 @@ class Plugin:
         DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")))
         if DAILY.running() or DAILY.status(versions())["actions"][kind] not in ("install","update"):
             return False
-        JOB.update(busy=True,message="Téléchargement et vérification…")
+        JOB.update(busy=True,until=0,message="Téléchargement et vérification…")
         self.job = asyncio.create_task(perform(kind))
         return True
 
@@ -264,12 +305,12 @@ class Plugin:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll",reset:bool=False):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str="dxgi.dll",reset:bool=False,confirmed=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset)
+                return await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed)
             except Exception as exc:
                 decky.logger.exception("Profil")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}

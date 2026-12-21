@@ -101,3 +101,13 @@ class DailyTests(unittest.IsolatedAsyncioTestCase):
             d.ensure(include_ref=True)
             self.assertEqual(d.claim({"ref":"r1480"}),{})
             self.assertEqual(api.call_count,3)
+
+    async def test_no_repeat_when_release_list_goes_backwards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d=daily.Daily(Path(tmp)/"daily.json")
+            d.latest["mako"]="5.11.0"
+            installed={"mako":"5.9.0"}
+            self.assertTrue(d.claim(installed))
+            for version in ("5.10.0","5.11.0"):
+                d.latest["mako"]=version
+                self.assertEqual(d.claim(installed),{})

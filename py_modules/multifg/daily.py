@@ -95,7 +95,7 @@ class Daily:
         checking = self.running()
         actions = {k:action(v,self.latest.get(k),checking and k in self.keys) for k,v in installed.items()}
         alerts = {k:self.latest[k] for k,a in actions.items()
-                  if a == "update" and number(self.latest[k]) != number(self.notified.get(k))}
+                  if a == "update" and number(self.latest[k]) > (number(self.notified.get(k)) or ())}
         return dict(latest=self.latest.copy(), checking=checking, checked=self.stamp,
                     actions=actions, alerts=alerts)
 

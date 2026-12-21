@@ -1,5 +1,7 @@
 """One snapshot on opening a profile. No worker, timer or background scan."""
 from pathlib import Path
+from contextlib import contextmanager
+import re, shutil, tempfile, time
 from . import games, cleanup, reframework as ref, fsr4lite as amd
 
 
@@ -54,6 +56,33 @@ def mapped(folder, names, proc=Path("/proc")):
     return found
 
 
+
+def rendering(folder):
+    # Only use a recent, bounded sample. A loaded DLL or an init line is insufficient.
+    for name in ("OptiScaler.log","OptiScaler/OptiScaler.log"):
+        try:
+            if not cleanup.regular(folder,name):
+                continue
+            path=folder/name
+            st=path.stat()
+            if not 0<=time.time()-st.st_mtime<=15:
+                continue
+            with path.open("rb") as stream:
+                stream.seek(max(0,st.st_size-131072))
+                tail=stream.read(131072)
+            frames=0
+            for line in tail.splitlines():
+                if re.search(rb"FSR31Feature(?:Dx12|Dx11on12|VkOn12)::Evaluate Dispatch!!",line):
+                    frames+=1
+                elif re.search(rb"(?i)(?:dispatch.*(?:error|failed)|switching (?:to|upscaler)|(?:XeSS|DLSS)\w*::Evaluate)",line):
+                    frames=0
+            if frames>=2:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def inspect(home, cache, app, data, running):
     patch = data.get("opti")
     note,repair = "",False
@@ -70,7 +99,12 @@ def inspect(home, cache, app, data, running):
                 lite = "OptiScaler/"+amd.UPSCALER
                 seen = mapped(Path(patch["folder"]),[*names.values(),lite])
                 if hook in seen:
-                    loaded.append("FSR 4 Lite" if lite in seen else "OptiScaler")
+                    if lite in seen:
+                        loaded.append("FSR 4 Lite chargé")
+                        if rendering(Path(patch["folder"])):
+                            loaded[-1]="FSR 4 Lite · rendu FSR détecté"
+                    else:
+                        loaded.append("OptiScaler")
                 if meta and names["REFramework"] in seen:
                     loaded.append("REFramework")
                 issues.extend(label+" non détecté" for label,name in names.items() if name not in seen)
@@ -135,4 +169,66 @@ def preflight(home, app, current, data, opti, mako, hook, records):
     for path in folder.iterdir():
         if path.name.casefold() in names:
             return f"{path.name} existe déjà. Vérifie le hook et les mods installés."
+    return injector_warning(folder,old)
+
+
+def replacements(cache,patch):
+    folder=Path(patch["folder"])
+    required={patch.get("hook","dxgi.dll"):patch["proxy"]}
+    required.update(games.support_files(cache/"opti",patch))
+    if meta:=patch.get("reframework"):
+        required[ref.filename(meta["mode"])]=meta["sha"]
+    return {name:amd.digest(folder/name) for name,expected in required.items()
+            if expected and cleanup.regular(folder,name) and amd.digest(folder/name)!=expected}
+
+
+@contextmanager
+def preserve_replaced(game,cache,app,patch,confirmed):
+    if not confirmed:
+        yield
+        return
+    folder=Path(patch["folder"]).resolve()
+    if (not folder.is_relative_to(Path(game["install_path"]).resolve()) or
+            not game.get("settled",True) or games.Target()._is_game_running(game)
+            or replacements(cache,patch)!=confirmed):
+        raise ValueError("Le dossier a changé. Rouvre le profil avant la réparation.")
+    dest=cache/"preserved"
+    if dest.is_symlink():
+        raise ValueError("Dossier de conservation inattendu.")
+    dest.mkdir(exist_ok=True)
+    backup=Path(tempfile.mkdtemp(dir=dest,prefix=app+"-"))
+    with tempfile.TemporaryDirectory(dir=folder,prefix=".optimako-repair-") as tmp:
+        moved=[]
+        try:
+            for name,sha in confirmed.items():
+                target=backup/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(folder/name,target)
+                if amd.sha256_file(target)!=sha:
+                    raise ValueError("Copie de sécurité incorrecte.")
+            for name,sha in confirmed.items():
+                if not cleanup.regular(folder,name) or amd.digest(folder/name)!=sha:
+                    raise ValueError("Fichier modifié pendant la réparation.")
+                target=Path(tmp)/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                (folder/name).rename(target)
+                moved.append(name)
+            yield
+        except Exception:
+            for name in moved:
+                if not (folder/name).exists() and cleanup.safe(folder,name):
+                    (Path(tmp)/name).rename(folder/name)
+            raise
+
+
+def injector_warning(folder,old):
+    owned={old.get("hook","dxgi.dll")} if old else set()
+    if (old or {}).get("reframework"):
+        owned.add(ref.filename(old["reframework"]["mode"]).casefold())
+    candidates={"reshade.ini","reshade64.dll","reshade32.dll","reshade-shaders","dinput8.dll",
+                "dxgi.dll","d3d11.dll","d3d9.dll","winmm.dll","version.dll","winhttp.dll",
+                "dbghelp.dll","wininet.dll","specialk64.dll","dxwrapper.dll","d3d12.dll"}
+    found=sorted(p.name for p in folder.iterdir() if p.name.casefold() in candidates-owned)
+    if found:
+        return "Conflit possible avec "+", ".join(found[:3])+". Vérifie le hook et tes mods."
     return ""

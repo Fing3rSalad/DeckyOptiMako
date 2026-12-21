@@ -12,9 +12,13 @@ type Part = "opti" | "mako" | "ref";
 type Game = { refMode?:string; id:string; name:string; native:boolean; shortcut:boolean };
 const PICKED="legion-framegen:selected";
 type Tuning = { cap:number; adaptive:boolean; target:number; reserve:number };
-type Profile = { expected?:string; note:string; loaded?:string[]; issues?:string[]; repair:boolean; refVersion:string; unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
+type Profile = { replaced?:Record<string,string>; expected?:string; note:string; loaded?:string[]; issues?:string[]; repair:boolean; refVersion:string; unconfirmed:boolean; refMode:string; hook:string; settings:Tuning; opti:boolean; mako:boolean; hdr:boolean; factor:number; mode:string; version:string };
 const labels = {install:"Installer",checking:"Vérification…",unknown:"Version indisponible",current:"À jour",update:"Mettre à jour"};
-type Status = { actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
+type Status = { previous:Partial<Record<Part,string>>; expires:number; actions:Record<Part,keyof typeof labels>; checking:boolean; alerts:Partial<Record<Part,string>>; busy:boolean; message:string; installed:Record<Part,string>; latest:Partial<Record<Part,string>> };
+type Orphan={id:string;name:string;token:string;active:boolean;original:string;written:string};
+const previousVersion=callable<[Part,string],string>("previous_version");
+const orphanProfiles=callable<[],Orphan[]>("orphan_profiles");
+const forgetProfile=callable<[string,string],string>("forget_profile");
 const library = callable<[string],Game[]>("library");
 const readStatus = callable<[boolean],Status>("status");
 const checkComponent = callable<[Part],boolean>("check_component");
@@ -35,7 +39,7 @@ const game = callable<[string,boolean],Profile>("game");
 const preflight = callable<[string,string,boolean,boolean,string],string>("preflight");
 const liveMako = callable<[string,number,string,Tuning,boolean],{error?:string;message?:string}>("live_mako");
 const confirmLaunch = callable<[string,string],boolean>("confirm_launch");
-const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string,boolean],{launch?:string;error?:string}>("configure");
+const configure = callable<[string,string,boolean,boolean,number,string,boolean,Tuning,string,boolean,Record<string,string>|null],{launch?:string;error?:string}>("configure");
 const parts = {opti:"OptiScaler",mako:"MAKO",ref:"REFramework"};
 const modes = {quality:"Qualité",balanced:"Équilibré",performance:"Performance","extra-performance":"Performance maximale"};
 
@@ -101,12 +105,20 @@ function store<T>(initial:T){
 // One request per opening, shared by Decky and Quick Tab. No idle timers.
 const viewed=store(false);
 const components=store<Status|undefined>(undefined);
+let messageTimer:ReturnType<typeof setTimeout>|undefined;
+function publishStatus(value:Status){
+  clearTimeout(messageTimer);
+  components.write(value);
+  if(value.expires>0) messageTimer=setTimeout(()=>{
+    if(components.read()===value) components.write({...value,message:"",expires:0});
+  },value.expires);
+}
 let reading:Promise<void>|undefined;
 function loadComponents(){
   if(!reading) reading=(async()=>{
     const initial=await status();
-    components.write(initial);
-    if(initial.busy || initial.checking) components.write(await status(true));
+    publishStatus(initial);
+    if(initial.busy || initial.checking) publishStatus(await status(true));
   })().finally(()=>{reading=undefined});
   return reading;
 }
@@ -123,6 +135,9 @@ function lookup(id:string){
 const picker=store<string|null>(null);
 const pick=picker.write;
 const dialog=store(false);
+// Remember only the most recently viewed game, shared between both QAM entries.
+const emptyFolds={id:"",advanced:false,config:false,open:false};
+const folds=store(emptyFolds);
 let closeTimer:ReturnType<typeof setTimeout>|undefined;
 function onDialog(open:boolean){
   clearTimeout(closeTimer);
@@ -135,12 +150,16 @@ function createPanel(key:string,id:string,native:boolean,running:boolean){
   const state=store<PanelState>({saving:false,pending:false,msg:""});
   const patch=(changes:Partial<PanelState>)=>state.write({...state.read(),...changes});
   let enqueue:ReturnType<typeof liveQueue>|undefined;
+  let successTimer:ReturnType<typeof setTimeout>|undefined;
   let loaded=false;
   function release(){
     // Allow a handoff between tabs and finish any queued writes before discarding the draft.
     setTimeout(()=>{
       const {pending,saving}=state.read();
-      if(!pending && !saving && !state.used() && panels.get(key)?.read===state.read) panels.delete(key);
+      if(!pending && !saving && !state.used() && panels.get(key)?.read===state.read){
+        clearTimeout(successTimer);
+        panels.delete(key);
+      }
     },0);
   }
   function reset(saved:LiveProfile){
@@ -181,6 +200,11 @@ function createPanel(key:string,id:string,native:boolean,running:boolean){
     },
     reset,
     say:(msg:string)=>patch({msg}),
+    success(msg:string){
+      patch({msg});
+      clearTimeout(successTimer);
+      successTimer=setTimeout(()=>{if(state.read().msg===msg) patch({msg:""})},4000);
+    },
     wait:(pending:boolean)=>{patch({pending});if(!pending)release()},
     edit(changes:Partial<Profile>,settings:Partial<Tuning>={},auto=false){
       const {profile,baseline,pending}=state.read();
@@ -324,16 +348,18 @@ function Content(){
   const id=selectedRecord?.id;
   const running=selected?.source==="running";
   const native=selectedRecord?.native ?? !!app;
-  const {profile,baseline,saving,pending,msg,say,wait,edit,reset}=usePanel(id||"",native,running);
+  const {profile,baseline,saving,pending,msg,say,success,wait,edit,reset}=usePanel(id||"",native,running);
   const info=useSyncExternalStore(components.subscribe,components.read);
-  const [open,expand] = useState(false);
-  const [advanced,setAdvanced]=useState(false);
-  const [config,setConfig]=useState(false);
+  const remembered=useSyncExternalStore(folds.subscribe,folds.read);
+  const {open,advanced,config}=app && remembered.id===app?remembered:emptyFolds;
+  const [homeOpen,setHomeOpen]=useState(false);
   useEffect(()=>{
-    expand(false);
-    setAdvanced(false);
-    setConfig(false);
-  },[app,running]);
+    if(app && folds.read().id!==app) folds.write({...emptyFolds,id:app});
+    if(app || !visible) setHomeOpen(false);
+  },[app,visible]);
+  const expand=(value:boolean)=>app?folds.write({...folds.read(),open:value}):setHomeOpen(value);
+  const setConfig=(value:boolean)=>folds.write({...folds.read(),config:value});
+  const setAdvanced=(value:boolean)=>folds.write({...folds.read(),advanced:value});
   const busy = pending || !info || info.busy;
   const error = () => say("Connexion à Decky impossible. Rouvre le panneau.");
   useEffect(()=>{
@@ -380,13 +406,13 @@ function Content(){
   const refMode=selectedRecord?.refMode || "";
   const rise=refMode==="rise";
   const hook=rise?"d3d12.dll":profile?.hook || "dxgi.dll";
-  async function apply(defaults=false){
+  async function apply(defaults=false,confirmedFiles?:Record<string,string>){
     if(!id || !profile || running || busy || saving) return;
     wait(true); say(defaults?"Réinitialisation…":profile.opti && refMode?"Installation d’OptiScaler et REFramework…":"Application en cours…");
     try {
       const current=await readLaunchOptions(Number(id));
       if(current===null) return say("Impossible de lire les options de lancement Steam.");
-      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook,defaults);
+      const r=await configure(id,current,profile.opti,profile.mako,profile.factor,profile.mode,profile.hdr,profile.settings,hook,defaults,confirmedFiles??null);
       if(r.launch===undefined) return say(r.error || "Échec de la configuration.");
       const saved={...await game(id,false),id,unconfirmed:true};
       reset(saved);
@@ -404,7 +430,7 @@ function Content(){
       }
       if(!confirmed || !await confirmLaunch(id,r.launch)) return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
       reset({...saved,unconfirmed:false});
-      say(defaults?"Profil réinitialisé.":"Profil appliqué. Relance le jeu pour l’utiliser.");
+      success(defaults?"Profil réinitialisé.":"Profil appliqué. Relance le jeu pour l’utiliser.");
       if(saved.refMode && !info?.installed.ref) void loadComponents().catch(error);
     } catch { error(); } finally { wait(false); }
   }
@@ -429,6 +455,68 @@ function Content(){
     return ()=>{active=false;clearTimeout(timer)};
   },[id,dirty,pending,profile?.opti,profile?.mako,hook]);
   const gameName=selected?.name || selectedRecord?.name;
+  function confirm(title:string,description:string,action:string,run:()=>Promise<void>){
+    onDialog(true);
+    try{
+      showModal(<ConfirmModal strTitle={title} strDescription={description}
+        strOKButtonText={action} strCancelButtonText="Annuler"
+        onOK={()=>{onDialog(false);void run()}} onCancel={()=>onDialog(false)}
+        onEscKeypress={()=>onDialog(false)}/>,undefined,{fnOnClose:()=>onDialog(false)});
+    }catch{onDialog(false);error()}
+  }
+  function applyProfile(){
+    if(profile?.opti && profile.replaced){
+      confirm("Réparer OptiScaler ?", "Fichiers remplacés · "+Object.keys(profile.replaced).join(", ")+
+        ". Une copie sera conservée dans les données OptiMako (preserved). Annule si ces fichiers appartiennent à un mod.",
+        "Conserver et réparer",()=>apply(false,profile.replaced));
+    }else void apply();
+  }
+  function restoreVersion(kind:Part,version:string){
+    confirm("Revenir à "+parts[kind]+" "+version+" ?",
+      kind==="opti"?"Le cache sera restauré. Réapplique ensuite les profils concernés, jeu fermé.":"Le moteur MAKO partagé sera restauré. Les profils resteront inchangés.",
+      "Restaurer",async()=>{
+        wait(true);
+        try{
+          const problem=await previousVersion(kind,version);
+          await loadComponents();
+          if(problem) say(problem); else success("Version restaurée.");
+        }catch{error()}finally{wait(false)}
+      });
+  }
+  async function removeOrphan(item:Orphan){
+    wait(true);
+    try{
+      const eligible=await orphanProfiles();
+      if(!eligible.some(p=>p.id===item.id && p.token===item.token)) return say("La liste a changé. Réessaie.");
+      if(item.active && Number(item.id)<0x80000000){
+        const current=await readLaunchOptions(Number(item.id));
+        if(current===item.written && current!==item.original){
+          if(!writeLaunchOptions(Number(item.id),item.original)) return say("Écriture Steam impossible. Profil conservé.");
+          await new Promise(resolve=>setTimeout(resolve,450));
+          if(await readLaunchOptions(Number(item.id))!==item.original) return say("Options Steam non confirmées. Profil conservé.");
+        }else if(current!==item.original && current!=="") return say("Options Steam à vérifier. Profil conservé.");
+      }
+      const problem=await forgetProfile(item.id,item.token);
+      if(problem) say(problem); else success("Profil supprimé.");
+    }catch{error()}finally{wait(false)}
+  }
+  async function cleanupProfiles(){
+    wait(true);
+    try{
+      const items=await orphanProfiles();
+      if(!ref.current?.isConnected || !viewed.read()) return;
+      if(!items.length) return success("Aucun profil orphelin.");
+      onDialog(true);
+      showModal(<PickerModal title="Profils de jeux absents" selected={null} onDialog={onDialog}
+        options={items.map(item=>({label:item.name,data:item.id}))}
+        onPick={o=>{
+          const item=items.find(p=>p.id===o.data);
+          if(item) requestAnimationFrame(()=>confirm("Supprimer ce profil ?",
+            item.name+" · Vérifie que le jeu est désinstallé et que toutes les bibliothèques sont connectées. Les réglages OptiMako et MAKO de ce jeu seront supprimés. Les options Steam gérées seront rétablies si nécessaire. Les jeux et sauvegardes ne seront pas touchés.",
+            "Supprimer",()=>removeOrphan(item)));
+        }}/>);
+    }catch{onDialog(false);error()}finally{wait(false)}
+  }
   function askReset(){
     onDialog(true);
     try{
@@ -447,7 +535,7 @@ function Content(){
   useEffect(()=>{
     if(missing) expand(true);
   },[app,missing]);
-  const showParts=open;
+  const showParts=app?open:homeOpen;
   const showMako=!running || (profile?.mako && profile.loaded?.includes("MAKO"));
   const shortcuts="Inser pour OptiScaler"+(refMode?" · F10 pour REFramework":"");
   const showOptiSection=!!profile && !running && !native;
@@ -494,7 +582,7 @@ function Content(){
       </Row>}
       {dirty && <Row><ButtonItem layout="below" disabled={busy||saving||!!missing}
         description={missing?"Installe les composants manquants ci-dessous.":profile.opti?"Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.":undefined}
-        onClick={()=>void apply()}>{pending?"Patiente…":baseline?.repair && (profile.opti||profile.mako)?"Réparer le profil":"Appliquer au jeu"}</ButtonItem></Row>}
+        onClick={applyProfile}>{pending?"Patiente…":baseline?.repair && (profile.opti||profile.mako)?"Réparer le profil":"Appliquer au jeu"}</ButtonItem></Row>}
       {notice && <Row><Field label={notice}/></Row>}
       {issues && <Row><Field label={issues}/></Row>}
       {running && profile && !profile.mako && !profile.opti && <Row><Field
@@ -508,20 +596,20 @@ function Content(){
         {profile.mako && <>
           <Row><ToggleField label="Mode adaptatif" checked={profile.settings.adaptive} disabled={busy}
             onChange={adaptive=>changeMako({},{adaptive})}/></Row>
-          <Row><SliderField label={profile.settings.adaptive?"Multiplicateur maximal":"Multiplicateur"}
+          <Row><SliderField label={profile.settings.adaptive?"Multiplicateur max.":"Multiplicateur"}
             description={profile.factor===0?"Génération en pause":undefined}
             min={1} max={4} step={1} notchCount={4} notchLabels={factors} notchTicksVisible
             disabled={busy} value={profile.factor||1} showValue={false}
             onChange={n=>changeMako({factor:n===1?0:n})}/></Row>
-          {profile.settings.adaptive && <Row><SliderField label="Cible FPS"
-            min={30} max={240} step={1} minimumDpadGranularity={1} showValue valueSuffix=" FPS"
+          {profile.settings.adaptive && <Row><SliderField label={"Cible FPS · "+profile.settings.target}
+            min={30} max={240} step={1} minimumDpadGranularity={1} showValue={false}
             disabled={busy} value={profile.settings.target} onChange={target=>changeMako({},{target})}/></Row>}
           <Row><DropdownItem label="Mode MAKO" menuLabel="Mode MAKO" onMenuOpened={openMode}
             renderButtonValue={value=>value==="Performance maximale"?"Perf. maximale":value} selectedOption={profile.mode} disabled={busy}
             rgOptions={Object.entries(modes).map(([data,label])=>({data,label}))} onChange={o=>changeMako({mode:String(o.data)})}/></Row>
           <Fold afterField label="Réglages avancés" open={advanced} toggle={()=>setAdvanced(!advanced)}/>
           {advanced && <>
-            <Row><SliderField label={"Limite de FPS réels · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
+            <Row><SliderField label={"FPS réels max. · "+(profile.settings.cap?profile.settings.cap+" FPS":"Off")}
               min={29} max={144} step={1} minimumDpadGranularity={1} showValue={false}
               disabled={busy} value={Math.max(29,profile.settings.cap)}
               onChange={n=>changeMako({},{cap:n===29?0:n})}/></Row>
@@ -551,10 +639,10 @@ function Content(){
     </>}
     <SectionDivider afterFold={endsWithFold}/>
     <PanelSection>
-      <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!open)}/>
+      <Fold label="Composants" open={showParts} update={hasUpdate} toggle={()=>expand(!showParts)}/>
       {showParts && <>
         {available.map((k,i)=>{
-          const last=i===available.length-1 && (!profile || running) && !info?.message;
+          const last=i===available.length-1 && running && !info?.message;
           const bottomSeparator=last?"none":"standard";
           const v=info?.installed[k], next=info?.latest[k];
           const action=info?.actions[k] ?? "checking";
@@ -567,6 +655,14 @@ function Content(){
             onClick={()=>componentAction(k,checkOnly)}>{labels[action]}</ButtonItem></Row>
         })}
       </>}
+      {showParts && !running && available.map(kind=>{
+        const prior=info?.previous?.[kind];
+        if(!prior || prior===info?.installed[kind]) return null;
+        return <Row key={"previous-"+kind}><ButtonItem layout="below" disabled={busy||saving||info?.checking}
+          onClick={()=>restoreVersion(kind,prior)}>Revenir à {parts[kind]} {prior}</ButtonItem></Row>
+      })}
+      {showParts && !selected && <Row><ButtonItem layout="below" disabled={busy} bottomSeparator={info?.message?"standard":"none"}
+        onClick={()=>void cleanupProfiles()}>Profils orphelins…</ButtonItem></Row>}
       {showParts && profile && !running && <Row><ButtonItem layout="below" disabled={busy||saving}
         bottomSeparator={info?.message?"standard":"none"} onClick={askReset}>Réinitialiser ce profil…</ButtonItem></Row>}
       {info?.message && <Row><Field bottomSeparator="none" label={info.message}/></Row>}
@@ -582,6 +678,6 @@ function Content(){
 }
 export default definePlugin(()=>({
   name:"OptiMako",titleView:<div data-optimako-title="" className={staticClasses.Title} style={{whiteSpace:"normal"}}>Framegen et Upscaling</div>,
-  onDismount:()=>{clearTimeout(closeTimer);panels.clear();entries.clear()},
+  onDismount:()=>{clearTimeout(closeTimer);clearTimeout(messageTimer);panels.clear();entries.clear()},
   alwaysRender:true,content:<Content/>,icon:<LuGalleryHorizontalEnd/>
 }));

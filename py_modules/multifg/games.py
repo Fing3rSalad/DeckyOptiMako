@@ -197,11 +197,19 @@ adaptive_target_refresh_rate = false
 base_fps_cap = {opts["cap"]}
 gpu_headroom_percent = {opts["reserve"]}
 '''
+    content = without_profile(before,name).rstrip()+"\n\n"+section
+    validate_and_write(home,path,before,content,existed)
+
+
+def without_profile(before,name):
     parts = re.split(r"(?m)(?=^[ \t]*\[)", before)
     parts = [s for s in parts if not (
         re.match(r"[ \t]*\[\[\s*profile\s*\]\]",s) and
         re.search(rf'(?m)^[ \t]*name\s*=\s*(?:"{name}"|\'{name}\')[ \t]*(?:#.*)?$',s))]
-    content = "".join(parts).rstrip()+"\n\n"+section
+    return "".join(parts)
+
+
+def validate_and_write(home,path,before,content,existed):
     cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
     if not cli:
         raise ValueError("Réinstalle MAKO pour valider les profils.")

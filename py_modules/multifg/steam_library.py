@@ -172,6 +172,7 @@ def installed_games(home: Path, appid: str | None = None, media_roots=None) -> l
                 "name": name,
                 "install_path": str(install_path) if install_path else "",
                 "install_found": bool(install_path and install_path.is_dir()) and _fully_installed(text),
+                "build": _acf_field(text,"buildid"),
                 "settled": _settled(text),
                 "branch": _acf_field(text,"BetaKey").casefold(),
             }

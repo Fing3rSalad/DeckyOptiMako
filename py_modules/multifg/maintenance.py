@@ -1,0 +1,255 @@
+"""Maintenance explicite, sans tâche de fond."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from . import cleanup, fsr4lite as amd, games, steam_library
+
+
+def refresh_rate():
+    env = dict(amd._env(), DISPLAY=os.environ.get("DISPLAY") or ":0", LC_ALL="C")
+    try:
+        text = subprocess.check_output(["xrandr","--current"],env=env,timeout=1.5,
+                                       stderr=subprocess.DEVNULL,text=True)
+        rates = []
+        primary = False
+        for line in text.splitlines():
+            if line and not line[0].isspace():
+                primary = " connected primary " in line+" "
+            elif match := re.search(r"\s(\d+(?:\.\d+)?)\*",line):
+                rate = min(240,max(30,round(float(match[1]))))
+                if primary:
+                    return rate
+                rates.append(rate)
+        if rates:
+            return rates[0]
+    except (OSError,ValueError,subprocess.SubprocessError):
+        pass
+    return 144
+
+
+MAKO = "share/mako-render/"
+FILES = MAKO+"installer/installed-files.sha256"
+ACTIVE = MAKO+"active-renderer.json"
+
+
+def allowed(kind, name):
+    if not name or Path(name).as_posix()!=name or ".." in Path(name).parts or Path(name).is_absolute():
+        return False
+    if kind=="opti":
+        return name in ("dxgi.dll","version","OptiScaler.ini") or name.startswith("OptiScaler/")
+    if kind!="mako":
+        return False
+    return name.startswith((
+        "bin/mako-",MAKO,"lib/mako-fg/","lib32/mako-fg/","lib/libmako-","lib32/libmako-",
+        "lib/vkbasalt/","lib32/vkbasalt/","share/doc/mako-render/",
+        "share/applications/io.github.eugeniosegala.mako","share/vulkan/implicit_layer.d/VkLayer_MAKO_"
+    )) or (name.startswith("share/icons/hicolor/") and "io.github.eugeniosegala.mako" in name)
+
+
+def inventory(kind, root):
+    if root.is_symlink():
+        raise ValueError("Dossier de composant inattendu.")
+    if kind=="opti":
+        paths = {}
+        for path in root.rglob("*"):
+            name = path.relative_to(root).as_posix()
+            if path.is_symlink() or (not path.is_dir() and not allowed(kind,name)):
+                raise ValueError("Fichier inattendu dans le cache OptiScaler.")
+            if not path.is_dir():
+                paths[name] = None
+    else:
+        if not cleanup.regular(root,FILES):
+            raise ValueError("Inventaire MAKO introuvable. Mise à jour annulée.")
+        paths = {FILES:None,ACTIVE:None}
+        for line in (root/FILES).read_text().splitlines():
+            sha,sep,name = line.partition("  ")
+            if not sep or not allowed(kind,name) or not re.fullmatch("[0-9a-f]{64}",sha):
+                raise ValueError("Inventaire MAKO non reconnu.")
+            paths[name]=sha
+    for name,expected in paths.items():
+        if not cleanup.regular(root,name):
+            raise ValueError(f"{name} absent ou inattendu.")
+        sha = amd.sha256_file(root/name)
+        if expected and sha!=expected:
+            raise ValueError(f"{name} a été modifié. Mise à jour annulée.")
+        paths[name]=sha
+    return paths
+
+
+def previous(cache, kind):
+    if kind not in ("opti","mako"):
+        return ""
+    base=cache/("previous-"+kind)
+    try:
+        if not base.is_symlink() and cleanup.regular(base,"snapshot.json"):
+            v=json.loads((base/"snapshot.json").read_text())["version"]
+            if isinstance(v,str) and re.fullmatch(r"v?\d+\.\d+\.\d+",v):
+                return v
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    return ""
+
+
+def root_for(kind,home,cache):
+    return cache/"opti" if kind=="opti" else home/".local"
+
+
+def install(kind,asset,home,cache,current,installer):
+    if not current or kind not in ("opti","mako"):
+        return installer(kind,asset,home,cache)
+    cache.mkdir(parents=True,exist_ok=True)
+    root=root_for(kind,home,cache)
+    dest=cache/("previous-"+kind)
+    if dest.is_symlink() or (dest.exists() and not previous(cache,kind)):
+        raise ValueError("Sauvegarde précédente non reconnue.")
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        tmp=Path(tmp)
+        stage=tmp/"snapshot"
+        files=inventory(kind,root)
+        for name,sha in files.items():
+            target=stage/"files"/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(root/name,target)
+            if amd.sha256_file(target)!=sha:
+                raise ValueError("Sauvegarde du composant incomplète.")
+        (stage/"snapshot.json").write_text(json.dumps(dict(version=current,files=files)))
+        # Save before invoking the external installer so a failed update is recoverable.
+        if dest.exists():
+            dest.rename(tmp/"retired")
+        try:
+            stage.rename(dest)
+        except Exception:
+            if (tmp/"retired").exists():
+                (tmp/"retired").rename(dest)
+            raise
+        try:
+            installer(kind,asset,home,cache)
+        except Exception:
+            # Failed downloads must not evict an older, still usable rollback.
+            if inventory(kind,root)==files:
+                dest.rename(tmp/"unused")
+                if (tmp/"retired").exists():
+                    (tmp/"retired").rename(dest)
+            raise
+
+
+def rollback(kind,home,cache,version):
+    if not version or previous(cache,kind)!=version:
+        raise ValueError("Version précédente indisponible.")
+    base=cache/("previous-"+kind)
+    source=base/"files"
+    meta=json.loads((base/"snapshot.json").read_text())
+    saved=inventory(kind,source)
+    if saved!=meta["files"] or not saved:
+        raise ValueError("Sauvegarde incomplète.")
+    if kind=="opti":
+        amd.verify_lite(source/"OptiScaler")
+        actual=(source/"version").read_text().strip()
+    else:
+        actual=json.loads((source/ACTIVE).read_text())["version"]
+    if version!=actual:
+        raise ValueError("Version de sauvegarde incohérente.")
+    root=root_for(kind,home,cache)
+    current=inventory(kind,root)
+    for name in saved.keys()-current.keys():
+        if not cleanup.safe(root,name) or (root/name).exists():
+            raise ValueError(f"{name} existe déjà. Restauration annulée.")
+    # Both staging and undo live on the destination filesystem.
+    with tempfile.TemporaryDirectory(dir=root.parent if kind=="opti" else root) as tmp:
+        temp=Path(tmp)
+        for name in saved:
+            path=temp/"new"/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(source/name,path)
+        moved,created=[],[]
+        try:
+            for name,sha in current.items():
+                if not cleanup.regular(root,name) or amd.sha256_file(root/name)!=sha:
+                    raise ValueError(f"{name} a changé.")
+                path=temp/"old"/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                (root/name).rename(path)
+                moved.append(name)
+            for name in saved:
+                path=root/name
+                if not cleanup.safe(root,name) or path.exists():
+                    raise ValueError(f"{name} a changé.")
+                path.parent.mkdir(parents=True,exist_ok=True)
+                (temp/"new"/name).rename(path)
+                created.append(name)
+            if inventory(kind,root)!=saved:
+                raise ValueError("Restauration incomplète.")
+        except Exception:
+            for name in created:
+                (root/name).unlink()
+            for name in moved:
+                (temp/"old"/name).rename(root/name)
+            raise
+    shutil.rmtree(base)
+
+
+def orphans(home,settings,records):
+    present=set(records())
+    present.update(g["appid"] for g in steam_library.installed_games(home))
+    result=[]
+    for file in settings.glob("game-*.json"):
+        match=re.fullmatch(r"game-([0-9]{1,10})\.json",file.name)
+        if not match or not cleanup.regular(settings,file.name):
+            continue
+        app=match[1]
+        if app in present:
+            continue
+        try:
+            data=json.loads(file.read_text())
+            patch=data.get("opti") or {}
+            if "pending_from" in data or (patch and Path(patch["folder"]).exists()) or games.live_session(home,app):
+                continue
+            result.append(dict(id=app,name=data.get("name") or (Path(patch["folder"]).name if patch else "Jeu "+app),
+                               token=amd.sha256_file(file),active=bool(patch or data.get("mako")),original=data.get("original",""),written=data.get("written","")))
+        except (ValueError,KeyError,TypeError,AttributeError,OSError):
+            continue
+    return result
+
+
+def forget(home,settings,records,app,token):
+    if not any(item["id"]==app and item["token"]==token for item in orphans(home,settings,records)):
+        raise ValueError("Profil modifié ou jeu à nouveau présent.")
+    file=settings/f"game-{app}.json"
+    folder=home/".config/mako-render"
+    conf=folder/"conf.toml"
+    launchers=[folder/f"{prefix}-{app}.conf" for prefix in ("legion","optimako")]
+    if folder.is_symlink() or any(p.is_symlink() for p in launchers):
+        raise ValueError("Dossier MAKO inattendu.")
+    with games.rollback_files(conf,*launchers) as mark:
+        if conf.exists():
+            before=conf.read_text()
+            after=before
+            for prefix in ("legion","optimako"):
+                key=f"{prefix}-{app}"
+                if re.search(rf"""(?m)^\s*current_profile\s*=\s*['"]{key}['"]""",before):
+                    raise ValueError("Profil MAKO global actif. Choisis un autre profil global.")
+                after=games.without_profile(after,key)
+            if after!=before:
+                games.validate_and_write(home,conf,before,after,True)
+                mark(conf)
+        with tempfile.TemporaryDirectory(dir=settings) as tmp:
+            moved=[]
+            try:
+                for path in launchers:
+                    if path.is_file():
+                        dest=Path(tmp)/path.name
+                        shutil.copy2(path,dest)
+                        path.unlink()
+                        moved.append((path,dest))
+                if amd.sha256_file(file)!=token:
+                    raise ValueError("Profil modifié. Réessaie.")
+                file.unlink()
+            except Exception:
+                for path,dest in moved:
+                    if not path.exists():
+                        shutil.copy2(dest,path)
+                raise

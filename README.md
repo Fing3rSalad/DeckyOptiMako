@@ -50,9 +50,15 @@ Pour Baldur’s Gate 3, utilise la version Windows via Proton et le mode DirectX
 
 ## Diagnostic et réinitialisation
 
-À l’ouverture du profil, jeu fermé, OptiMako vérifie les fichiers gérés et les options Steam. Les empreintes sont mémorisées jusqu’à modification des fichiers. Les éléments manquants peuvent être réinstallés avec **Réparer le profil**. Une DLL remplacée est signalée et protégée. Une vérification préalable signale notamment un hook déjà occupé ou une directive Wine incompatible.
+Les volets ouverts sont mémorisés pour le dernier jeu pendant la session Decky. Un changement de jeu les replie. La cible adaptative des nouveaux profils utilise la fréquence active arrondie fournie par xrandr, entre 30 et 240 FPS. Sans information disponible, elle reste à 144. Les profils déjà enregistrés conservent leur cible.
 
-En jeu, une ligne indique les modules détectés dans le processus et l’état indiqué par MAKO au moment de l’ouverture. Aucun suivi continu. La présence d’une DLL ne confirme pas le modèle utilisé pour le rendu. L’ouverture du menu Steam peut suspendre MAKO.
+Depuis l’accueil, **Composants → Profils orphelins** lance une recherche ponctuelle. Reconnecte les bibliothèques externes avant de confirmer la suppression individuelle des réglages. Les manifestes Steam en cours de téléchargement, les sessions MAKO actives et les dossiers OptiScaler encore présents sont protégés. Les sauvegardes des jeux restent intactes.
+
+Après une mise à jour réussie via OptiMako, **Composants** permet de restaurer la version précédente de MAKO ou du cache OptiScaler. Une seule version antérieure est conservée par composant. Réapplique ensuite les profils OptiScaler concernés. Aucun changement de version n’est effectué automatiquement.
+
+À l’ouverture du profil, jeu fermé, OptiMako vérifie les fichiers gérés et les options Steam. Les empreintes sont mémorisées jusqu’à modification des fichiers. Les éléments manquants peuvent être réinstallés avec **Réparer le profil**. Après un changement de build Steam ou pour un ancien profil sans build, une DLL remplacée peut être réparée après confirmation. La copie de sécurité se trouve dans le dossier preserved des données du plugin. Annule si le fichier appartient à un mod. Une vérification préalable signale notamment un hook déjà occupé ou une directive Wine incompatible.
+
+En jeu, une ligne indique les modules détectés dans le processus et l’état indiqué par MAKO au moment de l’ouverture. Aucun suivi continu. « Rendu FSR détecté » exige des appels de rendu répétés dans un journal récent. Les journaux ne sont pas activés par le plugin. La présence d’une DLL ne confirme pas le modèle utilisé pour le rendu. L’ouverture du menu Steam peut suspendre MAKO.
 
 Jeu fermé, ouvre **Composants**, puis sélectionne **Réinitialiser ce profil…**. Après confirmation, les composants du jeu sont désactivés et les options Steam d’origine restaurées. La prochaine activation reprend les valeurs par défaut et ignore la précédente sauvegarde de préférences. Les autres jeux restent inchangés.
 

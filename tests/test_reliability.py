@@ -189,7 +189,7 @@ class Reliability(unittest.TestCase):
             return await main.Plugin().preflight("45",line,True,False,hook)
         self.assertIn("dxgi.dll",asyncio.run(check("","dxgi.dll")))
         self.assertIn("Conflit",asyncio.run(check("WINEDLLOVERRIDES=x=n %command%","version.dll")))
-        self.assertEqual(asyncio.run(check("","version.dll")),"")
+        self.assertIn("Conflit possible",asyncio.run(check("","version.dll")))
         self.assertFalse(self.file.exists())
 
     def test_reset_one_game(self):
@@ -230,7 +230,7 @@ class Reliability(unittest.TestCase):
         with patch.object(main.diagnostics,"mapped",return_value={"dxgi.dll",lite}) as scan,patch.object(games,"live_session",return_value={"applied":{}}):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
             self.assertIn(lite,scan.call_args.args[1])
-            self.assertEqual(snapshot["loaded"],["MAKO","FSR 4 Lite"])
+            self.assertEqual(snapshot["loaded"],["MAKO","FSR 4 Lite chargé"])
             self.assertFalse(snapshot["issues"])
         with patch.object(main.diagnostics,"mapped",return_value=set()),patch.object(games,"live_session",return_value={}):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
@@ -333,3 +333,136 @@ class Reliability(unittest.TestCase):
         with self.fail_manifest(),self.assertRaises(OSError):
             self.apply(line,hook="winmm.dll")
         self.assertEqual(ini.read_text(),"Dx11Upscaler=auto")
+
+    def test_refresh_rate_new_profiles_only(self):
+        with patch.object(main.maintenance,"refresh_rate",return_value=90) as read:
+            self.assertEqual(asyncio.run(main.Plugin().game("45"))["settings"]["target"],90)
+            main.apply("45","",False,False,2,"balanced",settings={"target":75})
+            self.assertEqual(asyncio.run(main.Plugin().game("45"))["settings"]["target"],75)
+            read.assert_called_once()
+
+    def test_refresh_modes(self):
+        for text,expected in [("gamescope connected\n  1920x1200    143.89*+",144),
+                              ("eDP connected\n  900x800 60*\nDP connected primary\n  900x800 120.0 89.99*+",90),
+                              ("eDP connected\n  1200x900 60.0 119.9*+",120),("",144)]:
+            with patch.object(main.maintenance.subprocess,"check_output",return_value=text):
+                self.assertEqual(main.maintenance.refresh_rate(),expected)
+
+    def test_render_evidence(self):
+        import os
+        log=self.folder/"OptiScaler.log"
+        dispatch="FSR31FeatureDx12::Evaluate Dispatch!!\n"
+        log.write_text("FSR 4 loaded\n"+dispatch)
+        self.assertFalse(main.diagnostics.rendering(self.folder))
+        log.write_text(dispatch*4)
+        self.assertTrue(main.diagnostics.rendering(self.folder))
+        os.utime(log,(1,1))
+        self.assertFalse(main.diagnostics.rendering(self.folder))
+        log.write_text(dispatch*4+"FSR31FeatureDx12::Evaluate _dispatch error: 1")
+        self.assertFalse(main.diagnostics.rendering(self.folder))
+
+    def test_injectors(self):
+        (self.folder/"ReShade.ini").touch()
+        self.assertIn("ReShade",main.diagnostics.preflight(self.home,"45","",{},True,False,"dxgi.dll",main.records))
+
+    def test_repair_after_build_change(self):
+        self.game["build"]="100"
+        line=self.apply()
+        asyncio.run(main.Plugin().confirm_launch("45",line))
+        proxy=self.folder/"dxgi.dll"
+        proxy.write_bytes(b"new")
+        self.assertFalse(asyncio.run(main.Plugin().game("45"))["repair"])
+        self.game["build"]="101"
+        check=asyncio.run(main.Plugin().game("45"))
+        self.assertTrue(check["repair"])
+        self.assertEqual(proxy.read_bytes(),b"new")
+        with self.assertRaises(ValueError):
+            self.apply(line)
+        with self.fail_manifest(),self.assertRaises(OSError):
+            main.apply("45",line,True,False,2,"balanced",confirmed=check["replaced"])
+        self.assertEqual(proxy.read_bytes(),b"new")
+        main.apply("45",line,True,False,2,"balanced",confirmed=check["replaced"])
+        self.assertEqual(proxy.read_bytes(),b"proxy")
+        self.assertTrue(all(f.read_bytes()==b"new" for f in (self.home/"preserved").glob("*/dxgi.dll")))
+        self.assertFalse(asyncio.run(main.Plugin().game("45"))["repair"])
+
+    def test_no_repair_if_changed_again(self):
+        line=self.apply()
+        dll=self.folder/"OptiScaler"/self.dll.name
+        dll.write_bytes(b"custom")
+        confirmed=main.diagnostics.replacements(self.home,main.state("45")[1]["opti"])
+        dll.write_bytes(b"custom2")
+        with self.assertRaises(ValueError):
+            main.apply("45",line,True,False,2,"balanced",confirmed=confirmed)
+        self.assertEqual(dll.read_bytes(),b"custom2")
+
+    def test_orphans_recheck_and_only_remove_selected(self):
+        m=main.maintenance
+        self.apply("",False)
+        other=self.file.with_name("game-74.json")
+        other.write_text('{"name":"other"}')
+        launcher=self.conf/"optimako-45.conf"
+        launcher.write_text("mock")
+        conf=self.conf/"conf.toml"
+        conf.write_text('[[profile]]\nname = "optimako-45"\n[[profile]]\nname = "optimako-74"\n')
+        (self.runner.parent/"mako-cli").touch()
+        with patch.object(m.steam_library,"installed_games",return_value=[]):
+            get=lambda:m.orphans(self.home,self.file.parent,lambda:{"74":{}})
+            rows=get()
+            self.assertEqual([x["id"] for x in rows],["45"])
+            self.assertTrue(launcher.exists())
+            with self.assertRaises(ValueError):
+                m.forget(self.home,self.file.parent,lambda:{"45":{}},"45",rows[0]["token"])
+            with patch.object(games.subprocess,"run") as run:
+                run.return_value.returncode=0
+                m.forget(self.home,self.file.parent,lambda:{},"45",rows[0]["token"])
+        self.assertFalse(launcher.exists() or self.file.exists())
+        self.assertTrue(other.exists())
+        self.assertIn("optimako-74",conf.read_text())
+        self.assertNotIn("optimako-45",conf.read_text())
+
+    def test_opti_rollback_and_rotation(self):
+        m=main.maintenance
+        def install(kind,asset,home,cache):
+            (self.bundle/"version").write_text(asset)
+            (self.bundle/"dxgi.dll").write_text(asset)
+        for old,new in (("0.9.5","0.9.6"),("0.9.6","0.9.7")):
+            m.install("opti",new,self.home,self.home,old,install)
+            self.assertEqual(m.previous(self.home,"opti"),old)
+        m.rollback("opti",self.home,self.home,"0.9.6")
+        self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
+        self.assertEqual((self.bundle/"dxgi.dll").read_text(),"0.9.6")
+        self.assertFalse(m.previous(self.home,"opti"))
+
+    def test_mako_rollback_scope(self):
+        m=main.maintenance
+        root=self.home/".local"
+        (root/m.FILES).parent.mkdir(parents=True)
+        def install(kind,version,home,cache):
+            self.runner.write_text(version)
+            (root/m.ACTIVE).write_text('{"version":"'+version+'"}')
+            (root/m.FILES).write_text(games.amd.sha256_file(self.runner)+"  bin/mako-launch\n")
+        install("mako","5.9.0",None,None)
+        extra=self.conf/"conf.toml"
+        extra.write_text("personal")
+        m.install("mako","5.10.0",self.home,self.home,"5.9.0",install)
+        self.runner.write_text("personal")
+        with self.assertRaises(ValueError):
+            m.rollback("mako",self.home,self.home,"5.9.0")
+        self.runner.write_text("5.10.0")
+        m.rollback("mako",self.home,self.home,"5.9.0")
+        self.assertEqual(self.runner.read_text(),"5.9.0")
+        self.assertEqual(extra.read_text(),"personal")
+        for bad in ("../outside","bin/not-mako","bin/mako-x/../../oops","/bin/mako-cli"):
+            self.assertFalse(m.allowed("mako",bad))
+
+    def test_failed_update_keeps_previous(self):
+        m=main.maintenance
+        def install(*args):
+            (self.bundle/"version").write_text("0.9.6")
+        m.install("opti",{},self.home,self.home,"0.9.5",install)
+        def offline(*args):
+            raise OSError("offline")
+        with self.assertRaises(OSError):
+            m.install("opti",{},self.home,self.home,"0.9.6",offline)
+        self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
