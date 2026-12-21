@@ -4,16 +4,10 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import {
-  integrations,
-  disableProfile,
-  confirmLaunch,
-  previousVersion,
-  forgetProfile,
-  orphanProfiles,
-} from "./backend";
+import { integrations, disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
+  orphans,
   disabling,
   games,
   loadComponents,
@@ -66,7 +60,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
   async function removeOrphan(item: Orphan) {
     wait(true);
     try {
-      const eligible = await orphanProfiles();
+      const eligible = await orphans.refresh();
       if (!eligible.some((p) => p.id === item.id && p.token === item.token))
         return say("La liste a changé. Réessaie.");
       if (item.active && !isShortcut(Number(item.id))) {
@@ -84,6 +78,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       else {
         games.clear();
         success("Profil supprimé.");
+        void orphans.refresh().catch(() => {});
       }
     } catch {
       error();
@@ -94,12 +89,12 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
   async function cleanupProfiles() {
     wait(true);
     try {
-      const items = (await orphanProfiles()).map((item) => ({
+      const items = (await orphans.refresh()).map((item) => ({
         ...item,
         name: steamTitle(item.id) || item.name,
       }));
       if (!ref.current?.isConnected || !viewed.read()) return;
-      if (!items.length) return success("Aucun profil orphelin.");
+      if (!items.length) return;
       onDialog(true);
       showModal(
         <PickerModal

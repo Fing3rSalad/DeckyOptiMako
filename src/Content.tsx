@@ -168,7 +168,7 @@ export function Content() {
           panel={panel}
           info={info}
           available={available}
-          showParts={showParts}
+          showParts={visible && showParts}
           expand={expand}
           running={running}
           busy={busy}

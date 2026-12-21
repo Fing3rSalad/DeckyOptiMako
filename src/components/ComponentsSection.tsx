@@ -1,8 +1,35 @@
+import { useSyncExternalStore } from "react";
+import { orphans } from "../state/session";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
 import { labels, parts, type Status, type Part } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
 import type { Maintenance } from "../maintenance";
+function OrphanButton({
+  busy,
+  message,
+  open,
+}: {
+  busy: boolean;
+  message: boolean;
+  open: Maintenance["cleanupProfiles"];
+}) {
+  const empty = useSyncExternalStore(orphans.subscribe, orphans.read);
+  return (
+    <Row>
+      <ButtonItem
+        layout="below"
+        disabled={busy}
+        bottomSeparator={message ? "standard" : "none"}
+        description={empty ? <span style={{ fontSize: "12px" }}>Aucun profil orphelin</span> : undefined}
+        onClick={() => void open()}
+      >
+        Profils orphelins…
+      </ButtonItem>
+    </Row>
+  );
+}
+
 export function ComponentsSection({
   panel,
   info,
@@ -110,16 +137,7 @@ export function ComponentsSection({
         </Row>
       )}
       {showParts && !selected && (
-        <Row>
-          <ButtonItem
-            layout="below"
-            disabled={busy}
-            bottomSeparator={info?.message ? "standard" : "none"}
-            onClick={() => void cleanupProfiles()}
-          >
-            Profils orphelins…
-          </ButtonItem>
-        </Row>
+        <OrphanButton busy={busy} message={!!info?.message} open={cleanupProfiles} />
       )}
       {showParts && profile && !running && (
         <Row>
