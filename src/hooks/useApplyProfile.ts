@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { preflight, game, confirmLaunch, configure } from "../backend";
-import { readLaunchOptions, writeLaunchOptions } from "../launchOptions";
+import { readLaunchOptions, finishLaunch } from "../launchOptions";
 import { confirmation } from "../dialogs";
 import { loadComponents } from "../state/session";
 import type { Panel } from "../state/panel";
@@ -56,23 +56,8 @@ export function useApplyProfile(
       if ("error" in updated) return say(updated.error);
       const saved = { ...updated, id, unconfirmed: true };
       reset(saved);
-      if (current !== r.launch) {
-        const latest = await readLaunchOptions(Number(id));
-        if (latest !== current && latest !== r.launch)
-          return say("Les options Steam ont changé. Vérifie-les avant de réappliquer le profil.");
-        if (latest !== r.launch && !writeLaunchOptions(Number(id), r.launch))
-          return say("Écriture Steam impossible. Réessaie avant de lancer le jeu.");
-      }
-      let confirmed = false;
-      for (let attempt = 0; attempt < timing.retries; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, timing.steamConfirm));
-        if ((await readLaunchOptions(Number(id))) === r.launch) {
-          confirmed = true;
-          break;
-        }
-      }
-      if (!confirmed || !(await confirmLaunch(id, r.launch)))
-        return say("Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.");
+      const problem = await finishLaunch(id, current, r.launch, confirmLaunch);
+      if (problem) return say(problem);
       reset({ ...saved, unconfirmed: false });
       success(
         removalOnly

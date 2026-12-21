@@ -1,10 +1,27 @@
 import type { RefObject } from "react";
-import { showModal } from "@decky/ui";
+import { toaster } from "@decky/api";
+import { disableBatch } from "./disableAll";
+import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import { previousVersion, forgetProfile, orphanProfiles } from "./backend";
+import {
+  integrations,
+  disableProfile,
+  confirmLaunch,
+  previousVersion,
+  forgetProfile,
+  orphanProfiles,
+} from "./backend";
 import { steamTitle } from "./steamTitle";
-import { games, loadComponents, onDialog, pick, viewed, runComponentAction } from "./state/session";
+import {
+  disabling,
+  games,
+  loadComponents,
+  onDialog,
+  pick,
+  viewed,
+  runComponentAction,
+} from "./state/session";
 import { isShortcut, readLaunchOptions, writeLaunchOptions } from "./launchOptions";
 import { parts, timing, type Part, type Orphan } from "./model";
 import type { Panel } from "./state/panel";
@@ -116,6 +133,58 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
     }
   }
 
-  return { componentAction, restoreVersion, cleanupProfiles };
+  async function disableAll() {
+    if (disabling.read() || Router.MainRunningApp) return;
+    wait(true);
+    say("");
+    try {
+      const items = (await integrations()).map((item) => ({
+        ...item,
+        name: steamTitle(item.id) || item.name,
+      }));
+      if (!ref.current?.isConnected || !viewed.read()) return;
+      if (!items.length) return success("Aucune intégration active.");
+      const names = items.map((item) => item.name).join(", ");
+      const preview = names.length > 155 ? names.slice(0, 152) + "…" : names;
+      confirm(
+        "Désactiver toutes les intégrations ?",
+        items.length +
+          (items.length === 1 ? " jeu" : " jeux") +
+          " · " +
+          preview +
+          ". Retire OptiScaler et ses extensions, désactive MAKO et restaure les options Steam. Les profils et réglages sont conservés. Les jeux en conflit seront ignorés.",
+        "Tout désactiver",
+        async () => {
+          if (disabling.read()) return;
+          disabling.write(true);
+          wait(true);
+          try {
+            const { done, failures } = await disableBatch(
+              items,
+              disableProfile,
+              confirmLaunch,
+              () => !!Router.MainRunningApp,
+              say
+            );
+            games.clear();
+            const summary = done + "/" + items.length + " profils désactivés et confirmés par Steam.";
+            if (failures.length) say([summary, ...failures].join(" · "));
+            else success(summary);
+            toaster.toast({ title: "OptiMako", body: summary + (failures.length ? " " + failures[0] : "") });
+          } catch {
+            error();
+          } finally {
+            wait(false);
+            disabling.write(false);
+          }
+        }
+      );
+    } catch {
+      error();
+    } finally {
+      wait(false);
+    }
+  }
+  return { componentAction, restoreVersion, cleanupProfiles, disableAll };
 }
 export type Maintenance = ReturnType<typeof maintenanceActions>;

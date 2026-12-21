@@ -3,6 +3,7 @@ import { store, requestCache } from "./store";
 import { library, status, checkComponent, update } from "../backend";
 import { timing, type Part, type Status } from "../model";
 // One request per opening, shared by Decky and Quick Tab. No idle timers.
+export const disabling = store(false);
 export const viewed = store(false);
 export const components = store<Status | undefined>(undefined);
 let messageTimer: ReturnType<typeof setTimeout> | undefined;

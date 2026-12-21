@@ -27,7 +27,7 @@ export function ComponentsSection({
   askReset: () => void;
 }) {
   const { profile, saving } = panel;
-  const { restoreVersion, componentAction, cleanupProfiles } = actions;
+  const { restoreVersion, componentAction, cleanupProfiles, disableAll } = actions;
   const hasUpdate = available.some((k) => info?.actions[k] === "update");
   return (
     <PanelSection>
@@ -102,6 +102,13 @@ export function ComponentsSection({
             </Row>
           );
         })}
+      {showParts && !selected && !running && (
+        <Row>
+          <ButtonItem layout="below" disabled={busy} onClick={() => void disableAll()}>
+            Désactiver toutes les intégrations
+          </ButtonItem>
+        </Row>
+      )}
       {showParts && !selected && (
         <Row>
           <ButtonItem

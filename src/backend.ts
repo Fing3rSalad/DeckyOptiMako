@@ -1,6 +1,10 @@
 import { callable, toaster } from "@decky/api";
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
 export const previousVersion = callable<[Part, string], string>("previous_version");
+export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");
+export const disableProfile = callable<[string, string, string], { launch?: string; error?: string }>(
+  "disable_profile"
+);
 export const orphanProfiles = callable<[], Orphan[]>("orphan_profiles");
 export const forgetProfile = callable<[string, string], string>("forget_profile");
 export const library = callable<[string], Game[]>("library");

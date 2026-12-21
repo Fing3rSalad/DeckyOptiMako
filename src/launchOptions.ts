@@ -1,3 +1,4 @@
+import { timing } from "./model.ts";
 // Reading and changing a Steam game's launch options. Adapted from HelixSR Manager (Unlicense, PeroTuncay).
 
 // Non-Steam games added to Steam have app ids with the top bit set; their launch options are the shortcut's
@@ -48,4 +49,30 @@ export function writeLaunchOptions(appId: number, value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export async function finishLaunch(
+  id: string,
+  current: string,
+  launch: string,
+  confirmLaunch: (id: string, line: string) => Promise<boolean>
+) {
+  if (current !== launch) {
+    const latest = await readLaunchOptions(Number(id));
+    if (latest !== current && latest !== launch)
+      return "Les options Steam ont changé. Vérifie-les avant de réappliquer le profil.";
+    if (latest !== launch && !writeLaunchOptions(Number(id), launch))
+      return "Écriture Steam impossible. Réessaie avant de lancer le jeu.";
+  }
+  let confirmed = false;
+  for (let attempt = 0; attempt < timing.retries; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, timing.steamConfirm));
+    if ((await readLaunchOptions(Number(id))) === launch) {
+      confirmed = true;
+      break;
+    }
+  }
+  if (!confirmed || !(await confirmLaunch(id, launch)))
+    return "Steam n’a pas confirmé les options. Vérifie les propriétés du jeu avant de le lancer.";
+  return "";
 }

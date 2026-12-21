@@ -123,7 +123,50 @@ def save_profile(file, data, app, *, config=None, legacy=False):
         games.atomic_write(file,json.dumps(data).encode())
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None):
+def has_integration(data):
+    return bool(data.get("opti") or data.get("mako") or "pending_from" in data)
+
+
+def integration_list():
+    """Snapshot for a single confirmation. Unreadable profiles must not vanish from the report."""
+    rows = []
+    for path in sorted(SETTINGS.glob("game-*.json")):
+        match = re.fullmatch(r"game-([0-9]{1,10})\.json",path.name)
+        if not match:
+            continue
+        app = match[1]
+        try:
+            before = games._identity(path)
+            _,data = state(app)
+            if not has_integration(data):
+                continue
+            token = games.amd.sha256_file(path)
+            if games._identity(path)!=before:
+                raise ValueError("Profil modifié.")
+            name = data.get("name")
+            rows.append(dict(id=app,name=name if isinstance(name,str) and name else "Jeu "+app,token=token))
+        except (ValueError,OSError):
+            rows.append(dict(id=app,name="Jeu "+app,token=""))
+    return rows
+
+
+def disable_integration(app,current,token):
+    if not isinstance(current,str) or not token:
+        raise ValueError("Profil ou options Steam indisponibles.")
+    file,data = state(app)
+    identity = games._identity(file)
+    if not has_integration(data) or games.amd.sha256_file(file)!=token:
+        raise ValueError("Profil modifié depuis la confirmation.")
+    if games.live_session(HOME,app):
+        raise ValueError("Session MAKO active. Ferme le jeu.")
+    if current not in (data["written"],data["original"],data.get("pending_from")):
+        raise ValueError("Options Steam modifiées. Désactive ce profil individuellement.")
+    return apply(app,current,False,False,data.get("factor",DEFAULT_FACTOR),data.get("mode",DEFAULT_MODE),
+                 hdr=data.get("hdr",False),settings=data.get("settings"),hook=data.get("hook",DEFAULT_HOOK),
+                 expected_identity=identity)
+
+
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, *, expected_identity=None):
     if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,reset)):
         raise ValueError("Options de profil invalides.")
     if reset:
@@ -133,6 +176,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     games.override(hook)
     file, old = state(app)
     prior_profile = games._identity(file)
+    if expected_identity is not None and prior_profile!=expected_identity:
+        raise ValueError("Profil modifié. Réessaie.")
     game = records(app).get(app)
     removing = not game
     if removing:
@@ -262,6 +307,22 @@ class Plugin:
                 return ""
             except (OSError,ValueError,KeyError) as exc:
                 return str(exc) if isinstance(exc,ValueError) else "Restauration impossible."
+
+    async def integrations(self):
+        async with LOCK:
+            return await asyncio.to_thread(integration_list)
+
+    async def disable_profile(self,app:str,current:str,token:str):
+        if LOCK.locked() or JOB["busy"]:
+            return {"error":"Modification en cours. Réessaie."}
+        async with LOCK:
+            try:
+                return await asyncio.to_thread(disable_integration,app,current,token)
+            except ValueError as exc:
+                return {"error":str(exc)}
+            except Exception:
+                decky.logger.exception("Désactivation du profil")
+                return {"error":"Retrait impossible. Consulte le journal Decky."}
 
     async def orphan_profiles(self):
         return await asyncio.to_thread(maintenance.orphans,HOME,SETTINGS,records)

@@ -9,6 +9,7 @@ import { useApplyProfile } from "./hooks/useApplyProfile";
 import { usePanel } from "./state/panel";
 import {
   components,
+  disabling,
   games as library,
   loadComponents,
   onDialog,
@@ -40,7 +41,8 @@ export function Content() {
   const panel = usePanel(id || "", native, running);
   const { profile, pending, edit, say } = panel;
   const info = useSyncExternalStore(components.subscribe, components.read);
-  const busy = pending || !info || info.busy;
+  const bulk = useSyncExternalStore(disabling.subscribe, disabling.read);
+  const busy = bulk || pending || !info || info.busy;
   const error = () => say(connectionError);
   useEffect(() => {
     if (!app) {
@@ -125,7 +127,7 @@ export function Content() {
           panel={panel}
           selected={selected}
           gameName={gameName}
-          listing={listing}
+          listing={listing || bulk}
           chooseGame={chooseGame}
           removalOnly={removalOnly}
           dirty={dirty}

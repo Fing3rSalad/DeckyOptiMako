@@ -329,6 +329,49 @@ class Reliability(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(),before)
         self.assertTrue((self.folder/"dxgi.dll").exists())
 
+    def test_bulk_removal_snapshot_retry_and_preferences(self):
+        plugin=main.Plugin()
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            launch=main.apply("45","--skip",True,True,4,"balanced",True,{"cap":45})["launch"]
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",launch)))
+        def items():
+            return asyncio.run(plugin.integrations())
+        target,=items()
+        self.assertEqual(target["id"],"45")
+        run=lambda line,token:asyncio.run(plugin.disable_profile("45",line,token))
+        before=self.file.read_bytes()
+        self.assertIn("error",run(launch+" --manual",target["token"]))
+        self.assertIn("error",run(launch,"expired"))
+        with patch.object(games,"live_session",return_value={"active":True}):
+            self.assertIn("error",run(launch,target["token"]))
+        self.assertEqual(before,self.file.read_bytes())
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+        self.assertEqual(run(launch,target["token"]),{"launch":"--skip"})
+        self.assertFalse((self.folder/"dxgi.dll").exists())
+        data=main.state("45")[1]
+        self.assertFalse(data["opti"] or data["mako"])
+        self.assertEqual((data["factor"],data["settings"]["cap"],data["hdr"]),(4,45,True))
+        self.assertIn("error",run(launch,target["token"]))
+        self.assertEqual(run(launch,items()[0]["token"]),{"launch":"--skip"})
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45","--skip")))
+        self.assertEqual(items(),[])
+        self.assertTrue(self.file.exists())
+
+    def test_bulk_ignores_disabled_and_reports_damaged_profiles(self):
+        self.apply("",False)
+        bad=self.file.with_name("game-74.json")
+        bad.write_text("{")
+        self.assertEqual(main.integration_list(),[{"id":"74","name":"Jeu 74","token":""}])
+        with self.assertRaises(ValueError):
+            main.disable_integration("74","","")
+        self.assertEqual(bad.read_text(),"{")
+
+    def test_bulk_uninstalled_game(self):
+        apps,dest,line=self.uninstalled()
+        row,=main.integration_list()
+        self.assertEqual(main.disable_integration("45",line,row["token"]),{"launch":"--launcher-skip"})
+        self.assertFalse(dest.exists())
+
     def test_keep_manual_changes(self):
         with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
             line=self.apply("env FLAG=1 %command% --a",mako=True)
