@@ -1,4 +1,11 @@
-import { PanelSection, PanelSectionRow as Row, ToggleField, SliderField, Field } from "@decky/ui";
+import {
+  PanelSection,
+  PanelSectionRow as Row,
+  ToggleField,
+  SliderField,
+  DropdownItem,
+  Field,
+} from "@decky/ui";
 import { hooks, riseHook, type LiveProfile } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
@@ -30,9 +37,9 @@ export function OptiSection({
           label="Activer OptiScaler"
           description={
             outdated
-              ? "Passer à " +
-                (installed.startsWith("nightly-") ? "Nightly" : "Stable") +
-                " · Réapplique le profil."
+              ? "Réapplique le profil pour utiliser " +
+                (profile.channel === "nightly" ? "Nightly" : "Stable") +
+                "."
               : "FSR 4.1.2 Lite"
           }
           checked={profile.opti}
@@ -45,6 +52,19 @@ export function OptiSection({
           <Fold afterField label="Configuration" open={config} toggle={() => setConfig(!config)} />
           {config && (
             <>
+              <Row>
+                <DropdownItem
+                  label="Canal"
+                  menuLabel="Canal OptiScaler"
+                  disabled={busy}
+                  selectedOption={profile.channel}
+                  rgOptions={[
+                    { label: "Stable", data: "stable" },
+                    { label: "Nightly", data: "nightly" },
+                  ]}
+                  onChange={(option) => edit({ channel: option.data === "nightly" ? "nightly" : "stable" })}
+                />
+              </Row>
               {!rise && (
                 <Row>
                   <SliderField

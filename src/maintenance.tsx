@@ -4,14 +4,7 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import {
-  switchChannel,
-  cleanupShortcut,
-  disableProfile,
-  confirmLaunch,
-  previousVersion,
-  forgetProfile,
-} from "./backend";
+import { cleanupShortcut, disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
   activeProfiles,
@@ -31,7 +24,17 @@ import type { Panel } from "./state/panel";
 export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>, error: () => void) {
   const { wait, say, success } = panel;
   const confirm = confirmation(error);
-  async function componentAction(kind: Part, checkOnly: boolean) {
+  function componentAction(kind: Part, checkOnly: boolean) {
+    if (kind === "nightly" && !checkOnly)
+      return confirm(
+        "Installer OptiScaler Nightly ?",
+        "Version expérimentale. Deux DLL AMD sont téléchargées si nécessaire depuis des miroirs tiers et vérifiées par empreinte. Seul le cache Nightly sera modifié.",
+        "Installer",
+        () => runAction(kind, false)
+      );
+    return runAction(kind, checkOnly);
+  }
+  async function runAction(kind: Part, checkOnly: boolean) {
     wait(true);
     say("");
     try {
@@ -43,35 +46,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
-  function changeChannel(channel: string) {
-    const nightly = channel === "nightly";
-    confirm(
-      "Passer à OptiScaler " + (nightly ? "Nightly" : "Stable") + " ?",
-      (nightly
-        ? "Version expérimentale. Deux DLL AMD sont téléchargées depuis des miroirs tiers et vérifiées par empreinte. "
-        : "") +
-        "Seul le cache change. Pour migrer un jeu, ferme-le puis sélectionne « Appliquer au jeu » dans son profil.",
-      "Changer de canal",
-      async () => {
-        if (Router.MainRunningApp) return say("Ferme le jeu avant de changer de canal.");
-        wait(true);
-        say("");
-        try {
-          const started = await switchChannel(channel);
-          await loadComponents();
-          if (!started) say("Canal indisponible. Vérifie les composants.");
-        } catch {
-          error();
-        } finally {
-          wait(false);
-        }
-      }
-    );
-  }
   function restoreVersion(kind: Part, version: string) {
     confirm(
       "Revenir à " + parts[kind] + " " + version + " ?",
-      kind === "opti"
+      kind === "opti" || kind === "nightly"
         ? "Le cache sera restauré. Réapplique ensuite les profils concernés, jeu fermé."
         : "Le moteur MAKO partagé sera restauré. Les profils resteront inchangés.",
       "Restaurer",
@@ -235,6 +213,6 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
-  return { changeChannel, componentAction, restoreVersion, cleanupProfiles, disableAll };
+  return { componentAction, restoreVersion, cleanupProfiles, disableAll };
 }
 export type Maintenance = ReturnType<typeof maintenanceActions>;

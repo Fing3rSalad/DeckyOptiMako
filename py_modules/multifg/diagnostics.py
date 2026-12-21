@@ -3,7 +3,7 @@ from pathlib import Path
 from .defaults import DEFAULT_HOOK
 from contextlib import contextmanager
 import re, shlex, shutil, tempfile, time
-from . import optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd
+from . import releases, optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd
 
 
 def health(cache, patch):
@@ -12,7 +12,7 @@ def health(cache, patch):
     meta = patch.get("reframework")
     if meta:
         required[ref.filename(meta["mode"])] = meta["sha"]
-    required.update(games.support_files(cache/"opti",patch))
+    required.update(games.support_files(cache/("nightly" if releases.is_nightly(patch.get("version")) else "opti"),patch))
     missing = []
     for name,expected in required.items():
         path = folder/name
@@ -200,7 +200,7 @@ def preflight(home, app, current, data, opti, mako, hook, records):
 def replacements(cache,patch):
     folder=Path(patch["folder"])
     required={patch.get("hook",DEFAULT_HOOK):patch["proxy"]}
-    required.update(games.support_files(cache/"opti",patch))
+    required.update(games.support_files(cache/("nightly" if releases.is_nightly(patch.get("version")) else "opti"),patch))
     if meta:=patch.get("reframework"):
         required[ref.filename(meta["mode"])]=meta["sha"]
     return {name:amd.digest(folder/name) for name,expected in required.items()

@@ -40,7 +40,7 @@ ACTIVE = MAKO+"active-renderer.json"
 def allowed(kind, name):
     if not name or Path(name).as_posix()!=name or ".." in Path(name).parts or Path(name).is_absolute():
         return False
-    if kind=="opti":
+    if kind in releases.OPTI_KINDS:
         return name in ("dxgi.dll","version","OptiScaler.ini") or name.startswith("OptiScaler/")
     if kind!="mako":
         return False
@@ -54,7 +54,7 @@ def allowed(kind, name):
 def inventory(kind, root):
     if root.is_symlink():
         raise ValueError("Dossier de composant inattendu.")
-    if kind=="opti":
+    if kind in releases.OPTI_KINDS:
         paths = {}
         for path in root.rglob("*"):
             name = path.relative_to(root).as_posix()
@@ -82,45 +82,52 @@ def inventory(kind, root):
 
 
 def previous(cache, kind):
-    if kind not in ("opti","mako"):
+    if kind not in (*releases.OPTI_KINDS,"mako"):
         return ""
     base=cache/("previous-"+kind)
     try:
         if not base.is_symlink() and cleanup.regular(base,"snapshot.json"):
             v=json.loads((base/"snapshot.json").read_text())["version"]
-            if (kind=="opti" and releases.is_nightly(v)) or (isinstance(v,str) and re.fullmatch(r"v?\d+\.\d+\.\d+",v)):
+            if isinstance(v,str) and (releases.matches_kind(kind,v) or (kind=="mako" and re.fullmatch(r"v?\d+\.\d+\.\d+",v))):
                 return v
     except (OSError,ValueError,KeyError,TypeError):
         pass
     return ""
 
 
+def split_channels(cache):
+    """Move legacy nightly bundles once, without touching any game or profile."""
+    for old,new,version in (
+        ("opti","nightly",releases.cached_version(cache/"opti")),
+        ("previous-opti","previous-nightly",""),
+    ):
+        src, dest = cache/old, cache/new
+        if old=="previous-opti" and not src.is_symlink() and cleanup.regular(src,"snapshot.json"):
+            meta=json.loads((src/"snapshot.json").read_text())
+            version=meta.get("version") if isinstance(meta,dict) else None
+        if releases.is_nightly(version):
+            if dest.exists() or dest.is_symlink():
+                raise ValueError("Deux caches Nightly détectés. Vérifie les données OptiMako.")
+            src.rename(dest)
+
+
 def root_for(kind,home,cache):
-    return cache/"opti" if kind=="opti" else home/".local"
+    return cache/kind if kind in releases.OPTI_KINDS else home/".local"
 
 
 def install(kind,asset,home,cache,current,installer):
-    if not current or kind not in ("opti","mako"):
+    if kind in releases.OPTI_KINDS:
+        existing = releases.cached_version(cache/kind)
+        if ((cache/kind).exists() and not releases.matches_kind(kind,existing)) or (
+                "version" in asset and not releases.matches_kind(kind,asset["version"])):
+            raise ValueError("Cache OptiScaler incompatible avec le canal demandé.")
+    if not current or kind not in (*releases.OPTI_KINDS,"mako"):
         return installer(kind,asset,home,cache)
     cache.mkdir(parents=True,exist_ok=True)
     root=root_for(kind,home,cache)
     dest=cache/("previous-"+kind)
     if dest.is_symlink() or (dest.exists() and not previous(cache,kind)):
         raise ValueError("Sauvegarde précédente non reconnue.")
-    if kind=="opti" and releases.is_nightly(current)!=releases.is_nightly(asset.get("version")):
-        # A channel change has no same-channel rollback. Keep the existing
-        # snapshot until the replacement bundle has been verified and published.
-        inventory(kind,root)
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            retired = Path(tmp)/"retired"
-            if dest.exists():
-                dest.rename(retired)
-            try:
-                return installer(kind,asset,home,cache)
-            except Exception:
-                if retired.exists():
-                    retired.rename(dest)
-                raise
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         tmp=Path(tmp)
         stage=tmp/"snapshot"
@@ -166,7 +173,7 @@ def rollback(kind,home,cache,version):
     saved=inventory(kind,source)
     if saved!=meta["files"] or not saved:
         raise ValueError("Sauvegarde incomplète.")
-    if kind=="opti":
+    if kind in releases.OPTI_KINDS:
         amd.verify_lite(source/"OptiScaler")
         actual=(source/"version").read_text().strip()
     else:
@@ -179,7 +186,7 @@ def rollback(kind,home,cache,version):
         if not cleanup.safe(root,name) or (root/name).exists():
             raise ValueError(f"{name} existe déjà. Restauration annulée.")
     # Both staging and undo live on the destination filesystem.
-    with tempfile.TemporaryDirectory(dir=root.parent if kind=="opti" else root) as tmp:
+    with tempfile.TemporaryDirectory(dir=root.parent if kind in releases.OPTI_KINDS else root) as tmp:
         temp=Path(tmp)
         for name in saved:
             path=temp/"new"/name
@@ -290,7 +297,7 @@ def orphan_shortcut(home,settings,cache,records,app,file,data,token):
     verify()
     def commit(_):
         verify()
-        updated=dict(data,opti=None,mako=False,written=data["original"])
+        updated=dict(data,channel=releases.profile_channel(data),opti=None,mako=False,written=data["original"])
         updated.pop("pending_from",None)
         games.atomic_write(file,json.dumps(updated).encode())
     if not folder.exists():
@@ -301,7 +308,7 @@ def orphan_shortcut(home,settings,cache,records,app,file,data,token):
     if not any(cleanup.regular(folder,"OptiScaler/"+marker) for marker in (".optimako-owned",".legion-owned")):
         raise ValueError("Marqueur OptiMako absent. Aucun fichier retiré.")
     game=dict(appid=app,install_path=str(folder),install_found=True,name=data.get("name") or app)
-    games.deploy(game,cache/"opti",patch,False,commit=commit)
+    games.deploy(game,cache/releases.cache_key(releases.profile_channel(data)),patch,False,commit=commit)
 
 
 def orphans(home,settings,records):

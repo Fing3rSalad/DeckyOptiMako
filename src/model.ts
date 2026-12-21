@@ -1,5 +1,7 @@
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
-export type Part = "opti" | "mako" | "ref" | "patcher";
+export type Channel = "stable" | "nightly";
+export const optiKey = (channel?: Channel) => (channel === "nightly" ? "nightly" : "opti");
+export type Part = "opti" | "nightly" | "mako" | "ref" | "patcher";
 export type Game = {
   unavailable?: boolean;
   removalOnly?: boolean;
@@ -38,6 +40,7 @@ export type Profile = {
   refVersion: string;
   unconfirmed: boolean;
   refMode: string;
+  channel: Channel;
   hook: string;
   settings: Tuning;
   opti: boolean;
@@ -75,7 +78,17 @@ export type Orphan = {
   original: string;
   written: string;
 };
-export const parts = { opti: "OptiScaler", mako: "MAKO", ref: "REFramework", patcher: "OptiPatcher" };
+export function displayVersion(version?: string) {
+  return version?.replace(/^nightly-(\d{4})(\d{2})(\d{2})-[a-f0-9]{8}$/, "$3/$2/$1");
+}
+
+export const parts = {
+  opti: "OptiScaler Stable",
+  nightly: "OptiScaler Nightly",
+  mako: "MAKO",
+  ref: "REFramework",
+  patcher: "OptiPatcher",
+};
 export const { modes, hooks, riseHook, fps, reserveStep } = defaults;
 
 const labelsFor = (labels: string[]) => labels.map((label, notchIndex) => ({ label, notchIndex }));
@@ -91,7 +104,10 @@ export function needsApply(saved: Profile, draft: Profile, version?: string) {
     saved.mako !== draft.mako ||
     saved.opti !== draft.opti ||
     (draft.mako && saved.hdr !== draft.hdr) ||
-    (draft.opti && (saved.hook !== draft.hook || !!(version && saved.version && saved.version !== version)))
+    (draft.opti &&
+      (saved.channel !== draft.channel ||
+        saved.hook !== draft.hook ||
+        !!(version && saved.version && saved.version !== version)))
   );
 }
 
@@ -122,7 +138,7 @@ export function profileChanged(
     !!profile &&
     baseline?.id === profile.id &&
     (baseline.repair ||
-      needsApply(baseline, profile, installed?.opti) ||
+      needsApply(baseline, profile, installed?.[optiKey(profile.channel)]) ||
       (profile.opti &&
         (baseline.refMode !== refMode ||
           !!baseline.patcherVersion !== patcher ||
@@ -136,11 +152,15 @@ export function visibleParts(
   id?: string,
   installedRef?: string,
   patcher = false,
-  installedPatcher?: string
+  installedPatcher?: string,
+  channel?: Channel,
+  installedNightly?: string
 ) {
   return (Object.keys(parts) as Part[]).filter((k) => {
     if (k === "mako") return true;
     if (native) return false;
+    if (k === "opti" || k === "nightly")
+      return id ? k === optiKey(channel) : k === "opti" || !!installedNightly;
     if (k === "ref") return !!refMode || (!id && !!installedRef);
     if (k === "patcher") return patcher || (!id && !!installedPatcher);
     return true;

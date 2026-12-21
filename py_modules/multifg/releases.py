@@ -15,14 +15,45 @@ SOURCES = {"patcher":"optiscaler/OptiPatcher","ref":"praydog/REFramework-nightly
 
 
 NIGHTLY_REPO = "optiscaler/OptiScaler-nightly"
+SOURCES["nightly"] = NIGHTLY_REPO
+OPTI_KINDS = ("opti", "nightly")
 
 
 def is_nightly(version):
     return isinstance(version,str) and bool(re.fullmatch(r"nightly-\d{8}-[0-9a-f]{8}",version))
 
 
+def profile_channel(data):
+    patch = data.get("opti")
+    if patch:
+        return "nightly" if is_nightly(patch.get("version")) else "stable"
+    return "nightly" if data.get("channel")=="nightly" else "stable"
+
+
+def cache_key(channel):
+    if channel not in ("stable","nightly"):
+        raise ValueError("Canal OptiScaler invalide.")
+    return "nightly" if channel=="nightly" else "opti"
+
+
+def cached_version(root):
+    path = root/"version"
+    try:
+        if not root.is_symlink() and not path.is_symlink() and path.is_file():
+            return path.read_text().strip()
+    except (OSError,ValueError):
+        pass
+    return ""
+
+
+def matches_kind(kind,version):
+    if kind=="nightly":
+        return is_nightly(version)
+    return kind=="opti" and bool(re.fullmatch(r"\d+\.\d+\.\d+",version))
+
+
 def select(kind, releases):
-    repo = NIGHTLY_REPO if kind=="nightly" else SOURCES[kind]
+    repo = SOURCES[kind]
     for release in releases:
         tag = release["tag_name"]
         if release.get("draft"):
@@ -137,7 +168,7 @@ def release_assets(repo: str, tag: str) -> list[dict]:
 
 
 def latest(kind):
-    repo = NIGHTLY_REPO if kind=="nightly" else SOURCES[kind]
+    repo = SOURCES[kind]
     if kind=="patcher":
         return select(kind,[json.loads(_page(f"https://api.github.com/repos/{repo}/releases/tags/rolling"))])
     if kind in ("ref","nightly"):
@@ -322,7 +353,9 @@ def install(kind, asset, home, cache):
             op.prepare(archive,folder,asset,source,op.catalogue(cache)[0])
             return op.publish(folder,cache/kind)
         else:
-            prepare_opti(archive, folder, cache/"opti/OptiScaler",is_nightly(asset["version"]))
+            if not matches_kind(kind,asset["version"]):
+                raise ValueError("Canal OptiScaler incohérent.")
+            prepare_opti(archive, folder, cache/kind/"OptiScaler",kind=="nightly")
             (folder / "version").write_text(asset["version"])
         old = cache / kind
         if old.is_symlink() or (old.exists() and not old.is_dir()):

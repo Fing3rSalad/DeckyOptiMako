@@ -37,9 +37,11 @@ Le panneau Steam peut suspendre temporairement MAKO. L’indication du plugin re
 
 ## Régler OptiScaler
 
-Jeu fermé, ouvre **Composants → Canal OptiScaler**. **Stable** est le choix initial. **Nightly** suit les [préversions v10](https://github.com/optiscaler/OptiScaler-nightly/releases). La vérification quotidienne et le bouton de mise à jour suivent le canal du cache. Un changement de canal remplace ce cache après vérification. La restauration de la version précédente reste disponible pour les mises à jour au sein du même canal.
+Jeu fermé, active OptiScaler dans le profil puis ouvre **OptiScaler → Configuration → Canal**. **Stable** est le choix initial des nouveaux profils. **Nightly** suit les [préversions v10](https://github.com/optiscaler/OptiScaler-nightly/releases). Si le canal manque, installe-le dans **Composants**, puis sélectionne **Appliquer au jeu**. Le changement concerne uniquement ce profil. Désactiver OptiScaler conserve le choix. Réinitialiser le profil rétablit Stable.
 
-Pour migrer un jeu déjà équipé, ouvre son profil et sélectionne **Appliquer au jeu**. Les autres jeux gardent leurs propres fichiers jusqu’à la prochaine application de leur profil. Le nouveau modèle INI reprend les préférences compatibles. Une seule sauvegarde par jeu conserve les réglages modifiés de chaque format. Si un mod inconnu bloque le remplacement, déplace-le hors du dossier OptiScaler avant de réessayer.
+À l’accueil, **Composants** permet de gérer Stable et la Nightly installée séparément. Dans un profil, seul le canal choisi apparaît. Les deux caches disposent de leurs propres vérifications, notifications et versions de secours. La vérification quotidienne commune inclut la Nightly si elle est installée. Une mise à jour du cache laisse les jeux intacts jusqu’à la prochaine application des profils concernés.
+
+Lors de la migration depuis le sélecteur global, chaque jeu équipé conserve la version effectivement installée. Le cache Nightly existant est déplacé sans téléchargement. Les deux formats de configuration restent séparés dans la sauvegarde des préférences du jeu. Si un mod inconnu bloque le remplacement, déplace-le hors du dossier OptiScaler avant de réessayer.
 
 La nightly utilise notamment Fsr4GpuSupport=4, Fsr4Model=3, Dx12Upscaler=ffx et Dx11Upscaler=ffx_12. FakeNVAPI est intégré. Les deux bibliothèques AMD supplémentaires (amdxcffx64.dll et amdvkffx64.dll) proviennent de [GitLab](https://gitlab.com/db1261/fsr4-files) ou du miroir de secours indiqué par [fsr4-lite-steamos](https://github.com/drew1522/fsr4-lite-steamos/blob/main/sml_assets.py). Leurs empreintes SHA-256 sont fixées dans le plugin. Si elles ne correspondent pas, le changement est annulé.
 

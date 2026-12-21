@@ -1,6 +1,5 @@
 import { callable, toaster } from "@decky/api";
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
-export const switchChannel = callable<[string], boolean>("switch_channel");
 export const previousVersion = callable<[Part, string], string>("previous_version");
 export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");
 export const disableProfile = callable<[string, string, string], { launch?: string; error?: string }>(
@@ -54,6 +53,7 @@ export const configure = callable<
     string,
     boolean,
     Record<string, string> | null,
+    Profile["channel"],
   ],
   { launch?: string; error?: string }
 >("configure");

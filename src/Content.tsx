@@ -17,7 +17,7 @@ import {
   useFolds,
   viewed,
 } from "./state/session";
-import { connectionError, panelGame, sections, visibleParts, type Game } from "./model";
+import { optiKey, connectionError, panelGame, sections, visibleParts, type Game } from "./model";
 import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
 import { PanelStyles, Footer, SectionDivider } from "./components/Layout";
@@ -114,11 +114,20 @@ export function Content() {
     !removalOnly &&
     !!info &&
     !!profile &&
-    ((profile.opti && !info.installed.opti) || (profile.mako && !info.installed.mako));
+    ((profile.opti && !info.installed[optiKey(profile.channel)]) || (profile.mako && !info.installed.mako));
   const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
   const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
   const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
-  const available = visibleParts(native, refMode, id, info?.installed.ref, patcher, info?.installed.patcher);
+  const available = visibleParts(
+    native,
+    refMode,
+    id,
+    info?.installed.ref,
+    patcher,
+    info?.installed.patcher,
+    profile?.channel,
+    info?.installed.nightly
+  );
   const actions = maintenanceActions(panel, ref, error);
   return (
     <div ref={ref} data-optimako-panel="">
@@ -171,7 +180,7 @@ export function Content() {
               setConfig={setConfig}
               refMode={refMode}
               shortcuts={shortcuts}
-              installed={info?.installed.opti}
+              installed={info?.installed[optiKey(profile.channel)]}
             />
           ))}
         <SectionDivider afterFold={!removalOnly && endsWithFold} />

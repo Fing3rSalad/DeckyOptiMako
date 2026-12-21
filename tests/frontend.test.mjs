@@ -14,6 +14,17 @@ import {
   connectionError,
 } from "../src/model.ts";
 
+test("A game follows only its selected OptiScaler channel", () => {
+  const versions = { opti: "0.9.5", nightly: "nightly-20261221-08d1e649" };
+  const p = {id:"42", opti:true, channel:"nightly", version:versions.nightly, refMode:""};
+  assert.equal(profileChanged(false,p,p,"",versions),false);
+  assert.equal(profileChanged(false,p,{...p,channel:"stable"},"",versions),true);
+  assert.equal(profileChanged(false,p,p,"",{...versions,opti:"0.9.6"}),false);
+  assert.equal(profileChanged(false,p,p,"",{...versions,nightly:"new"}),true);
+  assert.deepEqual(visibleParts(false,"","42","",false,"","nightly"),["nightly","mako"]);
+  assert.deepEqual(visibleParts(false,"",undefined,"",false,"",undefined,versions.nightly),["opti","nightly","mako"]);
+});
+
 test("An absent Steam game offers no fresh profile, but a saved one remains removable", () => {
   assert.equal(panelGame("42", undefined, false, false).unavailable, true);
   assert.equal(panelGame("42", undefined, true, false).unavailable, false);

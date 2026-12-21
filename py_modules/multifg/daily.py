@@ -43,7 +43,6 @@ class Daily:
         self.path = path
         self.task = None
         self.keys = ()
-        self.nightly = False
         self.notified = {}
         self.stamp = ""
         self.latest = {}
@@ -53,6 +52,10 @@ class Daily:
             self.latest = {k:v for k,v in data["latest"].items() if k in releases.SOURCES and number(v)}
             self.stamp = stamp.isoformat(timespec="minutes")
             self.notified = {k:v for k,v in data.get("notified",{}).items() if k in releases.SOURCES and number(v)}
+            # Versions before 0.1.55 stored both channels under the same key.
+            for values in (self.latest,self.notified):
+                if releases.is_nightly(values.get("opti")):
+                    values.setdefault("nightly",values.pop("opti"))
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             self.latest, self.notified, self.stamp = {}, {}, ""
 
@@ -68,12 +71,14 @@ class Daily:
     def running(self):
         return self.task is not None and not self.task.done()
 
-    def ensure(self, now=None, *, include_ref=False, include_patcher=False):
+    def ensure(self, now=None, *, include_ref=False, include_patcher=False, include_nightly=False):
         now = now or datetime.now()
         if self.running() or self.stamp[:10] == now.date().isoformat():
             return
         self.stamp = now.isoformat(timespec="minutes")
         keys = ["opti","mako"]
+        if include_nightly:
+            keys.append("nightly")
         if include_ref:
             keys.append("ref")
         if include_patcher:
@@ -97,8 +102,7 @@ class Daily:
     async def check(self):
         async def fetch(key):
             try:
-                source = "nightly" if key=="opti" and self.nightly else key
-                asset = await asyncio.to_thread(releases.latest,source)
+                asset = await asyncio.to_thread(releases.latest,key)
                 if number(asset["version"]):
                     self.latest[key] = asset["version"]
                     self.save()

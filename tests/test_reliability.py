@@ -78,48 +78,51 @@ class Reliability(unittest.TestCase):
         fake = support/"fakenvapi.ini"
         stable = cfg.read_text()+"[FSR]\nFsr4Update=true\nExtra=auto\n[Menu]\nShortcutKey=45\n"
         nightly = cfg.read_text()+"[FSR]\nFsr4GpuSupport=4\nFsr4Model=3\nExtra=auto\n[Menu]\nShortcutKey=45\n"
-        def select(night):
-            cfg.write_text(nightly if night else stable)
-            (self.bundle/"version").write_text("nightly-20261221-08d1e649" if night else "0.9.5")
-            if night:
-                fake.unlink()
-                (support/"loader.dll").write_bytes(b"loader")
-            else:
-                fake.write_text("Test=auto\n")
-                (support/"loader.dll").unlink(missing_ok=True)
-        select(False)
+        import shutil
+        cfg.write_text(stable)
+        fake.write_text("Test=auto\n")
+        other = self.home/"nightly"
+        shutil.copytree(self.bundle,other)
+        (other/"OptiScaler.ini").write_text(nightly)
+        (other/"version").write_text("nightly-20261221-08d1e649")
+        (other/"OptiScaler/fakenvapi.ini").unlink()
+        (other/"OptiScaler/loader.dll").write_bytes(b"loader")
+        def select(channel):
+            return main.apply("45",line,True,False,2,"balanced",channel=channel)["launch"]
         line=self.apply("--launcher-skip")
         live.write_text(live.read_text().replace("Extra=auto","Extra=stable").replace("Key=45","Key=50"))
         aux=self.folder/"OptiScaler/fakenvapi.ini"
         aux.write_text("Test=yes\n")
         log=self.folder/"fakenvapi.log"
         log.write_text("FakeNVAPI log")
-        select(True)
         with self.assertRaises(ValueError):
-            self.apply(line)
+            select("nightly")
         with patch.dict(games.DRIVERS,{},clear=True):
             with self.fail_manifest(),self.assertRaises(OSError):
-                self.apply(line)
+                select("nightly")
             self.assertTrue(aux.exists() and log.exists() and patcher.exists())
-            self.assertEqual(self.apply(line),line)
+            self.assertEqual(select("nightly"),line)
             self.assertFalse(aux.exists() or log.exists())
             self.assertTrue(patcher.exists())
             self.assertIn("Extra=auto",live.read_text())
             self.assertIn("ShortcutKey=50",live.read_text())
             self.assertNotIn("Fsr4Update",live.read_text())
             live.write_text(live.read_text().replace("Extra=auto","Extra=night").replace("Fsr4Model=3","Fsr4Model=7"))
-            select(False)
-            self.apply(line)
+            select("stable")
             self.assertEqual(aux.read_text(),"Test=yes\n")
             self.assertIn("Extra=stable",live.read_text())
             self.assertNotIn("Fsr4Model",live.read_text())
             self.assertFalse((self.folder/"OptiScaler/loader.dll").exists())
-            select(True)
-            self.apply(line)
+            select("nightly")
             self.assertIn("Extra=night",live.read_text())
             self.assertIn("Fsr4Model=3",live.read_text())
             self.assertEqual(self.apply(line,False),"--launcher-skip")
             self.assertFalse((self.folder/"OptiScaler").exists())
+            self.assertEqual(main.state("45")[1]["channel"],"nightly")
+            self.assertEqual(cfg.read_text(),stable)
+            self.assertEqual((other/"OptiScaler.ini").read_text(),nightly)
+            self.apply("--launcher-skip")
+            self.assertIn("Fsr4Model=3",live.read_text())
 
     def test_failed_switch_keeps_current_bundle_and_rollback(self):
         def install(kind,asset,home,cache):
@@ -128,13 +131,42 @@ class Reliability(unittest.TestCase):
             raise OSError("offline")
         m=main.maintenance
         m.install("opti",dict(version="0.9.6"),self.home,self.home,"0.9.5",install)
-        asset=dict(version="nightly-20261221-08d1e649")
+        asset=dict(version="0.9.7")
         with self.assertRaises(OSError):
             m.install("opti",asset,self.home,self.home,"0.9.6",fail)
         self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
         self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
-        m.install("opti",asset,self.home,self.home,"0.9.6",install)
-        self.assertFalse(m.previous(self.home,"opti"))
+        with self.assertRaises(ValueError):
+            m.install("opti",dict(version="nightly-20261221-08d1e649"),self.home,self.home,"0.9.6",install)
+
+    def test_migrate_legacy_nightly(self):
+        import json
+        old="nightly-20261220-08d1e649"
+        current="nightly-20261221-08d1e649"
+        (self.bundle/"version").write_text(old)
+        def installer(kind,asset,home,cache):
+            (self.bundle/"version").write_text(asset["version"])
+        m=main.maintenance
+        m.split_channels(self.home)
+        self.assertEqual(main.versions()["opti"],"")
+        self.assertEqual(main.versions()["nightly"],old)
+        self.bundle=self.home/"nightly"
+        m.install("nightly",dict(version=current),self.home,self.home,old,installer)
+        self.bundle.rename(self.home/"opti")
+        (self.home/"previous-nightly").rename(self.home/"previous-opti")
+        m.split_channels(self.home)
+        m.split_channels(self.home)
+        self.assertEqual(m.previous(self.home,"nightly"),old)
+        self.assertEqual(m.previous(self.home,"opti"),"")
+        self.assertEqual(main.releases.profile_channel({"opti":{"version":current}}),"nightly")
+        self.assertEqual(main.releases.profile_channel({}),"stable")
+        m.rollback("nightly",self.home,self.home,old)
+        self.assertEqual(main.versions()["nightly"],old)
+        path=self.home/"daily.json"
+        path.write_text(json.dumps(dict(checked="2026-12-21",latest=dict(opti=current),notified=dict(opti=old))))
+        check=main.daily.Daily(path)
+        self.assertEqual(check.latest,{"nightly":current})
+        self.assertEqual(check.notified,{"nightly":old})
 
     def test_nightly_source_and_daily(self):
         from multifg import releases,daily
@@ -151,17 +183,16 @@ class Reliability(unittest.TestCase):
         self.assertEqual(daily.action("0.9.5",version,False),"unknown")
         last="nightly-20261220-08d1e649"
         check=daily.Daily(self.home/"daily.json")
-        check.nightly=True
         async def run():
-            check.ensure()
+            check.ensure(include_nightly=True)
             await check.task
         with patch.object(releases,"latest",side_effect=lambda key:dict(version=version if key=="nightly" else "1.0.0")) as latest:
             asyncio.run(run())
             latest.assert_any_call("nightly")
-            self.assertEqual(check.claim({"opti":last}),{"opti":version})
-            self.assertFalse(daily.Daily(check.path).claim({"opti":last}))
+            self.assertEqual(check.claim({"nightly":last}),{"nightly":version})
+            self.assertFalse(daily.Daily(check.path).claim({"nightly":last}))
             asyncio.run(run())
-            self.assertEqual(latest.call_count,2)
+            self.assertEqual(latest.call_count,3)
 
     def test_nightly_config_and_bad_driver(self):
         from multifg import releases

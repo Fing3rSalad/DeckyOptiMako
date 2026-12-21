@@ -48,24 +48,24 @@ def runner():
 
 
 def versions():
-    opti = CACHE/"opti/version"
+    installed = {}
+    for kind in releases.OPTI_KINDS:
+        value = releases.cached_version(CACHE/kind)
+        installed[kind] = value if releases.matches_kind(kind,value) else ""
     mako = HOME/".local/share/mako-render/active-renderer.json"
     try:
         version = json.loads(mako.read_text())["version"] if runner() else ""
     except (OSError,ValueError,KeyError,TypeError):
         version = ""
-    try:
-        opti_version = opti.read_text().strip()
-    except (OSError,ValueError):
-        opti_version = ""
     if not daily.number(version):
         version = ""
-    return {"patcher":op.active(CACHE)[0],"ref":ref.installed(CACHE/"reframework"), "opti":opti_version if releases.is_nightly(opti_version) or re.fullmatch(r"\d+\.\d+\.\d+",opti_version) else "", "mako":version}
+    return dict(installed,patcher=op.active(CACHE)[0],ref=ref.installed(CACHE/"reframework"),mako=version)
 
 
 def ensure_daily():
-    DAILY.nightly = releases.is_nightly(versions()["opti"])
-    DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")),include_patcher=bool(op.active(CACHE)[0]))
+    installed = versions()
+    DAILY.ensure(include_ref=bool(installed["ref"]),include_patcher=bool(installed["patcher"]),
+                 include_nightly=bool(installed["nightly"]))
 
 
 def valid_relative_name(name):
@@ -169,7 +169,7 @@ def disable_integration(app,current,token):
                  expected_identity=identity)
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, *, expected_identity=None):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, expected_identity=None):
     if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,reset)):
         raise ValueError("Options de profil invalides.")
     if reset:
@@ -178,6 +178,12 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     games.validate_mako(factor,mode)
     games.override(hook)
     file, old = state(app)
+    prior_channel = releases.profile_channel(old)
+    if reset:
+        channel = "stable"
+    elif channel is None or not opti:
+        channel = prior_channel
+    kind = releases.cache_key(channel)
     prior_profile = games._identity(file)
     if expected_identity is not None and prior_profile!=expected_identity:
         raise ValueError("Profil modifié. Réessaie.")
@@ -208,7 +214,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Installe MAKO.")
     if opti and not old.get("opti") and external.scan(game,current)[0]:
         raise ValueError("OptiScaler externe détecté. Retire cette installation avant de continuer.")
-    if opti and not versions()["opti"]:
+    if opti and not versions()[kind]:
         raise ValueError("Installe OptiScaler.")
     base = games.original_options(app,current,old,HOME)
     folder = HOME/".config/mako-render"
@@ -226,7 +232,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     def commit(patch):
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
-                    hook=hook,original=base,written=launch)
+                    hook=hook,channel=channel,original=base,written=launch)
         if reset:
             backups = games.cleanup.archives(CACHE,app)
             if backups:
@@ -243,7 +249,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
 
     if opti or (old.get("opti") and (not removing or game["install_found"])):
         with diagnostics.preserve_replaced(game,CACHE,app,old.get("opti"),confirmed if opti else None):
-            games.deploy(game,CACHE/"opti",old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
+            games.deploy(game,CACHE/(kind if opti else releases.cache_key(prior_channel)),old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
     return {"launch":launch}
@@ -275,15 +281,13 @@ def external_action(app,current,kind,token):
     return dict(launch=plan["launch"])
 
 
-async def perform(kind,channel=None):
+async def perform(kind):
     async with LOCK:
         try:
             # Revalidate the release and checksum at download time.
             current = versions()[kind]
-            nightly = channel=="nightly" if channel else releases.is_nightly(current)
-            source = "nightly" if kind=="opti" and nightly else kind
-            asset = await asyncio.to_thread(releases.latest,source)
-            if not channel and daily.action(current,asset["version"],False) not in ("install","update"):
+            asset = await asyncio.to_thread(releases.latest,kind)
+            if daily.action(current,asset["version"],False) not in ("install","update"):
                 DAILY.latest[kind] = asset["version"]
                 DAILY.save()
                 JOB.update(message="Aucune mise à jour nécessaire.",until=time.monotonic()+4)
@@ -328,16 +332,14 @@ class Plugin:
         remaining=JOB.get("until",0)-time.monotonic()
         msg=JOB["message"] if not JOB.get("until") or remaining>0 else ""
         return dict(busy=JOB["busy"],message=msg,expires=max(0,int(remaining*1000)),
-                    previous={k:maintenance.previous(CACHE,k) for k in ("opti","mako")},
+                    previous={k:maintenance.previous(CACHE,k) for k in (*releases.OPTI_KINDS,"mako")},
                     installed=installed, **DAILY.status(installed))
 
     async def previous_version(self,kind:str,version:str):
-        if LOCK.locked() or JOB["busy"] or DAILY.running() or kind not in ("opti","mako"):
+        if LOCK.locked() or JOB["busy"] or DAILY.running() or kind not in (*releases.OPTI_KINDS,"mako"):
             return "Action indisponible."
         async with LOCK:
             try:
-                if kind=="opti" and releases.is_nightly(version)!=releases.is_nightly(versions()["opti"]):
-                    return "Utilise le sélecteur de canal."
                 await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version)
                 if versions()[kind]!=version:
                     return "Vérifie la version restaurée."
@@ -438,7 +440,7 @@ class Plugin:
                 check["external"]=await asyncio.to_thread(lambda:external.inspect(records(app).get(app),current,data))
             except (OSError,ValueError):
                 check["note"]=check.get("note") or "Intégrations externes non vérifiables."
-        return dict(**check,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
+        return dict(**check,channel=releases.profile_channel(data),patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
@@ -452,15 +454,6 @@ class Plugin:
                 del data["pending_from"]
                 games.atomic_write(file,json.dumps(data).encode())
             return True
-
-    async def switch_channel(self,channel:str):
-        if channel not in ("stable","nightly") or LOCK.locked() or JOB["busy"] or DAILY.running():
-            return False
-        if releases.is_nightly(versions()["opti"]) == (channel=="nightly"):
-            return False
-        JOB.update(busy=True,until=0,message="Téléchargement et vérification…")
-        self.job = asyncio.create_task(perform("opti",channel))
-        return True
 
     async def update(self, kind:str):
         if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:
@@ -514,13 +507,13 @@ class Plugin:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
                 first_patcher = opti and not op.active(CACHE)[0]
-                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed)
+                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel)
                 if first_patcher and (version:=op.active(CACHE)[0]):
                     DAILY.latest["patcher"] = version
                     DAILY.save()
@@ -531,6 +524,10 @@ class Plugin:
 
     async def _main(self):
         try:
+            maintenance.split_channels(CACHE)
+        except (OSError,ValueError):
+            decky.logger.exception("Séparation des caches OptiScaler")
+        try:
             await asyncio.to_thread(ref.bootstrap,CACHE/"reframework")
         except (OSError,ValueError):
             decky.logger.exception("Initialisation du catalogue REFramework")
@@ -539,7 +536,8 @@ class Plugin:
         except (OSError,ValueError):
             decky.logger.exception("Initialisation du catalogue OptiPatcher")
         try:
-            await asyncio.to_thread(releases.enable_dx11, CACHE/"opti")
+            for kind in releases.OPTI_KINDS:
+                await asyncio.to_thread(releases.enable_dx11, CACHE/kind)
         except OSError:
             decky.logger.exception("Mise à jour du modèle DirectX 11")
         decky.logger.info("OptiMako prêt")

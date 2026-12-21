@@ -49,7 +49,8 @@ export function useApplyProfile(
         profile.settings,
         hook,
         defaults,
-        confirmedFiles ?? null
+        confirmedFiles ?? null,
+        profile.channel
       );
       if (r.launch === undefined) return say(r.error || "Échec de la configuration.");
       const updated = await game(id, false, r.launch);
