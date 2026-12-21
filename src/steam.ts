@@ -1,4 +1,5 @@
 import { Router } from "@decky/ui";
+import { steamTitle } from "./steamTitle";
 import { timing } from "./model";
 import { sharedSource } from "./state/store";
 const LIBRARY_APP = /^\/library\/app\/(\d+)\/?$/;
@@ -35,9 +36,9 @@ export const detectedGame = sharedSource<SelectedGame>(null, (publish) => {
     const next: SelectedGame = running
       ? { appid: String(Number(running.appid) >>> 0), name: running.display_name, source: "running" }
       : appid
-        ? { appid, source: "library" }
+        ? { appid, name: steamTitle(appid), source: "library" }
         : null;
-    if (prev?.appid === next?.appid && prev?.source === next?.source) return;
+    if (prev?.appid === next?.appid && prev?.source === next?.source && prev?.name === next?.name) return;
     prev = next;
     publish(next);
   };
