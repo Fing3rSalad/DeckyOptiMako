@@ -60,13 +60,19 @@ class OptiMakoTests(unittest.TestCase):
         self.assertNotIn("-dx12",games.options("-dx11","1623730",None,True,False))
         self.assertNotIn("-dx12",games.options("","1623730","mako-launch",False,True))
 
-    def test_legacy(self):
-        old = games.OPTI + "/home/user/.local/bin/mako-run %command% --launcher-skip"
-        self.assertEqual(games.legacy_options("292030",old),"--launcher-skip")
-        self.assertEqual(games.legacy_options("1128920",""),"")
-        self.assertEqual(games.legacy_options("1128920",games.OPTI+"%command%"),"")
-        self.assertEqual(games.legacy_options("292030",old+" -custom"),old+" -custom")
-        self.assertEqual(games.legacy_options("123",old),old)
+    def test_no_manifest_no_ownership(self):
+        for app, extra in (("292030"," --launcher-skip"),("1128920","")):
+            line = games.override("dxgi.dll")+"/home/user/.local/bin/mako-run %command%"+extra
+            self.assertEqual(games.original_options(app,line,{},Path("/home/user")),line)
+
+    def test_palworld_preserves_manual_edits(self):
+        for original,expected in [("%command%","%command%"),("%command% -dx12","%command% -dx12")]:
+            line=games.options(original,"1623730",None,True,False)
+            old=dict(original=original,written=line,opti=dict(hook="dxgi.dll"))
+            self.assertEqual(games.original_options("1623730",line+" -custom",old,Path(".")),expected+" -custom")
+        old=dict(original="",written=line,opti=dict(hook="dxgi.dll"))
+        manual=line.replace("-dx12","-dx12custom")
+        self.assertEqual(games.original_options("1623730",manual,old,Path(".")),"%command% -dx12custom")
 
     def test_options(self):
         base="MANGOHUD=1 %command% -dx12"
@@ -168,8 +174,8 @@ class OptiMakoTests(unittest.TestCase):
             self.assertTrue((root/"Demo.exe").exists())
 
     def test_witcher_mako_switch(self):
-        opts=games.options("--launcher-skip","292030","/home/jean-pierre/.local/bin/mako-launch",True,True)
-        self.assertEqual(opts, games.OPTI+"MAKO_PROFILE=optimako-292030 /home/jean-pierre/.local/bin/mako-launch %command% --launcher-skip")
+        opts=games.options("--launcher-skip","292030","/home/user/.local/bin/mako-launch",True,True)
+        self.assertEqual(opts, games.override("dxgi.dll")+"MAKO_PROFILE=optimako-292030 /home/user/.local/bin/mako-launch %command% --launcher-skip")
 
     def test_hdr_per_game(self):
         with tempfile.TemporaryDirectory() as tmp:

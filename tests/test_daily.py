@@ -10,6 +10,14 @@ from multifg import daily
 
 
 class DailyTests(unittest.IsolatedAsyncioTestCase):
+    def test_invalid_cached_notices_cannot_suppress_recheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file=Path(tmp)/"daily.json"
+            file.write_text('{"checked":"2026-12-20","latest":{"mako":"5.7.0"},"notified":[]}')
+            state=daily.Daily(file)
+            self.assertEqual(state.stamp,"")
+            self.assertEqual(state.latest,{})
+
     def test_numeric_comparison(self):
         for local, remote, result in [
             ("5.9.0","5.10.0","update"), ("0.9.5","v0.9.5","current"),

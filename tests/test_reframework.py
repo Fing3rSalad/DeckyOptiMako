@@ -220,6 +220,18 @@ class RefTests(unittest.TestCase):
             self.assertEqual(len(current),1)
             self.assertEqual((current[0]/"OptiScaler.ini").read_text(),value)
 
+    def test_backup_rotation_leaves_personal_files_intact(self):
+        old=self.deploy()
+        self.runtime()
+        self.deploy(old,False)
+        backup=next((self.bundle.parent/"recovery").iterdir())
+        personal=backup/"personal.lua"
+        personal.write_text("custom")
+        old=self.deploy()
+        (self.root/"OptiScaler.ini").write_text("new preferences")
+        self.deploy(old,False)
+        self.assertEqual(personal.read_text(),"custom")
+
     def test_failed_or_empty_backup_keeps_last(self):
         base=self.bundle.parent/"recovery"
         old=self.deploy()

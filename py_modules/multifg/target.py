@@ -1,23 +1,14 @@
 """Détection des exécutables adaptée de Decky Framegen (voir licenses)."""
 import os, re, subprocess, decky
 from pathlib import Path
-BAD_EXE_SUBSTRINGS = [
-    "crashreport",
-    "crashreportclient",
-    "crashsender",
-    "eac",
-    "easyanticheat",
-    "beclient",
-    "eosbootstrap",
-    "benchmark",
-    "uninstall",
-    "setup",
-    "launcher",
-    "updater",
-    "bootstrap",
-    "_redist",
-    "prereq",
-]
+# Match the executable itself. A parent directory may contain "launcher",
+# and "eac" occurs in real game names such as "Beach".
+AUXILIARY = re.compile(
+    r"crash(?:report|sender|pad)|easyanticheat|(?:^|[-_])eac(?:[-_.]|$)|beclient|"
+    r"eosbootstrap|benchmark|uninstall|unins\d*\.exe|setup(?:_x(?:64|86))?\.exe|launcher|updater|"
+    r"bootstrap|_redist|prereq|vc_redist|start_protected_game", re.I
+)
+
 
 class Target:
     def _normalized_path_string(self, value: str) -> str:
@@ -64,15 +55,15 @@ class Target:
             score += 120
         if sanitized_root and sanitized_root in sanitized_name:
             score += 90
-        for bad in BAD_EXE_SUBSTRINGS:
-            if bad in normalized:
-                score -= 200
         score -= len(exe.parts)
         return score
 
     def _is_bad_exe(self, exe: Path) -> bool:
-        normalized = self._normalized_path_string(str(exe))
-        return any(bad in normalized for bad in BAD_EXE_SUBSTRINGS)
+        return bool(AUXILIARY.search(exe.name))
+
+    def preferred(self, candidates, root, name):
+        return max((p for p in candidates if not self._is_bad_exe(p)),
+                   key=lambda p: self._exe_score(p,root,name),default=None)
 
     def _best_running_executable(self, candidates: list[Path]) -> Path | None:
         if not candidates:
@@ -110,14 +101,9 @@ class Target:
             dx11 = next((exe for exe in candidates if exe.name.lower() == "bg3_dx11.exe"), None)
             if dx11:
                 return dx11.parent, dx11
-        # A running launcher isn't the game (Soulframe: Tools/Launcher.exe stays open next to the game and failed
-        # with OptiScaler in its folder), so only a running exe that doesn't look like a launcher/updater wins
-        running_exe = self._best_running_executable(
-            [exe for exe in candidates if not self._is_bad_exe(exe)] or candidates)
-        if running_exe and not self._is_bad_exe(running_exe):
-            return running_exe.parent, running_exe
-        best = max(candidates, key=lambda exe: self._exe_score(exe, install_root, game_info["name"]))
-        return best.parent, best
+        # Deployment already checks for running processes separately.
+        best = self.preferred(candidates,install_root,game_info["name"])
+        return (best.parent,best) if best else (install_root,None)
 
     def _is_game_running(self, game_info: dict) -> bool:
         install_root = Path(game_info["install_path"])

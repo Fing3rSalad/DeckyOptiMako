@@ -133,6 +133,23 @@ def archives(cache, app):
     return sorted(found,key=lambda p:p.stat().st_mtime_ns,reverse=True)
 
 
+def _retire(path):
+    # A user may have added personal files to an older recovery directory.
+    # Leave that directory intact instead of recursively removing unknown files.
+    allowed = {MARKER,*TEXT,*OPTI,"OptiScaler.ini","OptiScaler","OptiScaler/fakenvapi.ini",
+               "OptiScaler/fakenvapi.log","OptiScaler/OptiScaler.log"}
+    try:
+        for item in path.rglob("*"):
+            name = item.relative_to(path).as_posix()
+            if (name not in allowed or item.is_symlink() or
+                    (name=="OptiScaler" and not item.is_dir()) or
+                    (name!="OptiScaler" and not regular(path,name))):
+                return
+        _discard(path)
+    except OSError:
+        logging.getLogger(__name__).exception("Vérification de la sauvegarde %s",path)
+
+
 def _discard(path):
     try:
         if not path.is_symlink() and path.is_dir() and not path.is_mount():
@@ -183,7 +200,7 @@ def archive(folder, names, cache, app, *, inherit=True):
         raise
     else:
         for path in previous:
-            _discard(path)
+            _retire(path)
 
 
 def prune(folder, dirs):

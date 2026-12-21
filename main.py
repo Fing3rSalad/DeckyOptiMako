@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import decky
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
@@ -65,11 +65,43 @@ def ensure_daily():
     DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")),include_patcher=bool(op.active(CACHE)[0]))
 
 
+def valid_relative_name(name):
+    if not isinstance(name,str) or "\0" in name:
+        return False
+    # Older manifests can use either path separator, even when read on Linux.
+    path = PureWindowsPath(name)
+    return bool(path.parts) and not path.anchor and ".." not in path.parts
+
+
 def state(app):
-    if not re.fullmatch(r"[0-9]{1,10}",app):
+    if not isinstance(app,str) or not re.fullmatch(r"[0-9]{1,10}",app):
         raise ValueError("Jeu invalide.")
     file = SETTINGS/f"game-{app}.json"
-    return file, json.loads(file.read_text()) if file.exists() else {}
+    if file.is_symlink() or (file.exists() and not games.cleanup.regular(SETTINGS,file.name)):
+        raise ValueError("Fichier de profil inattendu. Vérifie les réglages OptiMako.")
+    if not file.exists():
+        return file, {}
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+        if not isinstance(data,dict) or not all(isinstance(data.get(k),str) for k in ("original","written")):
+            raise ValueError
+        patch = data.get("opti")
+        if patch:
+            if (not isinstance(patch,dict) or not isinstance(patch.get("folder"),str)
+                    or not Path(patch["folder"]).is_absolute() or not isinstance(patch.get("files"),list)
+                    or not all(valid_relative_name(n) for n in patch["files"])
+                    or not all(isinstance(patch.get(k),str) for k in ("version","ini","proxy"))):
+                raise ValueError
+            games.override(patch.get("hook",DEFAULT_HOOK))
+            meta = patch.get("reframework")
+            if meta and (not isinstance(meta,dict) or meta.get("mode") not in ("rise","standard")
+                         or not isinstance(meta.get("sha"),str)):
+                raise ValueError
+        games.tuning(data.get("settings"))
+        games.validate_mako(data.get("factor",DEFAULT_FACTOR),data.get("mode",DEFAULT_MODE))
+        return file,data
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise ValueError("Profil illisible. Le fichier existant est conservé.") from exc
 
 
 def save_profile(file, data, app, *, config=None, legacy=False):
@@ -92,11 +124,15 @@ def save_profile(file, data, app, *, config=None, legacy=False):
 
 
 def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None):
+    if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,reset)):
+        raise ValueError("Options de profil invalides.")
     if reset:
         opti,mako,factor,mode,hdr,settings,hook = False,False,DEFAULT_FACTOR,DEFAULT_MODE,False,None,DEFAULT_HOOK
     settings = games.tuning(settings)
+    games.validate_mako(factor,mode)
     games.override(hook)
     file, old = state(app)
+    prior_profile = games._identity(file)
     game = records(app).get(app)
     if not game:
         raise ValueError("Jeu introuvable.")
@@ -141,6 +177,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             data["ignore_backup"] = ignore
         if launch!=current:
             data["pending_from"] = current
+        if games._identity(file)!=prior_profile:
+            raise ValueError("Le profil a changé. Rouvre le panneau.")
         save_profile(file,data,app,config=config)
 
     if opti or old.get("opti"):
@@ -230,14 +268,17 @@ class Plugin:
         return DAILY.manual(kind)
 
     async def preflight(self,app:str,current:str,opti:bool,mako:bool,hook:str):
-        data = state(app)[1]
         try:
+            data = state(app)[1]
             return await asyncio.to_thread(diagnostics.preflight,HOME,app,current,data,opti,mako,hook,records)
         except (ValueError,OSError) as exc:
             return str(exc)
 
     async def game(self, app:str,running:bool=False):
-        data = state(app)[1]
+        try:
+            data = state(app)[1]
+        except (ValueError,OSError) as exc:
+            return {"error":str(exc) if isinstance(exc,ValueError) else "Lecture du profil impossible."}
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
         settings=games.tuning(data.get("settings"))

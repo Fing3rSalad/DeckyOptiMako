@@ -334,7 +334,7 @@ _REG_PATH = re.compile(r'"([A-Za-z]:\\\\[^"\n]{1,400})"')
 def evolution_folder(sc: dict) -> str | None:
     """A Digital Extremes game (Soulframe, Warframe) set up by its .msi in the shortcut's own Proton prefix: its
     launcher sits in drive_c/users/steamuser/AppData/Local/<Game>/Downloaded/Public/Tools, but the game itself
-    (<Game>.x64.exe) can be downloaded to another folder chosen in the launcher (Martin's Soulframe:
+    (<Game>.x64.exe) can be downloaded to another folder chosen in the launcher (for example,
     /home/deck/Games/Soulframe/Downloaded/Public). Looks in AppData and in the folders the prefix's registry
     names; a Public folder holding the .x64.exe wins, named like the shortcut if there are several."""
     drive_c = prefix_drive_c(sc)

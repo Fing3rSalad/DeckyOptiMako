@@ -1,50 +1,26 @@
-# OptiMako · Crédits
+# Crédits et notices
 
-OptiMako est une adaptation de Decky MultiFrameGen. Cette version utilise OptiScaler stable et MAKO. Les crédits et notices du projet original sont conservés ci-dessous à titre historique.
+OptiMako est une adaptation de [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen) par Fing3rSalad, issue des travaux d’ItszFinn, de MWGIH et des contributeurs du projet. Les modifications portent notamment sur l’interface française, la gestion des profils et des sauvegardes, les catalogues et l’intégration des composants. Le code du plugin est distribué sous [GPL-3.0-or-later](LICENSE).
 
-[REFramework](https://github.com/praydog/REFramework) de praydog (MIT) est téléchargé séparément. La sélection des jeux s’inspire de [fsr4-lite-steamos](https://github.com/drew1522/fsr4-lite-steamos) de drew1522 et du guide de compatibilité OptiScaler.
+## Code, données et interface
 
-## Decky MultiFrameGen
+| Origine | Utilisation | Notice |
+| --- | --- | --- |
+| [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen), Kurt Himebauch | Bibliothèques Steam et sélection de l’exécutable | [BSD-3-Clause](licenses/Decky-Framegen%20%28BSD-3-Clause%29.txt) |
+| [DeckyHelixSRManager](https://github.com/PeroTuncay/DeckyHelixSRManager), PeroTuncay | Raccourcis hors Steam et options de lancement | [Unlicense](licenses/DeckyHelixSRManager%20%28Unlicense%29.txt) |
+| [MAKO](https://github.com/eugeniosegala/MAKO), Eugenio Segala et contributeurs | Intégration du moteur et des profils | [Licence](licenses/mako/LICENSE.md) et [notices](licenses/mako/THIRD_PARTY_NOTICES.md) |
+| [REFramework](https://github.com/praydog/REFramework), praydog | Identifiants Steam et exécutables de référence | [MIT](licenses/REFramework.txt) |
+| [OptiPatcher](https://github.com/optiscaler/OptiPatcher), OptiScaler | Catalogue d’exécutables de référence | [MIT](licenses/OptiPatcher.txt) |
+| [Decky](https://github.com/SteamDeckHomebrew) | API du plugin et composants d’interface | [LGPL-2.1](licenses/Decky-LGPL-2.1.txt) |
+| [Lucide](https://lucide.dev/) et [React Icons](https://react-icons.github.io/react-icons/) | Icône du panneau | [Lucide](licenses/Lucide.txt), [React Icons](licenses/react-icons.txt) |
+| [tslib](https://github.com/microsoft/tslib) | Utilitaires TypeScript | [Notice Microsoft](licenses/tslib.txt) |
 
-Decky MultiFrameGen brings four existing projects together in one Decky plugin. All the real work is theirs:
-please star, support and report backend bugs to the original projects.
+L’intégration de REFramework s’inspire également de [fsr4-lite-steamos](https://github.com/drew1522/fsr4-lite-steamos) et du [wiki OptiScaler](https://github.com/optiscaler/OptiScaler/wiki).
 
-| Backend | Upstream plugin | Author | License | Used here |
-| --- | --- | --- | --- | --- |
-| [OptiScaler](https://github.com/optiscaler/OptiScaler) | [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen) | Kurt Himebauch (xXJSONDeruloXx) | BSD-3-Clause | Install and per-game patching logic, Steam library discovery |
-| [HelixSR](https://github.com/lonewolf0622/HelixSR) | [HelixSR Manager](https://github.com/PeroTuncay/DeckyHelixSRManager) | PeroTuncay (plugin), lonewolf0622 (HelixSR) | Unlicense (plugin), HelixSR Freeware License | Release download, setup and per-game install logic, packaging script |
-| [MAKO](https://github.com/eugeniosegala/MAKO) | MAKO Decky (same repo) | Eugenio Segala and contributors | GPL-3.0-or-later | MAKO Decky's backend (`py_modules/mako_plugin`) and frontend (`src/mako`) from tag `plugin-v5.0.0`, with small marked changes so its methods are prefixed `mako_` and the Renderer is downloaded at runtime |
-| [FSR4 Injector](https://github.com/Rayekkk/FSR4Injector) | FSR4 Injector (same repo) | Rayekkk | BSD-3-Clause (plugin), LGPL-2.1-or-later (its `amdxc64.dll` shim) | Its release is downloaded at runtime and its own modules (`fsr4_dll`, `fsr4_install`, `fsr4_gpu`, `fsr4_games`) fetch AMD's library, read the GPU and install it per game |
-| FSR 4.1.2 Lite for OptiScaler | — | Rayekkk (download method), optiscaler (OptiScaler nightly) | BSD-3-Clause (`py_modules/multifg/fsr4lite.py` reuses FSR4 Injector's `fsr4_dll` method and recipe), GPL-3.0 (OptiScaler) | The OptiScaler "FSR 4.1.2 Lite (AMD)" option: AMD's `amdxcffx64.dll` cut out of AMD's Adrenalin 26.10.1 installer on drivers.amd.com and checked by SHA-256, and `OptiScaler.dll` from [OptiScaler's nightly releases](https://github.com/optiscaler/OptiScaler-nightly/releases). Its Lite settings (`Fsr4GpuSupport=4`, `Fsr4Model=3`) follow OptiScaler's own `OptiScaler.ini` notes |
-| FSR 4.1.2 Cyboman overrides | [fsr4-shader-performance-overrides](https://github.com/zgauthier2000/fsr4-shader-performance-overrides) | zgauthier2000 (Cyboman) | GPL-2.0-or-later (project scripts); modified AMD DLLs under AMD's notice in the release | OptiScaler options Lossy / Lite Lossy: the Steam Deck / RDNA2 iGPU archive (`fsr4.1.2-igpu-cyboman-rdna2-*.7z`) is downloaded from that project's releases and checked by SHA-256. Single-player only |
-| [Apex Neural Rendering](https://github.com/apex-compute/ANR) | ANR FG (same repo) | Apex Compute | Closed-source beta (no license stated); its OptiScaler build is GPL-3.0 with its source on each release | Its full package is downloaded at runtime and its own `install.sh` / `uninstall.sh` put ANR FG and Apex's OptiScaler into a game and take them out |
+## Téléchargements séparés
 
-Because MAKO is GPL-3.0-or-later, this plugin as a whole is distributed under the
-[GNU GPL version 3 or later](LICENSE). The upstream license texts are kept in [licenses/](licenses/).
+Le ZIP du plugin ne contient aucun binaire graphique. [OptiScaler](https://github.com/optiscaler/OptiScaler/releases), [MAKO Renderer](https://github.com/eugeniosegala/MAKO/releases), [REFramework](https://github.com/praydog/REFramework-nightly/releases) et [OptiPatcher](https://github.com/optiscaler/OptiPatcher/releases) sont téléchargés depuis leurs publications respectives. Consulte leurs conditions, notamment celles des modèles et bibliothèques tiers.
 
-## What this plugin does not contain
+Des notices historiques provenant de DeckyMultiFrameGen sont conservées dans [licenses](licenses/), notamment celles de HelixSR, FSR4 Injector et des adaptations de Cyboman. OptiMako ne télécharge pas ces composants, ANR FG ou l’installateur de pilotes AMD.
 
-- **No OptiScaler, HelixSR or MAKO Renderer binaries.** Each backend is downloaded from its own official GitHub
-  release on your device, so you always get the upstream build and updates follow the upstream projects.
-- **No HelixSR files.** HelixSR's license allows redistributing only unmodified, complete official releases, so the
-  plugin fetches them from [lonewolf0622/HelixSR](https://github.com/lonewolf0622/HelixSR/releases) and runs
-  HelixSR's own setup.
-- **No FSR4 Injector or AMD files.** FSR4 Injector's release (with its LGPL shim and that shim's source) is downloaded
-  from [Rayekkk/FSR4Injector](https://github.com/Rayekkk/FSR4Injector/releases), and its code fetches AMD's FSR 4
-  library (`amdxcffx64.dll`) from AMD's own driver package, under the
-  [AMD Software EULA](https://www.amd.com/en/legal/eula/amd-software-eula.html) you accept when installing it.
-  OptiScaler's "FSR 4.1.2 Lite (AMD)" option fetches the same AMD file the same way (or reuses FSR4 Injector's copy),
-  under the same EULA, and never from a re-hosted copy.
-- **No Cyboman binaries in the plugin zip.** The Cyboman `igpu-rdna2` archive is downloaded from
-  [fsr4-shader-performance-overrides releases](https://github.com/zgauthier2000/fsr4-shader-performance-overrides/releases)
-  on your device when you pick those FSR 4 options. They are modified / third-party FSR files: **single-player only**,
-  never in online or anti-cheat games.
-- **No ANR FG files.** ANR FG's full package (Apex's OptiScaler build with ANR FG as its frame generation provider) is
-  downloaded from [apex-compute/ANR](https://github.com/apex-compute/ANR/releases) as released.
-- **No MAKO Renderer, MAKO FG, NVIDIA or Lossless Scaling files.** The MAKO Renderer (with the MAKO FG model, free for
-  non-commercial use) is downloaded from [MAKO's releases](https://github.com/eugeniosegala/MAKO/releases) on your
-  device. MAKO's optional LSFG models and LS1 scaling read resources from your own
-  [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) install at runtime.
-
-Decky MultiFrameGen is an independent integration and is not affiliated with or endorsed by the authors above,
-NVIDIA, AMD, Valve, Lossless Scaling or Decky Loader.
+Le projet est indépendant des éditeurs de jeux, de Valve, de Decky Loader, d’AMD, de NVIDIA et des projets cités.

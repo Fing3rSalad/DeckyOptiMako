@@ -1,21 +1,85 @@
-"""Assemble le ZIP installable par Decky Loader."""
+"""Assemble et vérifie le ZIP installable par Decky Loader."""
 import ast
 import json
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
+import re
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
-version = json.loads(Path("package.json").read_text())["version"]
-out = Path("out") / f"OptiMako-{version}.zip"
-out.parent.mkdir(exist_ok=True)
-files = [Path(p) for p in ("plugin.json","package.json","main.py","dist/index.js","LICENSE","CREDITS.md","README.md")]
-files.extend(Path("py_modules/multifg") / name for name in ("defaults.json","optipatcher.json"))
-files.extend(Path("py_modules").rglob("*.py"))
-files.extend(p for p in Path("licenses").rglob("*") if p.is_file())
-with ZipFile(out,"w",compression=ZIP_DEFLATED) as z:
-    for file in sorted(files):
-        if file.suffix == ".py":
-            ast.parse(file.read_text(encoding="utf-8"),feature_version=(3,10))
-        z.write(file,"OptiMako/"+file.as_posix())
-with ZipFile(out) as z:
-    assert z.testzip() is None
-print(out)
+# Explicit lists prevent a local profile, test script or cached component from
+# leaking into the distributed archive. Keep these in sync with runtime imports.
+MODULES = [
+    "__init__.py",
+    "cleanup.py",
+    "compatibility.py",
+    "daily.py",
+    "defaults.json",
+    "defaults.py",
+    "diagnostics.py",
+    "fsr4lite.py",
+    "games.py",
+    "maintenance.py",
+    "optipatcher.json",
+    "optipatcher.py",
+    "reframework.py",
+    "releases.py",
+    "restore.py",
+    "shortcuts.py",
+    "steam_library.py",
+    "target.py"
+]
+NOTICES = [
+    "licenses/Decky-Framegen (BSD-3-Clause).txt",
+    "licenses/Decky-LGPL-2.1.txt",
+    "licenses/DeckyHelixSRManager (Unlicense).txt",
+    "licenses/FSR4Injector (BSD-3-Clause, not bundled).txt",
+    "licenses/HelixSR (Freeware, not bundled).txt",
+    "licenses/Lucide.txt",
+    "licenses/MAKO (GPL-3.0-or-later).md",
+    "licenses/OptiPatcher.txt",
+    "licenses/REFramework.txt",
+    "licenses/fsr4-shader-performance-overrides (not bundled).txt",
+    "licenses/mako/ASSET_PROVENANCE.md",
+    "licenses/mako/LICENSE.md",
+    "licenses/mako/THIRD_PARTY_NOTICES.md",
+    "licenses/react-icons.txt",
+    "licenses/tslib.txt"
+]
+
+
+def package():
+    version = json.loads(Path("package.json").read_text(encoding="utf8"))["version"]
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+        raise ValueError("Version de paquet invalide.")
+    out = Path("out") / f"OptiMako-{version}.zip"
+    out.parent.mkdir(exist_ok=True)
+    files = ["plugin.json", "package.json", "main.py", "dist/index.js",
+             "LICENSE", "CREDITS.md", "README.md", "GUIDE.md", *NOTICES]
+    files.extend("py_modules/multifg/" + name for name in MODULES)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        staged = Path(tmp) / out.name
+        with ZipFile(staged, "w") as archive:
+            for name in sorted(files):
+                path = Path(name)
+                if not path.is_file() or any(p.is_symlink() for p in (path, *path.parents)):
+                    raise ValueError(f"Fichier manquant ou lien inattendu ({name}).")
+                data = path.read_bytes()
+                if path.suffix == ".py":
+                    ast.parse(data, filename=name, feature_version=(3, 10))
+                elif path.suffix == ".json":
+                    json.loads(data)
+                elif name == "dist/index.js" and version.encode() not in data:
+                    raise ValueError("Recompile l’interface avec la version courante.")
+                entry = ZipInfo("OptiMako/" + name)
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
+        with ZipFile(staged) as archive:
+            if archive.testzip() is not None or len(set(archive.namelist())) != len(files):
+                raise ValueError("Archive invalide.")
+        staged.replace(out)
+    return out
+
+
+if __name__ == "__main__":
+    print(package())

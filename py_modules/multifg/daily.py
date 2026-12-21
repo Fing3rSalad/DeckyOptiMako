@@ -47,7 +47,7 @@ class Daily:
             self.stamp = stamp.isoformat(timespec="minutes")
             self.notified = {k:v for k,v in data.get("notified",{}).items() if k in releases.SOURCES and number(v)}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            pass
+            self.latest, self.notified, self.stamp = {}, {}, ""
 
     def save(self):
         try:

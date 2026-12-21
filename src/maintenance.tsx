@@ -59,7 +59,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
           await new Promise((resolve) => setTimeout(resolve, timing.orphanConfirm));
           if ((await readLaunchOptions(Number(item.id))) !== item.original)
             return say("Options Steam non confirmées. Profil conservé.");
-        } else if (current !== item.original && current !== "")
+        } else if (current !== item.original)
           return say("Options Steam à vérifier. Profil conservé.");
       }
       const problem = await forgetProfile(item.id, item.token);

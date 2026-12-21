@@ -9,17 +9,26 @@ export function readLaunchOptions(appId: number): Promise<string | null> {
   return new Promise((resolve) => {
     let done = false;
     let reg: { unregister(): void } | null = null;
-    const timer=setTimeout(() => finish(null), 3000);
+    const timer = setTimeout(() => finish(null), 3000);
     const finish = (value: string | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      setTimeout(() => reg?.unregister(), 0); // the callback can fire before RegisterForAppDetails returns
+      // Registration may complete after a synchronous callback or during Steam shutdown.
+      setTimeout(() => {
+        try {
+          reg?.unregister();
+        } catch {
+          // Steam has already disposed of the subscription.
+        }
+      }, 0);
       resolve(value);
     };
     try {
       reg = SteamClient.Apps.RegisterForAppDetails(appId, (d: Details | null) => {
-        const value = isShortcut(appId) ? d?.strShortcutLaunchOptions ?? d?.strLaunchOptions : d?.strLaunchOptions;
+        const value = isShortcut(appId)
+          ? (d?.strShortcutLaunchOptions ?? d?.strLaunchOptions)
+          : d?.strLaunchOptions;
         finish(typeof value === "string" ? value : null);
       });
     } catch {
@@ -28,9 +37,7 @@ export function readLaunchOptions(appId: number): Promise<string | null> {
   });
 }
 
-
 export function writeLaunchOptions(appId: number, value: string): boolean {
-
   try {
     const apps = SteamClient.Apps as typeof SteamClient.Apps & {
       SetShortcutLaunchOptions?: (appId: number, options: string) => void;

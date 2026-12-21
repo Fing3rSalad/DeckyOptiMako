@@ -131,7 +131,12 @@ def install(kind,asset,home,cache,current,installer):
             installer(kind,asset,home,cache)
         except Exception:
             # Failed downloads must not evict an older, still usable rollback.
-            if inventory(kind,root)==files:
+            try:
+                unchanged=inventory(kind,root)==files
+            except (OSError,ValueError):
+                # Preserve the snapshot and the original installer failure.
+                unchanged=False
+            if unchanged:
                 dest.rename(tmp/"unused")
                 if (tmp/"retired").exists():
                     (tmp/"retired").rename(dest)

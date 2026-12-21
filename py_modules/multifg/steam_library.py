@@ -8,8 +8,6 @@ from pathlib import Path
 
 import decky
 
-LOSSLESS_SCALING_APPID = "993090"
-
 # Steam tools that show up as "games" in appmanifests
 _TOOL_PREFIXES = ("Proton", "Steam Linux Runtime", "Steamworks Common", "SteamVR", "Steam Audio")
 

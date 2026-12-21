@@ -116,8 +116,7 @@ def detect(game, candidates, cache=None):
         return ""
     from .target import Target
     root = Path(game["install_path"])
-    score = Target()._exe_score
-    exe = max(candidates, key=lambda p: score(p, root, game["name"]))
+    exe = Target().preferred(candidates,root,game["name"])
     return str(exe) if matches(game,exe,cache) else ""
 
 

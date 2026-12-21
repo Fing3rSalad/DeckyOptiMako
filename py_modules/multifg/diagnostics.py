@@ -68,7 +68,8 @@ def rendering(folder):
                 continue
             path=folder/name
             st=path.stat()
-            if not 0<=time.time()-st.st_mtime<=15:
+            # Filesystem timestamps may round up slightly relative to the process clock.
+            if not -1<=time.time()-st.st_mtime<=15:
                 continue
             with path.open("rb") as stream:
                 stream.seek(max(0,st.st_size-131072))

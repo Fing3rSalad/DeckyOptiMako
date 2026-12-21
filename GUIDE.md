@@ -1,0 +1,87 @@
+# Guide d’OptiMako
+
+[Installation et retrait](README.md) · [Récupération](#récupération) · [Données locales](#données-locales)
+
+## Choisir un profil
+
+Le panneau donne la priorité au jeu lancé, puis à la fiche Steam ouverte. Depuis l’accueil, **Choisir un jeu** liste les jeux installés et les raccourcis hors Steam. Quitter la fenêtre sans choisir ramène au panneau. La sélection manuelle est temporaire. Fermer le panneau ou quitter la fiche ne supprime aucun réglage.
+
+L’analyse se fait à la sélection. Elle utilise le choix de compatibilité Steam, les exécutables et les bibliothèques graphiques. Les dossiers de lanceurs multiples, les émulateurs et les raccourcis complexes peuvent rendre le résultat incertain. Vérifie la cible avant d’appliquer. Quand le profil est ouvert depuis Decky et Quick Tab, les deux vues partagent les mêmes réglages.
+
+## Régler MAKO
+
+| Commande | Effet |
+| --- | --- |
+| 1X | Suspend la génération, le moteur reste chargé. Sélectionne 2X, 3X ou 4X pour reprendre. |
+| Mode adaptatif | Le multiplicateur devient un plafond. La cible désigne les FPS après génération. |
+| Cible FPS | Pour un nouveau profil, le plugin essaie de lire la fréquence active avec `xrandr`. La valeur de repli est 144 FPS, dans une plage de 30 à 240. |
+| FPS réels max. | Limite avant génération, de 30 à 144 FPS ou Off. Une limite plus basse fixée dans le jeu reste déterminante. |
+| Réserve GPU | Off, 5 %, 10 %, 15 % ou 20 %. Son efficacité dépend de la télémétrie AMD. |
+| Compatibilité HDR | Active le HDR dans Steam et le jeu. Coche cette option jeu fermé, applique le profil et relance. |
+
+En jeu, seuls les réglages à chaud restent accessibles. Les réglages de génération sont enregistrés automatiquement si MAKO est déjà activé. Une hausse du multiplicateur peut interrompre brièvement le rendu ou nécessiter une relance. La mise à l’échelle MAKO est désactivée. OptiMako désactive la génération d’images interne d’OptiScaler pour éviter de cumuler les deux moteurs.
+
+Le panneau Steam peut suspendre temporairement MAKO. L’indication du plugin reflète l’état lu à l’ouverture. Pour évaluer le résultat, referme le panneau, laisse le mode adaptatif se stabiliser puis compare la fréquence de base et la sortie.
+
+## Régler OptiScaler
+
+OptiMako suit les [versions stables](https://github.com/optiscaler/OptiScaler/releases) et utilise la bibliothèque FSR 4.1.2 vérifiée. Si la nouvelle archive ne la contient pas, il essaie le cache, puis l’archive officielle 0.9.5. Le profil impose notamment `Fsr4ForceEnableInt8=3`, `Fsr4Update=true`, `Dx12Upscaler=fsr31`, `OptiDllPath=OptiScaler` et `FGOutput=nofg`.
+
+**Configuration** permet de choisir le hook, jeu fermé. Le choix par défaut est `dxgi.dll`. Les autres choix sont `winmm.dll`, `version.dll`, `dbghelp.dll`, `d3d12.dll`, `wininet.dll` et `winhttp.dll`. OptiMako adapte `WINEDLLOVERRIDES`. Une directive Wine déjà présente peut bloquer l’application. Conserve une copie de ta ligne avant de modifier manuellement les propriétés Steam.
+
+Le chemin DirectX 11 expérimental utilise `Dx11Upscaler=fsr31_12` sous Proton. Pour Baldur’s Gate 3, sélectionne la version Windows et DirectX 11. Le plugin recherche `bg3_dx11.exe` et active `UseFsr2Dx11Inputs`. La compatibilité dépend du rendu du jeu. Le rendu Vulkan natif n’a pas été validé dans ce profil Lite.
+
+L’indication « FSR 4 Lite » dans Decky confirme le chargement de la bibliothèque. « Rendu FSR détecté » exige des appels répétés dans un journal récent. Les journaux détaillés sont désactivés par défaut. Utilise **Inser** pour contrôler le modèle actif et l’entrée réellement utilisée.
+
+## Composants automatiques
+
+La détection reste locale et les catalogues sont actualisés pendant l’installation ou la mise à jour des composants. Une source illisible, une révision invalide ou la disparition de plus de 10 % des identifiants de référence bloque la mise à jour. Le catalogue intégré sert de secours. Une évolution du format en amont peut nécessiter une nouvelle version d’OptiMako.
+
+### REFramework
+
+La version universelle non-VR provient des [publications de praydog](https://github.com/praydog/REFramework-nightly/releases). La première installation automatique utilise le cache ou la version de référence r1480. Chaque mise à jour associe la DLL à la liste [games.json](https://github.com/praydog/REFramework/blob/d8f215acbb7c69edfe959a8c60730f6910b12e52/tests/run/games.json) de la révision correspondante. Des contrôles supplémentaires protègent les identifiants déjà connus.
+
+Un AppID Steam reconnu ou le nom exact de l’exécutable d’un raccourci Windows direct déclenche l’installation avec OptiScaler. Le chargement standard utilise `dinput8.dll`. Les anciennes branches Steam non-RT de Resident Evil 2, 3 et 7 sont exclues. La présence dans le catalogue REFramework ne garantit pas la disponibilité du DLSS ni celle de FSR 4.
+
+**Monster Hunter Rise** utilise `d3d12.dll` pour OptiScaler et `ReShade64.dll` pour REFramework, conformément au [guide du jeu](https://github.com/optiscaler/OptiScaler/wiki/Monster-Hunter-Rise). Le profil géré active le correctif 16/10. Une configuration personnelle préexistante reste prioritaire. Choisis DLSS dans le jeu. Par défaut, **Inser** ouvre OptiScaler et **F10** ouvre REFramework. Les raccourcis personnalisés distincts sont conservés.
+
+### OptiPatcher
+
+OptiMako vérifie le nom complet de l’exécutable, y compris les variantes Unreal Win64 et WinGDK. Les noms génériques et certains jeux à restrictions sont exclus. Le [catalogue embarqué](py_modules/multifg/optipatcher.json) est remplacé dans le cache par les identifiants extraits de `OptiPatcher/dllmain.cpp` à la révision de la [publication rolling](https://github.com/optiscaler/OptiPatcher/releases/tag/rolling). Ce fichier source est analysé comme du texte. La version affichée correspond à l’horodatage UTC du fichier ASI.
+
+Le fichier `OptiScaler/plugins/OptiPatcher.asi` est installé et le chargement ASI est activé dans le jeu. Avec OptiScaler 0.9.5, la mention **(OP)** dans son panneau confirme que le correctif est appliqué. La présence du module en mémoire ne suffit pas. Voir la [liste officielle](https://github.com/optiscaler/OptiPatcher/blob/main/GameSupport.md).
+
+**Palworld** sur Steam reçoit `-dx12` si la ligne ne précise pas déjà une API graphique reconnue. Sélectionne TSR puis DLSS dans le jeu. [Guide Palworld](https://github.com/optiscaler/OptiScaler/wiki/Palworld).
+
+## Récupération
+
+| Symptôme | Action conseillée |
+| --- | --- |
+| Options Steam non confirmées | Ferme le jeu, vérifie les propriétés Steam, puis rouvre le profil et réapplique-le. Une réponse Steam absente ne vaut pas une ligne vide. |
+| Fichier déjà présent ou remplacé | Identifie le propriétaire de la DLL. Déplace la copie personnelle avant de réessayer. Annule la réparation si tu souhaites conserver un mod à cet emplacement. |
+| Fichiers absents après vérification Steam | Attends la fin du téléchargement puis utilise **Réparer le profil**. Une DLL remplacée après changement de version du jeu peut être conservée dans `preserved/` après confirmation. |
+| Le jeu ne démarre plus | Désactive les composants et applique le profil. Si nécessaire, restaure tes options Steam sauvegardées et vérifie les fichiers du jeu. Ne supprime pas en bloc les DLL, les scripts ou les dossiers de mods. |
+| Un composant mis à jour ne fonctionne plus | **Composants** peut proposer la version précédente du cache OptiScaler ou du moteur partagé MAKO. Restaure-la jeu fermé et réapplique les profils OptiScaler concernés. |
+| Profil illisible | Sauvegarde le fichier concerné dans un dossier privé. Restaure une copie valide et vérifie la ligne Steam avant de poursuivre. Ne crée pas de profil vierge par-dessus une installation active. |
+
+**Réinitialiser ce profil…** désactive les composants, rétablit les options gérées et ignore les préférences sauvegardées à la prochaine activation. Cette action est distincte du retrait habituel, qui conserve les préférences.
+
+Après désinstallation d’un jeu, reconnecte d’abord toutes les bibliothèques externes. Depuis l’accueil, ouvre **Composants → Profils orphelins**. La suppression individuelle retire les réglages du profil concerné après confirmation. Elle ne sert pas à désinstaller les DLL d’un jeu encore présent.
+
+## Données locales
+
+Les emplacements suivants correspondent à une installation Decky classique. Les dossiers réels sont fournis par Decky.
+
+| Emplacement | Contenu |
+| --- | --- |
+| `~/homebrew/settings/OptiMako/` | Profils `game-APPID.json`, options Steam originales et écrites, inventaires et état des vérifications quotidiennes. |
+| `~/homebrew/data/OptiMako/` | Caches de composants, catalogues et éventuelles versions précédentes. |
+| `recovery/` dans les données | Dernière sauvegarde de préférences reconnue par jeu. Les DLL et journaux ne font pas partie des nouvelles sauvegardes. |
+| `preserved/` dans les données | Copies de fichiers remplacés lors d’une réparation confirmée. |
+| `~/.config/mako-render/` | Configuration partagée, profils `optimako-APPID`, copie précédente de `conf.toml` et réglages HDR par jeu. |
+
+À la réactivation, les préférences compatibles d’OptiScaler et de fakenvapi sont fusionnées avec le modèle courant. Les chemins, les plugins et les paramètres imposés par OptiMako restent contrôlés par ce modèle. Les préférences et la disposition de REFramework sont restaurées si les fichiers correspondants sont absents. Les paramètres graphiques internes du jeu ne sont pas sauvegardés par OptiMako.
+
+La détection peut lire les raccourcis de plusieurs comptes Steam locaux. Les profils sont indexés par AppID et partagés dans l’installation Decky. Sur une machine partagée, contrôle les options de lancement de chaque compte avant de modifier un profil.
+
+Pour migrer depuis Legion FrameGen, sauvegarde ses dossiers de réglages et de données. Copie les fichiers correspondants dans les dossiers OptiMako sans écraser un profil plus récent. Si nécessaire, remplace le raccourci Quick Tab. Les profils historiques enregistrés restent reconnus. Sans manifeste, le plugin laisse les anciennes options de lancement en place.

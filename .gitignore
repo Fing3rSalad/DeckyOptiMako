@@ -3,3 +3,12 @@ dist/
 out/
 __pycache__/
 *.pyc
+.env
+.env.*
+*.log
+*.zip
+*.vdf
+game-*.json
+*.pem
+*.key
+.venv/

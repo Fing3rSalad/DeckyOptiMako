@@ -50,7 +50,9 @@ export function useApplyProfile(
         confirmedFiles ?? null
       );
       if (r.launch === undefined) return say(r.error || "Échec de la configuration.");
-      const saved = { ...(await game(id, false)), id, unconfirmed: true };
+      const updated = await game(id, false);
+      if ("error" in updated) return say(updated.error);
+      const saved = { ...updated, id, unconfirmed: true };
       reset(saved);
       if (current !== r.launch) {
         const latest = await readLaunchOptions(Number(id));
@@ -89,7 +91,8 @@ export function useApplyProfile(
     const timer = setTimeout(async () => {
       try {
         const current = await readLaunchOptions(Number(id));
-        if (!active || current === null) return;
+        if (!active) return;
+        if (current === null) return warn("Options Steam indisponibles. Rouvre le panneau avant d’appliquer.");
         const problem = await preflight(id, current, profile.opti, profile.mako, hook);
         if (active) warn(problem);
       } catch {

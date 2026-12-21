@@ -117,6 +117,62 @@ class Reliability(unittest.TestCase):
         self.assertFalse(dest.exists())
         self.assertFalse(self.file.exists())
 
+    def test_broken_profile_kept_and_reported(self):
+        self.file.parent.mkdir(exist_ok=True)
+        for content in ("{", "[]", "{}", '{"written":"x","original":42}'):
+            self.file.write_text(content)
+            self.assertIn("error",asyncio.run(main.Plugin().game("45")))
+            with self.assertRaises(ValueError):
+                self.apply()
+            self.assertEqual(self.file.read_text(),content)
+            self.assertFalse((self.folder/"dxgi.dll").exists())
+
+    def test_invalid_support_paths_are_rejected(self):
+        for name in ("", ".", "../other", "/other", "D:/other", "D:other", r"sub\..\other", None):
+            self.assertFalse(main.valid_relative_name(name))
+        self.assertTrue(main.valid_relative_name(r"plugins\OptiPatcher.asi"))
+
+    def test_malformed_request_does_not_deploy(self):
+        for opti,factor,mode in [("false",2,"balanced"),(True,True,"balanced"),(True,2,"bad")]:
+            with self.assertRaises(ValueError):
+                main.apply("45","",opti,False,factor,mode)
+            self.assertFalse(self.file.exists())
+            self.assertFalse((self.folder/"dxgi.dll").exists())
+
+    def test_external_profile_update_before_commit(self):
+        self.file.parent.mkdir(exist_ok=True)
+        def change(*args):
+            if running.call_count==2:
+                self.file.write_text('{"written":"external","original":"original"}')
+            return False
+        with patch.object(games.Target,"_is_game_running",side_effect=change) as running:
+            with self.assertRaisesRegex(ValueError,"profil a changé"):
+                self.apply()
+        self.assertIn("external",self.file.read_text())
+        self.assertFalse((self.folder/"dxgi.dll").exists())
+
+    def test_case_variant_arrives_during_first_install(self):
+        personal=self.folder/"DXGI.dll"
+        def change(*args):
+            if running.call_count==2:
+                personal.write_bytes(b"mod")
+            return False
+        with patch.object(games.Target,"_is_game_running",side_effect=change) as running:
+            with self.assertRaises(ValueError):
+                self.apply()
+        self.assertEqual(personal.read_bytes(),b"mod")
+        self.assertFalse(self.file.exists())
+
+    def test_auxiliary_executables_not_selected(self):
+        (self.folder/"Game.exe").unlink()
+        for name in ("CrashReportClient.exe","launcher.exe","UE4PrereqSetup_x64.exe","unins000.exe"):
+            (self.folder/name).touch()
+        with self.assertRaisesRegex(ValueError,"Exécutable"):
+            self.apply()
+        real=self.folder/"Beach.exe"
+        real.touch()
+        self.assertEqual(games.Target()._guess_patch_target(self.game)[1],real)
+
     def test_rollback_new_install_and_mako(self):
         conf=self.conf/"conf.toml"
         conf.write_bytes(b"prior")
@@ -425,11 +481,14 @@ class Reliability(unittest.TestCase):
         log.write_text("FSR 4 loaded\n"+dispatch)
         self.assertFalse(main.diagnostics.rendering(self.folder))
         log.write_text(dispatch*4)
-        self.assertTrue(main.diagnostics.rendering(self.folder))
+        for age,expected in [(-5,False),(-0.2,True),(1,True),(15,True),(16,False)]:
+            with patch.object(main.diagnostics.time,"time",return_value=log.stat().st_mtime+age):
+                self.assertEqual(main.diagnostics.rendering(self.folder),expected)
         os.utime(log,(1,1))
         self.assertFalse(main.diagnostics.rendering(self.folder))
         log.write_text(dispatch*4+"FSR31FeatureDx12::Evaluate _dispatch error: 1")
-        self.assertFalse(main.diagnostics.rendering(self.folder))
+        with patch.object(main.diagnostics.time,"time",return_value=log.stat().st_mtime+1):
+            self.assertFalse(main.diagnostics.rendering(self.folder))
 
     def test_injectors(self):
         (self.folder/"ReShade.ini").touch()

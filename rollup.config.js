@@ -1,5 +1,5 @@
 import deckyPlugin from "@decky/rollup";
 
-export default deckyPlugin({
-  // Add your extra Rollup options here
-})
+const config = deckyPlugin();
+config.output.sourcemap = false;
+export default config;

@@ -38,23 +38,13 @@ def tuning(value=None):
 
 
 RUN = re.compile(r"""(?:MAKO_PROFILE=(?:legion|optimako)-\d+ +)?(?:'[^']*/mako-(?:run|launch)'|"[^"]*/mako-(?:run|launch)"|\S*?mako-(?:run|launch)) +(?=%command%)""")
-OPTI = override(DEFAULT_HOOK)
-
-
-def legacy_options(app, current):
-    # Restore the known pre-patch options only for the two verified installations.
-    if app in ("292030", "1128920"):
-        clean = RUN.sub("", current).strip()
-        original = "--launcher-skip" if app == "292030" else ""
-        if clean == (OPTI + "%command% " + original).strip():
-            return original
-    return current
+API_OPTION = re.compile(r"""(?i)(?:^|\s)["']?-(?:dx1[12]|d3d1[12]|vulkan)["']?(?=\s|$)""")
 
 
 def original_options(app, current, old, home):
     """Strip only the wrappers previously written for this game."""
     if not old:
-        return legacy_options(app, current)
+        return current
     if current == old["written"] or current == old.get("pending_from"):
         return old["original"]
     line = current
@@ -73,6 +63,10 @@ def original_options(app, current, old, home):
             wrapper = shlex.quote(str(home/".local/bin"/binary))+" %command%"
             if wrapper in old["written"]:
                 line = line.replace(wrapper, "%command%", 1)
+    # Keep manual additions while removing only the API option we supplied.
+    if (patch and app==op.PALWORLD and not API_OPTION.search(old["original"])
+            and "%command% -dx12" in old["written"]):
+        line = re.sub(r"%command% -dx12(?=\s|$)","%command%",line,count=1)
     return line
 
 
@@ -140,8 +134,7 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
         return current
     if "%command%" not in base:
         base = ("%command% " + base).strip()
-    if opti and str(app)==op.PALWORLD and not re.search(
-            r"(?i)(?:^|\s)[\"']?-(?:dx1[12]|d3d1[12]|vulkan)[\"']?(?=\s|$)",base):
+    if opti and str(app)==op.PALWORLD and not API_OPTION.search(base):
         base = base.replace("%command%","%command% -dx12",1)
     if mako:
         prefix = f"MAKO_PROFILE=optimako-{app} "
@@ -176,10 +169,14 @@ def live_session(home, app, proc=Path("/proc")):
     return {}
 
 
-def profile(home, app, factor, mode, settings=None, *, legacy=False):
-    opts = tuning(settings)
+def validate_mako(factor, mode):
     if mode not in MODES or type(factor) is not int or factor not in (0,2,3,4,5):
         raise ValueError("Profil MAKO invalide.")
+
+
+def profile(home, app, factor, mode, settings=None, *, legacy=False):
+    validate_mako(factor,mode)
+    opts = tuning(settings)
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     name = f"legion-{app}" if legacy else f"optimako-{app}"
@@ -420,7 +417,12 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         staged = work/"new"
         staged.mkdir()
         if enable:
-            shutil.copytree(bundle/"OptiScaler",staged/"OptiScaler")
+            source = bundle/"OptiScaler"
+            if (source.is_symlink() or not source.is_dir()
+                    or not all(cleanup.regular(bundle,n) for n in ("dxgi.dll","version","OptiScaler.ini"))
+                    or any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in source.rglob("*"))):
+                raise ValueError("Cache OptiScaler inattendu. Vérifie le composant.")
+            shutil.copytree(source,staged/"OptiScaler")
             amd.verify_lite(staged/"OptiScaler")
             (staged/"OptiScaler/.optimako-owned").touch()
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
@@ -496,8 +498,9 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         (folder/n).rename(work/n)
                         moved.append(n)
                 if enable:
+                    occupied = {p.name.casefold() for p in folder.iterdir()}
                     for n in new_files:
-                        if (folder/n).exists() or (folder/n).is_symlink():
+                        if n.casefold() in occupied or (folder/n).exists() or (folder/n).is_symlink():
                             raise ValueError(f"{n} existe déjà. Installation annulée.")
                         (staged/n).rename(folder/n)
                         created.append(n)

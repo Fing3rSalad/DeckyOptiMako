@@ -47,6 +47,11 @@ function createPanel(key: string, id: string, native: boolean, running: boolean)
         loaded = true;
         game(id, running)
           .then(async (p) => {
+            if ("error" in p) {
+              loaded = false;
+              patch({ msg: p.error });
+              return;
+            }
             if (p.unconfirmed) {
               const current = await readLaunchOptions(Number(id));
               if (current !== null && (await confirmLaunch(id, current))) p.unconfirmed = false;
@@ -54,7 +59,7 @@ function createPanel(key: string, id: string, native: boolean, running: boolean)
                 patch({
                   msg: "Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé.",
                 });
-            } else if (p.expected && !p.note) {
+            } else if (p.expected && !p.note && !running) {
               const current = await readLaunchOptions(Number(id));
               if (current !== null && current !== p.expected) {
                 p.note = "Options Steam modifiées. Vérifie-les avant de réappliquer le profil.";

@@ -24,7 +24,7 @@ export async function status(wait = false) {
   return state;
 }
 export const update = callable<[string], boolean>("update");
-export const game = callable<[string, boolean], Profile>("game");
+export const game = callable<[string, boolean], Profile | { error: string }>("game");
 export const preflight = callable<[string, string, boolean, boolean, string], string>("preflight");
 export const liveMako = callable<
   [string, number, string, Tuning, boolean],
