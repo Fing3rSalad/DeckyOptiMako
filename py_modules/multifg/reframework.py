@@ -262,10 +262,11 @@ def stage(cache, folder, staged, mode, managed):
         raise ValueError("REFramework invalide.")
     info = dict(mode=mode,sha=sha,build=build)
     if mode=="rise":
-        if not (staged/"OptiScaler/fakenvapi.dll").is_file():
-            raise ValueError("Rise requiert fakenvapi.dll dans OptiScaler.")
         ini = staged/"OptiScaler.ini"
         text = ini.read_text(encoding="utf-8-sig")
+        integrated = re.search(r"(?mi)^UseFakenvapi=true$",text) and re.search(r"(?mi)^Fsr4GpuSupport=4$",text)
+        if not integrated and not (staged/"OptiScaler/fakenvapi.dll").is_file():
+            raise ValueError("Rise requiert fakenvapi.dll dans OptiScaler.")
         for key,value in RISE_KEYS.items():
             text,n = re.subn(rf"(?mi)^{key}[ \t]*=.*$",f"{key}={value}",text)
             if n!=1:

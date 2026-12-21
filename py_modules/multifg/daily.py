@@ -12,6 +12,8 @@ log = logging.getLogger(__name__)
 
 
 def number(value):
+    if releases.is_nightly(value):
+        return (int(value[8:16]),)
     if isinstance(value,str) and re.fullmatch(optipatcher.STAMP,value):
         return tuple(map(int,re.findall(r"\d+",value)))
     if isinstance(value,str) and re.fullmatch(r"r[0-9]{1,8}",value):
@@ -26,6 +28,10 @@ def action(installed, latest, checking):
         return "install"
     if checking:
         return "checking"
+    if releases.is_nightly(installed) != releases.is_nightly(latest):
+        return "unknown"
+    if releases.is_nightly(installed) and installed[:16]==latest[:16]:
+        return "current" if installed==latest else "update"
     local, remote = number(installed), number(latest)
     if not local or not remote:
         return "unknown"
@@ -37,6 +43,7 @@ class Daily:
         self.path = path
         self.task = None
         self.keys = ()
+        self.nightly = False
         self.notified = {}
         self.stamp = ""
         self.latest = {}
@@ -90,7 +97,8 @@ class Daily:
     async def check(self):
         async def fetch(key):
             try:
-                asset = await asyncio.to_thread(releases.latest,key)
+                source = "nightly" if key=="opti" and self.nightly else key
+                asset = await asyncio.to_thread(releases.latest,source)
                 if number(asset["version"]):
                     self.latest[key] = asset["version"]
                     self.save()
@@ -102,7 +110,7 @@ class Daily:
         checking = self.running()
         actions = {k:action(v,self.latest.get(k),checking and k in self.keys) for k,v in installed.items()}
         alerts = {k:self.latest[k] for k,a in actions.items()
-                  if a == "update" and number(self.latest[k]) > (number(self.notified.get(k)) or ())}
+                  if a == "update" and action(self.notified.get(k),self.latest[k],False)!="current"}
         return dict(latest=self.latest.copy(), checking=checking, checked=self.stamp,
                     actions=actions, alerts=alerts)
 

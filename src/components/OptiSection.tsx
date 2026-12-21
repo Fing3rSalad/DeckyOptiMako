@@ -28,7 +28,13 @@ export function OptiSection({
       <Row>
         <ToggleField
           label="Activer OptiScaler"
-          description={outdated ? "Nouvelle version prête. Réapplique le profil." : "FSR 4.1.2 Lite"}
+          description={
+            outdated
+              ? "Passer à " +
+                (installed.startsWith("nightly-") ? "Nightly" : "Stable") +
+                " · Réapplique le profil."
+              : "FSR 4.1.2 Lite"
+          }
           checked={profile.opti}
           disabled={busy}
           onChange={(opti) => edit({ opti })}

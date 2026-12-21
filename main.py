@@ -55,15 +55,16 @@ def versions():
     except (OSError,ValueError,KeyError,TypeError):
         version = ""
     try:
-        stable = opti.read_text().strip()
+        opti_version = opti.read_text().strip()
     except (OSError,ValueError):
-        stable = ""
+        opti_version = ""
     if not daily.number(version):
         version = ""
-    return {"patcher":op.active(CACHE)[0],"ref":ref.installed(CACHE/"reframework"), "opti":stable if re.fullmatch(r"\d+\.\d+\.\d+",stable) else "", "mako":version}
+    return {"patcher":op.active(CACHE)[0],"ref":ref.installed(CACHE/"reframework"), "opti":opti_version if releases.is_nightly(opti_version) or re.fullmatch(r"\d+\.\d+\.\d+",opti_version) else "", "mako":version}
 
 
 def ensure_daily():
+    DAILY.nightly = releases.is_nightly(versions()["opti"])
     DAILY.ensure(include_ref=bool(ref.installed(CACHE/"reframework")),include_patcher=bool(op.active(CACHE)[0]))
 
 
@@ -274,19 +275,24 @@ def external_action(app,current,kind,token):
     return dict(launch=plan["launch"])
 
 
-async def perform(kind):
+async def perform(kind,channel=None):
     async with LOCK:
         try:
             # Revalidate the release and checksum at download time.
-            asset = await asyncio.to_thread(releases.latest,kind)
-            DAILY.latest[kind] = asset["version"]
-            DAILY.save()
-            if daily.action(versions()[kind],asset["version"],False) not in ("install","update"):
+            current = versions()[kind]
+            nightly = channel=="nightly" if channel else releases.is_nightly(current)
+            source = "nightly" if kind=="opti" and nightly else kind
+            asset = await asyncio.to_thread(releases.latest,source)
+            if not channel and daily.action(current,asset["version"],False) not in ("install","update"):
+                DAILY.latest[kind] = asset["version"]
+                DAILY.save()
                 JOB.update(message="Aucune mise à jour nécessaire.",until=time.monotonic()+4)
                 return
-            await asyncio.to_thread(maintenance.install,kind,asset,HOME,CACHE,versions()[kind],releases.install)
+            await asyncio.to_thread(maintenance.install,kind,asset,HOME,CACHE,current,releases.install)
             if versions()[kind] != asset["version"]:
                 raise ValueError("Installation à vérifier.")
+            DAILY.latest[kind] = asset["version"]
+            DAILY.save()
             JOB.update(message="Installation terminée.",until=time.monotonic()+4)
         except Exception as exc:
             decky.logger.exception(kind)
@@ -326,10 +332,12 @@ class Plugin:
                     installed=installed, **DAILY.status(installed))
 
     async def previous_version(self,kind:str,version:str):
-        if LOCK.locked() or JOB["busy"] or kind not in ("opti","mako"):
+        if LOCK.locked() or JOB["busy"] or DAILY.running() or kind not in ("opti","mako"):
             return "Action indisponible."
         async with LOCK:
             try:
+                if kind=="opti" and releases.is_nightly(version)!=releases.is_nightly(versions()["opti"]):
+                    return "Utilise le sélecteur de canal."
                 await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version)
                 if versions()[kind]!=version:
                     return "Vérifie la version restaurée."
@@ -444,6 +452,15 @@ class Plugin:
                 del data["pending_from"]
                 games.atomic_write(file,json.dumps(data).encode())
             return True
+
+    async def switch_channel(self,channel:str):
+        if channel not in ("stable","nightly") or LOCK.locked() or JOB["busy"] or DAILY.running():
+            return False
+        if releases.is_nightly(versions()["opti"]) == (channel=="nightly"):
+            return False
+        JOB.update(busy=True,until=0,message="Téléchargement et vérification…")
+        self.job = asyncio.create_task(perform("opti",channel))
+        return True
 
     async def update(self, kind:str):
         if kind not in releases.SOURCES or LOCK.locked() or JOB["busy"]:

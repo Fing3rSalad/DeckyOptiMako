@@ -14,8 +14,15 @@ from . import fsr4lite as amd, reframework as ref, optipatcher as op
 SOURCES = {"patcher":"optiscaler/OptiPatcher","ref":"praydog/REFramework-nightly","opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
 
 
+NIGHTLY_REPO = "optiscaler/OptiScaler-nightly"
+
+
+def is_nightly(version):
+    return isinstance(version,str) and bool(re.fullmatch(r"nightly-\d{8}-[0-9a-f]{8}",version))
+
+
 def select(kind, releases):
-    repo = SOURCES[kind]
+    repo = NIGHTLY_REPO if kind=="nightly" else SOURCES[kind]
     for release in releases:
         tag = release["tag_name"]
         if release.get("draft"):
@@ -24,6 +31,10 @@ def select(kind, releases):
             if tag!="rolling":
                 continue
             pattern = re.escape(op.FILE)
+        elif kind == "nightly":
+            if not re.fullmatch(r"nightly-\d{8}",tag):
+                continue
+            pattern = rf"OptiScaler_v10\.\d+\.\d+(?:-[a-z0-9.]+)?_{tag[8:]}_([a-f0-9]{{8}})\.7z"
         elif kind == "ref":
             version = ref.version(tag)
             if not version:
@@ -41,8 +52,11 @@ def select(kind, releases):
             pattern = rf"OptiScaler_{re.escape(version)}-final[.\w-]*\.7z"
         for a in release["assets"]:
             name = a["name"]
-            if not re.fullmatch(pattern, name, re.I):
+            match = re.fullmatch(pattern, name, re.I)
+            if not match:
                 continue
+            if kind=="nightly":
+                version = tag+"-"+match[1].lower()
             url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
             digest = a.get("digest") or ""
             if url != a["browser_download_url"] or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
@@ -123,10 +137,10 @@ def release_assets(repo: str, tag: str) -> list[dict]:
 
 
 def latest(kind):
-    repo = SOURCES[kind]
+    repo = NIGHTLY_REPO if kind=="nightly" else SOURCES[kind]
     if kind=="patcher":
         return select(kind,[json.loads(_page(f"https://api.github.com/repos/{repo}/releases/tags/rolling"))])
-    if kind=="ref":
+    if kind in ("ref","nightly"):
         return select(kind,json.loads(_page(f"https://api.github.com/repos/{repo}/releases?per_page=5")))
     try:
         for rel in release_list(repo):
@@ -146,7 +160,8 @@ def enable_dx11(folder, bg3=False):
         return False
     before = ini.read_bytes()
     after = re.sub(rb"(?mi)^Dx11Upscaler[ \t]*=[ \t]*auto[ \t]*(?=\r?$)",
-                   b"Dx11Upscaler=fsr31_12", before)
+                   b"Dx11Upscaler=ffx_12" if re.search(rb"(?mi)^Fsr4GpuSupport\s*=",before)
+                   else b"Dx11Upscaler=fsr31_12", before)
     if bg3:
         after = re.sub(rb"(?mi)^UseFsr2Dx11Inputs[ \t]*=[ \t]*auto[ \t]*(?=\r?$)",
                        b"UseFsr2Dx11Inputs=true", after)
@@ -167,10 +182,21 @@ REQUIRED = {"Dx11Upscaler":"fsr31_12", "Dx12Upscaler":"fsr31", "UpscalerIndex":"
                        "Fsr4Update":"true", "Fsr4ForceEnableInt8":"3", "FGOutput":"nofg"}
 
 
-def configure(folder):
+NIGHTLY_REQUIRED = {
+    "Dx11Upscaler":"ffx_12", "Dx12Upscaler":"ffx", "VulkanUpscaler":"ffx_12",
+    "UpscalerIndex":"0", "OptiDllPath":"OptiScaler", "Fsr4GpuSupport":"4",
+    "Fsr4Model":"3", "FGOutput":"nofg", "UseFakenvapi":"true",
+}
+
+
+def configure(folder, nightly=False):
     ini = folder / "OptiScaler.ini"
     text = ini.read_text(encoding="utf-8-sig")
-    for key, value in REQUIRED.items():
+    if nightly:
+        text, count = re.subn(r"(?mi)^(\[FrameGen\][^\[]*?^Enabled[ \t]*=).*$",r"\g<1>false",text)
+        if count != 1:
+            raise ValueError("Section FrameGen incompatible.")
+    for key, value in (NIGHTLY_REQUIRED if nightly else REQUIRED).items():
         text, count = re.subn(rf"(?mi)^{key}[ \t]*=.*$", f"{key}={value}", text)
         if count != 1:
             raise ValueError(f"OptiScaler incompatible avec le profil Lite ({key}).")
@@ -200,17 +226,57 @@ def ensure_lite(support, previous):
     amd.verify_lite(support)
 
 
-def prepare_opti(archive, folder, previous):
+# FSR 4.1.2 driver libraries omitted from the v10 distribution.
+DRIVERS = {
+    "amdxcffx64.dll": "c33a287f3048bf02311cae430b6a977500b94ca7b315cd7bff751e6b03e483e3",
+    "amdvkffx64.dll": "80e761f7c8c0ec8ead7b321df01911baaf917defae51388d29eaecb1d6bc58bd",
+}
+MIRRORS = ("https://gitlab.com/db1261/fsr4-files/-/raw/main/",
+           "https://pub-b170628a8d834de98909a5878680e8d8.r2.dev/fsr4/")
+
+
+def ensure_drivers(support, previous):
+    for name, digest in DRIVERS.items():
+        dest = support/name
+        cached = previous/name
+        if not previous.is_symlink() and not cached.is_symlink() and cached.is_file() and amd.sha256_file(cached)==digest:
+            shutil.copyfile(cached,dest)
+            continue
+        for base in MIRRORS:
+            try:
+                subprocess.run(["curl","-q","-fsSL","--proto","=https","--max-filesize","90000000",
+                                "--max-time","180","-o",str(dest),base+name],
+                               env=amd._env(), check=True, timeout=190)
+            except subprocess.SubprocessError:
+                continue
+            if amd.sha256_file(dest)==digest:
+                break
+        else:
+            raise ValueError(f"{name} indisponible ou empreinte incorrecte. Canal conservé.")
+
+
+def prepare_opti(archive, folder, previous, nightly=False):
     support = folder / "OptiScaler"
     support.mkdir(parents=True)
-    subprocess.run(["7z","x","-y",f"-o{support}",str(archive),"*.dll","*.ini","D3D12_Optiscaler/*"],
+    root = folder if nightly else support
+    files = (["OptiScaler.dll","OptiScaler.ini","OptiScaler/*.dll","OptiScaler/D3D12_OptiScaler/D3D12Core.dll"]
+             if nightly else ["*.dll","*.ini","D3D12_Optiscaler/*"])
+    subprocess.run(["7z","x","-y",f"-o{root}",str(archive),*files],
                    env=amd._env(), check=True, stdout=subprocess.DEVNULL, timeout=180)
-    if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in support.rglob("*")):
+    if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in folder.rglob("*")):
         raise ValueError("Archive OptiScaler incompatible.")
+    if nightly:
+        for name in ("amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_loader_vk.dll",
+                     "amd_fidelityfx_upscaler_vk.dll","D3D12_OptiScaler/D3D12Core.dll"):
+            if not (support/name).is_file():
+                raise ValueError(f"Nightly incomplète ({name}).")
+    else:
+        (support / "OptiScaler.ini").rename(folder / "OptiScaler.ini")
+    (root / "OptiScaler.dll").rename(folder / "dxgi.dll")
+    configure(folder,nightly)
     ensure_lite(support,previous)
-    (support / "OptiScaler.ini").rename(folder / "OptiScaler.ini")
-    (support / "OptiScaler.dll").rename(folder / "dxgi.dll")
-    configure(folder)
+    if nightly:
+        ensure_drivers(support,previous)
 
 
 def install_mako(archive, tmp, home, version):
@@ -256,14 +322,12 @@ def install(kind, asset, home, cache):
             op.prepare(archive,folder,asset,source,op.catalogue(cache)[0])
             return op.publish(folder,cache/kind)
         else:
-            prepare_opti(archive, folder, cache/"opti/OptiScaler")
+            prepare_opti(archive, folder, cache/"opti/OptiScaler",is_nightly(asset["version"]))
             (folder / "version").write_text(asset["version"])
         old = cache / kind
+        if old.is_symlink() or (old.exists() and not old.is_dir()):
+            raise ValueError("Cache OptiScaler inattendu.")
         if old.exists():
-            old.rename(tmp / "previous")
-        try:
+            op.exchange_bundle(folder,old)
+        else:
             folder.rename(old)
-        except Exception:
-            if (tmp / "previous").exists():
-                (tmp / "previous").rename(old)
-            raise

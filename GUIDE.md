@@ -37,11 +37,17 @@ Le panneau Steam peut suspendre temporairement MAKO. L’indication du plugin re
 
 ## Régler OptiScaler
 
-OptiMako suit les [versions stables](https://github.com/optiscaler/OptiScaler/releases) et utilise la bibliothèque FSR 4.1.2 vérifiée. Si la nouvelle archive ne la contient pas, il essaie le cache, puis l’archive officielle 0.9.5. Le profil impose notamment `Fsr4ForceEnableInt8=3`, `Fsr4Update=true`, `Dx12Upscaler=fsr31`, `OptiDllPath=OptiScaler` et `FGOutput=nofg`.
+Jeu fermé, ouvre **Composants → Canal OptiScaler**. **Stable** est le choix initial. **Nightly** suit les [préversions v10](https://github.com/optiscaler/OptiScaler-nightly/releases). La vérification quotidienne et le bouton de mise à jour suivent le canal du cache. Un changement de canal remplace ce cache après vérification. La restauration de la version précédente reste disponible pour les mises à jour au sein du même canal.
+
+Pour migrer un jeu déjà équipé, ouvre son profil et sélectionne **Appliquer au jeu**. Les autres jeux gardent leurs propres fichiers jusqu’à la prochaine application de leur profil. Le nouveau modèle INI reprend les préférences compatibles. Une seule sauvegarde par jeu conserve les réglages modifiés de chaque format. Si un mod inconnu bloque le remplacement, déplace-le hors du dossier OptiScaler avant de réessayer.
+
+La nightly utilise notamment Fsr4GpuSupport=4, Fsr4Model=3, Dx12Upscaler=ffx et Dx11Upscaler=ffx_12. FakeNVAPI est intégré. Les deux bibliothèques AMD supplémentaires (amdxcffx64.dll et amdvkffx64.dll) proviennent de [GitLab](https://gitlab.com/db1261/fsr4-files) ou du miroir de secours indiqué par [fsr4-lite-steamos](https://github.com/drew1522/fsr4-lite-steamos/blob/main/sml_assets.py). Leurs empreintes SHA-256 sont fixées dans le plugin. Si elles ne correspondent pas, le changement est annulé.
+
+Par défaut, OptiMako suit les [versions stables](https://github.com/optiscaler/OptiScaler/releases) et utilise la bibliothèque FSR 4.1.2 vérifiée. Si la nouvelle archive ne la contient pas, il essaie le cache, puis l’archive officielle 0.9.5. Le profil impose notamment `Fsr4ForceEnableInt8=3`, `Fsr4Update=true`, `Dx12Upscaler=fsr31`, `OptiDllPath=OptiScaler` et `FGOutput=nofg`.
 
 **Configuration** permet de choisir le hook, jeu fermé. Le choix par défaut est `dxgi.dll`. Les autres choix sont `winmm.dll`, `version.dll`, `dbghelp.dll`, `d3d12.dll`, `wininet.dll` et `winhttp.dll`. OptiMako adapte `WINEDLLOVERRIDES`. Une directive Wine déjà présente peut bloquer l’application. Conserve une copie de ta ligne avant de modifier manuellement les propriétés Steam.
 
-Le chemin DirectX 11 expérimental utilise `Dx11Upscaler=fsr31_12` sous Proton. Pour Baldur’s Gate 3, sélectionne la version Windows et DirectX 11. Le plugin recherche `bg3_dx11.exe` et active `UseFsr2Dx11Inputs`. La compatibilité dépend du rendu du jeu. Le rendu Vulkan natif n’a pas été validé dans ce profil Lite.
+Sur Stable, le chemin DirectX 11 expérimental utilise `Dx11Upscaler=fsr31_12` sous Proton. Pour Baldur’s Gate 3, sélectionne la version Windows et DirectX 11. Le plugin recherche `bg3_dx11.exe` et active `UseFsr2Dx11Inputs`. La compatibilité dépend du rendu du jeu. Le rendu Vulkan natif n’a pas été validé dans ce profil Lite.
 
 L’indication « FSR 4 Lite » dans Decky confirme le chargement de la bibliothèque. « Rendu FSR détecté » exige des appels répétés dans un journal récent. Les journaux détaillés sont désactivés par défaut. Utilise **Inser** pour contrôler le modèle actif et l’entrée réellement utilisée.
 

@@ -34,8 +34,12 @@ def merge_ini(path, saved, locked):
     values = {key:value for _,key,_,value in entries(saved)}
     text = path.read_text(encoding="utf-8-sig")
     lines = text.splitlines()
+    switching = cleanup.v10(saved)!=cleanup.v10(text)
+    common = {"shortcutkey","menukey","menuscale","uiscale","language","loglevel","logtofile"}
     for i,key,prefix,_ in entries(text):
         section,name = key
+        if (switching and name not in common) or (section=="[framegen]" and name=="enabled"):
+            continue
         if (key in values and name not in locked and not name.endswith("path")
                 and section not in ("[libraries]","[plugins]","[processfilter]")):
             lines[i] = prefix+values[key]
@@ -50,12 +54,23 @@ def apply(cache, app, folder, staged, old, mode, bg3, info, modified):
     if not sources:
         return ()
     source = sources[0]
-    locked = {k.casefold() for k in releases.REQUIRED}
+    locked = {k.casefold() for k in (releases.REQUIRED | releases.NIGHTLY_REQUIRED)}
     if mode=="rise":
         locked.update(k.casefold() for k in ref.RISE_KEYS)
     if bg3:
         locked.add("usefsr2dx11inputs")
     aux = "OptiScaler/fakenvapi.ini"
+    target_nightly = releases.is_nightly(info.get("version"))
+    if (old and releases.is_nightly(old.get("version"))!=target_nightly) or not old:
+        backups = cleanup.archives(cache,app) if old else sources
+        if backups:
+            for candidate in ("OptiScaler.ini",cleanup.ALTERNATE):
+                prefs = read(backups[0],candidate)
+                if prefs and cleanup.v10(prefs)==target_nightly:
+                    merge_ini(staged/"OptiScaler.ini",prefs,locked)
+                    break
+            if old and not target_nightly:
+                merge_ini(staged/aux,read(backups[0],aux),set())
     for name in ("OptiScaler.ini",aux):
         if not old or name in modified:
             merge_ini(staged/name,read(source,name),locked if name!=aux else set())

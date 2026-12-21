@@ -70,6 +70,112 @@ class Reliability(unittest.TestCase):
         (cache/"version").write_text("2026-12-14 18:15:56\n"+games.amd.sha256_file(file))
         return self.folder/"OptiScaler"/op.REL
 
+    def test_channel_roundtrip_preserves_patcher_and_preferences(self):
+        patcher = self.setup_patcher()
+        support = self.bundle/"OptiScaler"
+        cfg = self.bundle/"OptiScaler.ini"
+        live = self.folder/"OptiScaler.ini"
+        fake = support/"fakenvapi.ini"
+        stable = cfg.read_text()+"[FSR]\nFsr4Update=true\nExtra=auto\n[Menu]\nShortcutKey=45\n"
+        nightly = cfg.read_text()+"[FSR]\nFsr4GpuSupport=4\nFsr4Model=3\nExtra=auto\n[Menu]\nShortcutKey=45\n"
+        def select(night):
+            cfg.write_text(nightly if night else stable)
+            (self.bundle/"version").write_text("nightly-20261221-08d1e649" if night else "0.9.5")
+            if night:
+                fake.unlink()
+                (support/"loader.dll").write_bytes(b"loader")
+            else:
+                fake.write_text("Test=auto\n")
+                (support/"loader.dll").unlink(missing_ok=True)
+        select(False)
+        line=self.apply("--launcher-skip")
+        live.write_text(live.read_text().replace("Extra=auto","Extra=stable").replace("Key=45","Key=50"))
+        aux=self.folder/"OptiScaler/fakenvapi.ini"
+        aux.write_text("Test=yes\n")
+        log=self.folder/"fakenvapi.log"
+        log.write_text("FakeNVAPI log")
+        select(True)
+        with self.assertRaises(ValueError):
+            self.apply(line)
+        with patch.dict(games.DRIVERS,{},clear=True):
+            with self.fail_manifest(),self.assertRaises(OSError):
+                self.apply(line)
+            self.assertTrue(aux.exists() and log.exists() and patcher.exists())
+            self.assertEqual(self.apply(line),line)
+            self.assertFalse(aux.exists() or log.exists())
+            self.assertTrue(patcher.exists())
+            self.assertIn("Extra=auto",live.read_text())
+            self.assertIn("ShortcutKey=50",live.read_text())
+            self.assertNotIn("Fsr4Update",live.read_text())
+            live.write_text(live.read_text().replace("Extra=auto","Extra=night").replace("Fsr4Model=3","Fsr4Model=7"))
+            select(False)
+            self.apply(line)
+            self.assertEqual(aux.read_text(),"Test=yes\n")
+            self.assertIn("Extra=stable",live.read_text())
+            self.assertNotIn("Fsr4Model",live.read_text())
+            self.assertFalse((self.folder/"OptiScaler/loader.dll").exists())
+            select(True)
+            self.apply(line)
+            self.assertIn("Extra=night",live.read_text())
+            self.assertIn("Fsr4Model=3",live.read_text())
+            self.assertEqual(self.apply(line,False),"--launcher-skip")
+            self.assertFalse((self.folder/"OptiScaler").exists())
+
+    def test_failed_switch_keeps_current_bundle_and_rollback(self):
+        def install(kind,asset,home,cache):
+            (self.bundle/"version").write_text(asset["version"])
+        def fail(*args):
+            raise OSError("offline")
+        m=main.maintenance
+        m.install("opti",dict(version="0.9.6"),self.home,self.home,"0.9.5",install)
+        asset=dict(version="nightly-20261221-08d1e649")
+        with self.assertRaises(OSError):
+            m.install("opti",asset,self.home,self.home,"0.9.6",fail)
+        self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
+        self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
+        m.install("opti",asset,self.home,self.home,"0.9.6",install)
+        self.assertFalse(m.previous(self.home,"opti"))
+
+    def test_nightly_source_and_daily(self):
+        from multifg import releases,daily
+        version="nightly-20261221-08d1e649"
+        tag=version[:16]
+        name="OptiScaler_v10.0.0-pre1_20261221_08d1e649.7z"
+        url=f"https://github.com/{releases.NIGHTLY_REPO}/releases/download/{tag}/{name}"
+        asset=dict(name=name,digest="sha256:"+"a"*64,browser_download_url=url)
+        rel=dict(tag_name=tag,prerelease=True,assets=[asset])
+        self.assertEqual(releases.select("nightly",[rel])["version"],version)
+        asset["browser_download_url"]="https://example.com/"+name
+        with self.assertRaises(ValueError):
+            releases.select("nightly",[rel])
+        self.assertEqual(daily.action("0.9.5",version,False),"unknown")
+        last="nightly-20261220-08d1e649"
+        check=daily.Daily(self.home/"daily.json")
+        check.nightly=True
+        async def run():
+            check.ensure()
+            await check.task
+        with patch.object(releases,"latest",side_effect=lambda key:dict(version=version if key=="nightly" else "1.0.0")) as latest:
+            asyncio.run(run())
+            latest.assert_any_call("nightly")
+            self.assertEqual(check.claim({"opti":last}),{"opti":version})
+            self.assertFalse(daily.Daily(check.path).claim({"opti":last}))
+            asyncio.run(run())
+            self.assertEqual(latest.call_count,2)
+
+    def test_nightly_config_and_bad_driver(self):
+        from multifg import releases
+        cfg=self.bundle/"OptiScaler.ini"
+        cfg.write_text("[FrameGen]\nEnabled=auto\n[DLSS]\nEnabled=auto\n"+
+                       "".join(k+"=auto\n" for k in releases.NIGHTLY_REQUIRED))
+        releases.configure(self.bundle,True)
+        self.assertIn("[FrameGen]\nEnabled=false\n[DLSS]\nEnabled=auto",cfg.read_text())
+        self.assertIn("Dx11Upscaler=ffx_12",cfg.read_text())
+        def invalid(args,**kw):
+            Path(args[args.index("-o")+1]).write_bytes(b"bad")
+        with patch.object(releases.subprocess,"run",side_effect=invalid), self.assertRaises(ValueError):
+            releases.ensure_drivers(self.bundle,self.folder)
+
     def uninstalled(self):
         apps=self.home/".local/share/Steam/steamapps"
         root=apps/"common/Game"
@@ -932,10 +1038,10 @@ class Reliability(unittest.TestCase):
     def test_opti_rollback_and_rotation(self):
         m=main.maintenance
         def install(kind,asset,home,cache):
-            (self.bundle/"version").write_text(asset)
-            (self.bundle/"dxgi.dll").write_text(asset)
+            (self.bundle/"version").write_text(asset["version"])
+            (self.bundle/"dxgi.dll").write_text(asset["version"])
         for old,new in (("0.9.5","0.9.6"),("0.9.6","0.9.7")):
-            m.install("opti",new,self.home,self.home,old,install)
+            m.install("opti",dict(version=new),self.home,self.home,old,install)
             self.assertEqual(m.previous(self.home,"opti"),old)
         m.rollback("opti",self.home,self.home,"0.9.6")
         self.assertEqual((self.bundle/"version").read_text(),"0.9.6")

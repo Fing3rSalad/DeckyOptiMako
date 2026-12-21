@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from . import optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore
 from .target import Target
-from .releases import enable_dx11
+from .releases import enable_dx11, is_nightly, DRIVERS
 
 from .defaults import DEFAULT_HOOK, FPS, HOOKS, MODES, RESERVES, RISE_HOOK, TUNING
 
@@ -373,7 +373,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             name = "OptiScaler/"+rel
             known = rel in listed
             if not path.is_symlink() and path.is_dir() and any(
-                    n.startswith(rel+"/") for n in listed):
+                    n.startswith(rel+"/") for n in listed | {"custom/","plugins/","logs/"}):
                 if enable:
                     originals[name] = _identity(path)
                 subdirs.append(name)
@@ -405,6 +405,11 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         if (folder / "OptiScaler.ini").is_file():
             if amd.sha256_file(folder / "OptiScaler.ini") != old["ini"]:
                 archive.append("OptiScaler.ini")
+        if enable and old["version"] != (bundle/"version").read_text().strip():
+            for n in cleanup.plan(folder,old,HOOKS)[0]:
+                if n in cleanup.OPTI or (n.startswith("_storage_/") and Path(n).name in HOOKS):
+                    transient[n] = (folder/n).stat()
+                    old_files += (n,)
         if not enable:
             extra, empty = cleanup.plan(folder,old,HOOKS)
             dirs.extend(empty)
@@ -439,6 +444,11 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                 raise ValueError("Cache OptiScaler inattendu. Vérifie le composant.")
             shutil.copytree(source,staged/"OptiScaler")
             amd.verify_lite(staged/"OptiScaler")
+            if is_nightly((bundle/"version").read_text().strip()):
+                for name,digest in DRIVERS.items():
+                    path = staged/"OptiScaler"/name
+                    if not path.is_file() or amd.digest(path)!=digest:
+                        raise ValueError(f"{name} absent ou incorrect. Réinstalle la nightly.")
             (staged/"OptiScaler/.optimako-owned").touch()
             shutil.copy2(bundle/"dxgi.dll",staged/hook)
             shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")

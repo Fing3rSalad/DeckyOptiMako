@@ -102,7 +102,12 @@ def plan(folder, old, hooks):
     return files, dirs
 
 
+ALTERNATE = "OptiScaler.other.ini"
 MARKER = ".optimako-recovery"
+
+
+def v10(text):
+    return bool(re.search(r"(?mi)^Fsr4GpuSupport\s*=",text))
 
 
 def _owned_archive(path, tag):
@@ -136,7 +141,7 @@ def archives(cache, app):
 def _retire(path):
     # A user may have added personal files to an older recovery directory.
     # Leave that directory intact instead of recursively removing unknown files.
-    allowed = {MARKER,*TEXT,*OPTI,"OptiScaler.ini","OptiScaler","OptiScaler/fakenvapi.ini",
+    allowed = {MARKER,ALTERNATE,*TEXT,*OPTI,"OptiScaler.ini","OptiScaler","OptiScaler/fakenvapi.ini",
                "OptiScaler/fakenvapi.log","OptiScaler/OptiScaler.log"}
     try:
         for item in path.rglob("*"):
@@ -184,7 +189,18 @@ def archive(folder, names, cache, app, *, inherit=True):
         # A partial update must not discard the other component's preferences.
         if inherit and previous:
             prior = previous[0]
-            for name in ("OptiScaler.ini","OptiScaler/fakenvapi.ini",ref.CONFIG,"ref_ui.ini"):
+            # Keep at most one edited template per format, never the DLLs.
+            primary = "OptiScaler.ini"
+            if primary in names:
+                current = v10(header(dest/primary).decode("utf-8-sig","ignore"))
+                for candidate in (primary,ALTERNATE):
+                    if (regular(prior,candidate) and (prior/candidate).stat().st_size<=1024*1024
+                            and v10(header(prior/candidate).decode("utf-8-sig","ignore"))!=current):
+                        shutil.copy2(prior/candidate,dest/ALTERNATE)
+                        break
+            for name in (primary,ALTERNATE,"OptiScaler/fakenvapi.ini",ref.CONFIG,"ref_ui.ini"):
+                if name==ALTERNATE and primary in names:
+                    continue
                 if name in names or not regular(prior,name):
                     continue
                 target = dest/name

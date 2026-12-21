@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from . import cleanup, fsr4lite as amd, games, steam_library, shortcuts
+from . import releases, cleanup, fsr4lite as amd, games, steam_library, shortcuts
 
 
 def refresh_rate():
@@ -88,7 +88,7 @@ def previous(cache, kind):
     try:
         if not base.is_symlink() and cleanup.regular(base,"snapshot.json"):
             v=json.loads((base/"snapshot.json").read_text())["version"]
-            if isinstance(v,str) and re.fullmatch(r"v?\d+\.\d+\.\d+",v):
+            if (kind=="opti" and releases.is_nightly(v)) or (isinstance(v,str) and re.fullmatch(r"v?\d+\.\d+\.\d+",v)):
                 return v
     except (OSError,ValueError,KeyError,TypeError):
         pass
@@ -107,6 +107,20 @@ def install(kind,asset,home,cache,current,installer):
     dest=cache/("previous-"+kind)
     if dest.is_symlink() or (dest.exists() and not previous(cache,kind)):
         raise ValueError("Sauvegarde précédente non reconnue.")
+    if kind=="opti" and releases.is_nightly(current)!=releases.is_nightly(asset.get("version")):
+        # A channel change has no same-channel rollback. Keep the existing
+        # snapshot until the replacement bundle has been verified and published.
+        inventory(kind,root)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            retired = Path(tmp)/"retired"
+            if dest.exists():
+                dest.rename(retired)
+            try:
+                return installer(kind,asset,home,cache)
+            except Exception:
+                if retired.exists():
+                    retired.rename(dest)
+                raise
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         tmp=Path(tmp)
         stage=tmp/"snapshot"

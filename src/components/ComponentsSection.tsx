@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { activeProfiles, orphans } from "../state/session";
-import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
+import { PanelSection, PanelSectionRow as Row, Field, DropdownItem, ButtonItem } from "@decky/ui";
 import { labels, parts, type Status, type Part } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
@@ -61,12 +61,30 @@ export function ComponentsSection({
 }) {
   const { profile, saving } = panel;
   const { restoreVersion, componentAction, cleanupProfiles, disableAll } = actions;
+  const channel = info?.installed.opti?.startsWith("nightly-") ? "nightly" : "stable";
   const hasUpdate = available.some((k) => info?.actions[k] === "update");
   return (
     <PanelSection>
       <Fold label="Composants" open={showParts} update={hasUpdate} toggle={() => expand(!showParts)} />
       {showParts && (
         <>
+          {!running && info && available.includes("opti") && (
+            <Row>
+              <DropdownItem
+                label="Canal OptiScaler"
+                menuLabel="Canal OptiScaler"
+                disabled={busy || saving || info.busy || info.checking}
+                selectedOption={channel}
+                rgOptions={[
+                  { label: "Stable", data: "stable" },
+                  { label: "Nightly", data: "nightly" },
+                ]}
+                onChange={(option) => {
+                  if (option.data !== channel) actions.changeChannel(String(option.data));
+                }}
+              />
+            </Row>
+          )}
           {available.map((k, i) => {
             const last = i === available.length - 1 && (running || (selected && !profile)) && !info?.message;
             const bottomSeparator = last ? "none" : "standard";
@@ -102,7 +120,7 @@ export function ComponentsSection({
                       ? "Clique pour réessayer."
                       : (action === "update" ? "Version disponible : " + next + ". " : "") +
                         (k === "opti"
-                          ? "Version stable uniquement · FSR 4.1.2 INT8 Lite forcé. Réapplique ensuite tes profils."
+                          ? "FSR 4.1.2 Lite · Réapplique les profils à migrer."
                           : k === "patcher"
                             ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
                             : k === "ref"
@@ -122,6 +140,7 @@ export function ComponentsSection({
         !running &&
         available.map((kind) => {
           const prior = info?.previous?.[kind];
+          if (kind === "opti" && prior?.startsWith("nightly-") !== (channel === "nightly")) return null;
           if (!prior || prior === info?.installed[kind]) return null;
           return (
             <Row key={"previous-" + kind}>

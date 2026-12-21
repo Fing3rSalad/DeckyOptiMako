@@ -152,13 +152,17 @@ def publish(folder, dest):
     if not dest.is_dir() or any(p.name not in (FILE,"version",CAT_FILE) or
                                 p.is_symlink() or not p.is_file() for p in dest.iterdir()):
         raise ValueError("Cache OptiPatcher invalide.")
+    exchange_bundle(folder,dest)
+
+
+def exchange_bundle(folder,dest):
     # Decky runs on Linux. RENAME_EXCHANGE keeps the old pair live up to the swap.
     import ctypes
     libc = ctypes.CDLL(None)
     swap = getattr(libc,"renameat2",None)
     at_fdcwd, exchange = -100, 2
     if not swap or swap(at_fdcwd,os.fsencode(folder),at_fdcwd,os.fsencode(dest),exchange)!=0:
-        raise ValueError("Échange du cache OptiPatcher impossible. Version précédente conservée.")
+        raise ValueError("Échange du cache impossible. Version précédente conservée.")
 
 
 def enabled(ini):
