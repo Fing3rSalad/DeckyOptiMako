@@ -1,5 +1,8 @@
 import { DialogButton, PanelSectionRow as Row, PanelSection, Field } from "@decky/ui";
 import { version } from "../../package.json";
+
+const dividerStyle = { color: "inherit", border: 0, borderTop: "1px solid currentColor", opacity: 0.12 };
+
 // Steam leaves 24px below a PanelSection. Keep 6px on either side of the rule.
 export function SectionDivider({ afterFold }: { afterFold: boolean }) {
   // Steam fields already draw their bottom rule. Only a collapsed fold needs one.
@@ -7,7 +10,7 @@ export function SectionDivider({ afterFold }: { afterFold: boolean }) {
   return (
     <hr
       aria-hidden
-      style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.12)", margin: "-18px 16px 6px" }}
+      style={{ ...dividerStyle, margin: "-18px 16px 6px" }}
     />
   );
 }
@@ -46,7 +49,11 @@ export function Fold({
           >
             <span>
               {label}
-              {update && <span style={{ color: "#1a9fff", marginLeft: 8 }}>●</span>}
+              {update && (
+                <span style={{ color: "var(--accent-color, var(--SystemAccentColor, currentColor))", marginLeft: 8 }}>
+                  ●
+                </span>
+              )}
             </span>
             <span
               aria-hidden
@@ -93,7 +100,7 @@ export function Footer() {
     <footer>
       <hr
         aria-hidden
-        style={{ border: 0, borderTop: "1px solid rgba(255,255,255,0.12)", margin: "0 16px 6px" }}
+        style={{ ...dividerStyle, margin: "0 16px 6px" }}
       />
       <PanelSection>
         <Row>

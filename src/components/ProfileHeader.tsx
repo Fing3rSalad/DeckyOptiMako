@@ -72,9 +72,8 @@ export function ProfileHeader({
                   <span
                     style={{
                       display: "block",
-                      fontSize: 12,
+                      fontSize: "0.85em",
                       lineHeight: 1.4,
-                      color: "#b8c6d1",
                       marginTop: 3,
                     }}
                   >

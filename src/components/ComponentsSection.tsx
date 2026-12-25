@@ -27,7 +27,7 @@ function MaintenanceButton({
         layout="below"
         disabled={busy}
         bottomSeparator={separator ? "standard" : "none"}
-        description={empty ? <span style={{ fontSize: "12px" }}>{hint}</span> : undefined}
+        description={empty ? hint : undefined}
         onClick={() => void open()}
       >
         {label}
