@@ -3,14 +3,14 @@ import { version } from "../../package.json";
 
 const dividerStyle = { color: "inherit", border: 0, borderTop: "1px solid currentColor", opacity: 0.12 };
 
-// Steam leaves 24px below a PanelSection. Keep 6px on either side of the rule.
 export function SectionDivider({ afterFold }: { afterFold: boolean }) {
   // Steam fields already draw their bottom rule. Only a collapsed fold needs one.
-  if (!afterFold) return <div aria-hidden style={{ marginTop: -24, height: 6 }} />;
+  if (!afterFold) return <div data-optimako-divider="" aria-hidden style={{ height: 6 }} />;
   return (
     <hr
+      data-optimako-divider=""
       aria-hidden
-      style={{ ...dividerStyle, margin: "-18px 16px 6px" }}
+      style={{ ...dividerStyle, margin: "6px 16px" }}
     />
   );
 }
@@ -77,6 +77,8 @@ export function Fold({
 export function PanelStyles() {
   return (
     <style>{`
+      /* The divider supplies its own spacing regardless of Steam's section margin. */
+      [data-optimako-panel] > div > :has(+ [data-optimako-divider]) { margin-bottom: 0; }
       /* Fill spare space in both Decky and Quick Tab without fixing the footer. */
       [data-optimako-panel],
       div:has(> [data-optimako-panel]),
