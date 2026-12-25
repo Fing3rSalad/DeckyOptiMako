@@ -70,12 +70,6 @@ export function Fold({
 export function PanelStyles() {
   return (
     <style>{`
-      div:has(> [data-optimako-title]) {
-        z-index: 10;
-        background-color: #0e141b;
-        box-shadow: 0 0 7px 12px #0e141b;
-      }
-      [data-optimako-title] { box-shadow: none; }
       /* Fill spare space in both Decky and Quick Tab without fixing the footer. */
       [data-optimako-panel],
       div:has(> [data-optimako-panel]),

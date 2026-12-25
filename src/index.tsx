@@ -8,7 +8,7 @@ import { clearSession } from "./state/session";
 export default definePlugin(() => ({
   name: "OptiMako",
   titleView: (
-    <div data-optimako-title="" className={staticClasses.Title} style={{ whiteSpace: "normal" }}>
+    <div className={staticClasses.Title} style={{ whiteSpace: "normal" }}>
       Framegen et Upscaling
     </div>
   ),

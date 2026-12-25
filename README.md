@@ -62,6 +62,8 @@ pnpm package
 
 La commande vérifie les types, lance les tests Python et JavaScript, compile l’interface puis crée `out/OptiMako-X.Y.Z.zip`. Les tests sont aussi accessibles avec `pnpm test`. Aucun jeu ni composant graphique n’est requis pour ces tests.
 
+Chaque compilation avec `pnpm build` ou `pnpm package` incrémente le dernier numéro de version dans `package.json`. Inclus ce fichier dans le commit de la version. Pour travailler sans changer de version, utilise `pnpm watch`.
+
 ## Origine et licence
 
 Adaptation de [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen), distribuée sous [GPL-3.0-or-later](LICENSE). Voir les [crédits et notices](CREDITS.md). Les composants graphiques sont téléchargés séparément et conservent leurs licences respectives.

@@ -1,10 +1,10 @@
 {
   "name": "decky-optimako",
-  "version": "0.1.55",
+  "version": "0.1.56",
   "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Decky Loader sous Linux",
   "type": "module",
   "scripts": {
-    "build": "rollup -c",
+    "build": "node scripts/build.mjs",
     "watch": "rollup -c -w",
     "package": "pnpm typecheck && pnpm test && pnpm build && python3 build.py",
     "typecheck": "tsc --noEmit",
