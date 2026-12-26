@@ -1,4 +1,4 @@
-import { useSyncExternalStore, useState, useEffect } from "react";
+import { useSyncExternalStore, useEffect } from "react";
 import { store, requestCache } from "./store";
 import { listStatus } from "./listStatus";
 import { integrations, orphanProfiles, library, status, checkComponent, update } from "../backend";
@@ -48,7 +48,7 @@ export const picker = store<string | null>(null);
 export const pick = picker.write;
 export const dialog = store(false);
 // Remember only the most recently viewed game, shared between both QAM entries.
-const emptyFolds = { id: "", advanced: false, config: false, open: false };
+const emptyFolds = { id: "", advanced: false, config: false };
 const folds = store(emptyFolds);
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 export function onDialog(open: boolean) {
@@ -57,24 +57,15 @@ export function onDialog(open: boolean) {
   else closeTimer = setTimeout(() => dialog.write(false), timing.dialog);
 }
 
-export function useFolds(app: string | undefined, visible: boolean, missing: boolean) {
+export function useFolds(app: string | undefined) {
   const remembered = useSyncExternalStore(folds.subscribe, folds.read);
-  const { open, advanced, config } = app && remembered.id === app ? remembered : emptyFolds;
-  const [homeOpen, setHomeOpen] = useState(false);
+  const { advanced, config } = app && remembered.id === app ? remembered : emptyFolds;
   useEffect(() => {
     if (app && folds.read().id !== app) folds.write({ ...emptyFolds, id: app });
-    if (app || !visible) setHomeOpen(false);
-  }, [app, visible]);
-  const expand = (value: boolean) =>
-    app ? folds.write({ ...folds.read(), open: value }) : setHomeOpen(value);
+  }, [app]);
   const setConfig = (value: boolean) => folds.write({ ...folds.read(), config: value });
   const setAdvanced = (value: boolean) => folds.write({ ...folds.read(), advanced: value });
-  useEffect(() => {
-    if (missing) expand(true);
-  }, [app, missing]);
-  const showParts = app ? open : homeOpen;
-
-  return { showParts, advanced, config, expand, setConfig, setAdvanced };
+  return { advanced, config, setConfig, setAdvanced };
 }
 export function clearSession() {
   clearTimeout(closeTimer);

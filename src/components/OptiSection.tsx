@@ -31,7 +31,7 @@ export function OptiSection({
   const rise = refMode === "rise";
   const outdated = profile.opti && profile.version && installed && profile.version !== installed;
   return (
-    <PanelSection title="OptiScaler">
+    <PanelSection>
       <Row>
         <ToggleField
           label="Activer OptiScaler"

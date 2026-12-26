@@ -35,7 +35,7 @@ export function useTouchScroll<T extends HTMLElement>() {
     const start = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       stopGlide();
-      target = scroller(root);
+      target = root;
       startX = e.touches[0].clientX;
       startY = lastY = e.touches[0].clientY;
       lastT = performance.now();

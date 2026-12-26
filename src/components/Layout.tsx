@@ -1,16 +1,16 @@
-import { DialogButton, PanelSectionRow as Row, PanelSection, Field } from "@decky/ui";
+import { DialogButton, PanelSectionRow as Row, PanelSection, Field, gamepadDialogClasses } from "@decky/ui";
 import { version } from "../../package.json";
 
-const dividerStyle = { color: "inherit", border: 0, borderTop: "1px solid currentColor", opacity: 0.12 };
-
-export function SectionDivider({ afterFold }: { afterFold: boolean }) {
-  // Steam fields already draw their bottom rule. Only a collapsed fold needs one.
-  if (!afterFold) return <div data-optimako-divider="" aria-hidden style={{ height: 6 }} />;
+export function PanelDivider({ footer = false }: { footer?: boolean }) {
+  const separator = gamepadDialogClasses?.StandaloneFieldSeparator;
   return (
-    <hr
-      data-optimako-divider=""
+    <div
       aria-hidden
-      style={{ ...dividerStyle, margin: "6px 16px" }}
+      className={separator}
+      style={{
+        ...(!separator && { borderTop: "1px solid currentColor", opacity: 0.2 }),
+        flexShrink: 0, margin: footer ? "0 16px 6px" : "0 16px",
+      }}
     />
   );
 }
@@ -19,14 +19,12 @@ export function Fold({
   label,
   open,
   toggle,
-  update = false,
   afterField = false,
 }: {
   afterField?: boolean;
   label: string;
   open: boolean;
   toggle: () => void;
-  update?: boolean;
 }) {
   return (
     <Row>
@@ -34,7 +32,7 @@ export function Fold({
         <DialogButton
           aria-expanded={open}
           onClick={toggle}
-          aria-label={label + (update ? " · Mise à jour disponible" : "")}
+          aria-label={label}
           style={{ width: "100%", minWidth: 0 }}
         >
           <span
@@ -47,14 +45,7 @@ export function Fold({
               textAlign: "left",
             }}
           >
-            <span>
-              {label}
-              {update && (
-                <span style={{ color: "var(--accent-color, var(--SystemAccentColor, currentColor))", marginLeft: 8 }}>
-                  ●
-                </span>
-              )}
-            </span>
+            <span>{label}</span>
             <span
               aria-hidden
               style={{
@@ -77,27 +68,48 @@ export function Fold({
 export function PanelStyles() {
   return (
     <style>{`
-      /* The divider supplies its own spacing regardless of Steam's section margin. */
-      [data-optimako-panel] > div > :has(+ [data-optimako-divider]) { margin-bottom: 0; }
       [data-optimako-panel] {
         display: flex;
         flex-direction: column;
-        flex: 1 0 auto;
-        min-height: var(--optimako-panel-height, auto);
+        height: var(--optimako-panel-height, auto);
+        flex: 0 0 auto;
       }
-      [data-optimako-panel] > div > :last-child { margin-bottom: 6px; }
-      [data-optimako-panel] > footer { margin-top: auto; }
-      [data-optimako-panel] > footer > :last-child { margin-bottom: 0; }
+      [data-optimako-settings] {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        touch-action: pan-x;
+        overscroll-behavior: contain;
+        scroll-padding-top: 56px;
+        scrollbar-width: none;
+        display: flex;
+        flex-direction: column;
+      }
+      [data-optimako-panel] .optimako-focused {
+        outline: 2px solid currentColor;
+        outline-offset: 1px;
+      }
+      [data-optimako-settings]::-webkit-scrollbar { display: none; }
+      [data-optimako-settings] > * { flex-shrink: 0; }
+      /* Keep the profile actions and settings as close as rows in one section. */
+      [data-optimako-settings][data-picked-profile] > :first-child:has(+ :not(footer)) {
+        margin-bottom: 0;
+        padding-bottom: 0;
+      }
+      [data-optimako-settings][data-picked-profile] > :first-child + :not(footer) {
+        margin-top: 0;
+        padding-top: 0;
+      }
+      [data-optimako-settings] > :has(+ footer) { margin-bottom: 6px; }
+      [data-optimako-settings] > footer { margin-top: auto; }
+      [data-optimako-settings] > footer > :last-child { margin-bottom: 0; }
     `}</style>
   );
 }
 export function Footer() {
   return (
     <footer>
-      <hr
-        aria-hidden
-        style={{ ...dividerStyle, margin: "0 16px 6px" }}
-      />
+      <PanelDivider footer />
       <PanelSection>
         <Row>
           <Field

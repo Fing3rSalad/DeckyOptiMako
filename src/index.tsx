@@ -25,24 +25,8 @@ function PanelTitle() {
     const observer = new view.MutationObserver(syncTitle);
     observer.observe(header, { attributes: true, attributeFilter: ["class"] });
 
-    const scroller = header.parentElement;
-    const style = scroller && view.getComputedStyle(scroller);
-    const previous = scroller?.style.scrollPaddingTop;
-    let resize: ResizeObserver | undefined;
-    if (scroller && style && ["auto", "scroll"].includes(style.overflowY)) {
-      const minimum = parseFloat(style.scrollPaddingTop) || 0;
-      // Leave room for the label above the focused control, as in Legion Go 2 Controller.
-      const update = () => {
-        scroller.style.scrollPaddingTop = Math.max(minimum, header.offsetHeight + 56) + "px";
-      };
-      update();
-      resize = new view.ResizeObserver(update);
-      resize.observe(header);
-    }
     return () => {
       observer.disconnect();
-      resize?.disconnect();
-      if (resize && scroller) scroller.style.scrollPaddingTop = previous ?? "";
       header.classList.remove(...added);
     };
   }, []);

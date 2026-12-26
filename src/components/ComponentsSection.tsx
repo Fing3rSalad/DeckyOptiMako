@@ -3,7 +3,6 @@ import { activeProfiles, orphans } from "../state/session";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
 import { displayVersion, labels, parts, type Status, type Part } from "../model";
 import type { Panel } from "../state/panel";
-import { Fold } from "./Layout";
 import type { Maintenance } from "../maintenance";
 function MaintenanceButton({
   status,
@@ -40,8 +39,6 @@ export function ComponentsSection({
   panel,
   info,
   available,
-  showParts,
-  expand,
   running,
   busy,
   selected,
@@ -51,8 +48,6 @@ export function ComponentsSection({
   panel: Panel;
   info?: Status;
   available: Part[];
-  showParts: boolean;
-  expand: (value: boolean) => void;
   running: boolean;
   busy: boolean;
   selected: boolean;
@@ -61,65 +56,58 @@ export function ComponentsSection({
 }) {
   const { profile, saving } = panel;
   const { restoreVersion, componentAction, cleanupProfiles, disableAll } = actions;
-  const hasUpdate = available.some((k) => info?.actions[k] === "update");
   return (
     <PanelSection>
-      <Fold label="Composants" open={showParts} update={hasUpdate} toggle={() => expand(!showParts)} />
-      {showParts && (
-        <>
-          {available.map((k, i) => {
-            const last = i === available.length - 1 && (running || (selected && !profile)) && !info?.message;
-            const bottomSeparator = last ? "none" : "standard";
-            const v = info?.installed[k],
-              next = info?.latest[k];
-            const action = info?.actions[k] ?? "checking";
-            const checkOnly = action === "current" || action === "unknown";
-            if (running && !checkOnly)
-              return (
-                <Row key={k}>
-                  <Field
-                    bottomSeparator={bottomSeparator}
-                    label={parts[k]}
-                    description={
-                      action === "checking"
-                        ? labels.checking
-                        : action === "update"
-                          ? "Mise à jour disponible. Ferme le jeu pour l’installer."
-                          : "Ferme le jeu pour installer ce composant."
-                    }
-                  />
-                </Row>
-              );
-            return (
-              <Row key={k}>
-                <ButtonItem
-                  layout="below"
-                  bottomSeparator={bottomSeparator}
-                  disabled={busy || saving || info?.checking}
-                  label={parts[k] + " · " + (displayVersion(v) || "Non installé")}
-                  description={
-                    action === "unknown"
-                      ? "Clique pour réessayer."
-                      : (action === "update" ? "Version disponible : " + displayVersion(next) + ". " : "") +
-                        (k === "opti" || k === "nightly"
-                          ? "FSR 4.1.2 Lite · Réapplique les profils concernés après mise à jour."
-                          : k === "patcher"
-                            ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
-                            : k === "ref"
-                              ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
-                              : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
-                  }
-                  onClick={() => componentAction(k, checkOnly)}
-                >
-                  {labels[action]}
-                </ButtonItem>
-              </Row>
-            );
-          })}
-        </>
-      )}
-      {showParts &&
-        !running &&
+      {available.map((k, i) => {
+        const last = i === available.length - 1 && (running || (selected && !profile)) && !info?.message;
+        const bottomSeparator = last ? "none" : "standard";
+        const v = info?.installed[k],
+          next = info?.latest[k];
+        const action = info?.actions[k] ?? "checking";
+        const checkOnly = action === "current" || action === "unknown";
+        if (running && !checkOnly)
+          return (
+            <Row key={k}>
+              <Field
+                bottomSeparator={bottomSeparator}
+                label={parts[k]}
+                description={
+                  action === "checking"
+                    ? labels.checking
+                    : action === "update"
+                      ? "Mise à jour disponible. Ferme le jeu pour l’installer."
+                      : "Ferme le jeu pour installer ce composant."
+                }
+              />
+            </Row>
+          );
+        return (
+          <Row key={k}>
+            <ButtonItem
+              layout="below"
+              bottomSeparator={bottomSeparator}
+              disabled={busy || saving || info?.checking}
+              label={parts[k] + " · " + (displayVersion(v) || "Non installé")}
+              description={
+                action === "unknown"
+                  ? "Clique pour réessayer."
+                  : (action === "update" ? "Version disponible : " + displayVersion(next) + ". " : "") +
+                    (k === "opti" || k === "nightly"
+                      ? "FSR 4.1.2 Lite · Réapplique les profils concernés après mise à jour."
+                      : k === "patcher"
+                        ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
+                        : k === "ref"
+                          ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
+                          : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
+              }
+              onClick={() => componentAction(k, checkOnly)}
+            >
+              {labels[action]}
+            </ButtonItem>
+          </Row>
+        );
+      })}
+      {!running &&
         available.map((kind) => {
           const prior = info?.previous?.[kind];
           if (!prior || prior === info?.installed[kind]) return null;
@@ -135,7 +123,7 @@ export function ComponentsSection({
             </Row>
           );
         })}
-      {showParts && !selected && !running && (
+      {!selected && !running && (
         <MaintenanceButton
           status={activeProfiles}
           label="Désactiver toutes les intégrations"
@@ -145,7 +133,7 @@ export function ComponentsSection({
           open={disableAll}
         />
       )}
-      {showParts && !selected && (
+      {!selected && (
         <MaintenanceButton
           status={orphans}
           label="Profils orphelins…"
@@ -155,7 +143,7 @@ export function ComponentsSection({
           open={cleanupProfiles}
         />
       )}
-      {showParts && profile && !running && (
+      {profile && !running && (
         <Row>
           <ButtonItem
             layout="below"

@@ -33,7 +33,7 @@ export function MakoSection({
   }
 
   return (
-    <PanelSection title="Mako FrameGen">
+    <PanelSection>
       {!running && (
         <Row>
           <ToggleField

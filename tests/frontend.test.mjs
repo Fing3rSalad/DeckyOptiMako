@@ -4,6 +4,7 @@ import { sharedSource, requestCache } from "../src/state/store.ts";
 import { listStatus } from "../src/state/listStatus.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
 import {
+  adjacentPage,
   panelGame,
   sections,
   profileChanged,
@@ -13,6 +14,17 @@ import {
   factors,
   connectionError,
 } from "../src/model.ts";
+
+test("R1 and L1 cycle through all three panels in opposite directions", () => {
+  for (const [page, previous, next] of [
+    ["Framegen", "Composants", "Upscaling"],
+    ["Upscaling", "Framegen", "Composants"],
+    ["Composants", "Upscaling", "Framegen"],
+  ]) {
+    assert.equal(adjacentPage(page, -1), previous);
+    assert.equal(adjacentPage(page, 1), next);
+  }
+});
 
 test("A game follows only its selected OptiScaler channel", () => {
   const versions = { opti: "0.9.5", nightly: "nightly-20261221-08d1e649" };
@@ -179,12 +191,12 @@ test("Native games, Rise and the home page expose the appropriate components", (
   assert.deepEqual(visibleParts(false, "", "42", "v1"), ["opti", "mako"]);
   assert.deepEqual(visibleParts(false, "rise", "1446780"), ["opti", "mako", "ref"]);
   assert.deepEqual(visibleParts(false, "", undefined, "v1"), ["opti", "mako", "ref"]);
-  assert.equal(sections(profile, false, true, false, false).showOptiSection, false);
+  assert.equal(sections(profile, false, true).showOptiSection, false);
 });
 
 test("In-game controls follow the components actually loaded", () => {
   for (const loaded of [[], ["MAKO"]]) {
-    const result = sections({ ...profile, loaded }, true, false, false, false);
+    const result = sections({ ...profile, loaded }, true, false);
     assert.equal(result.showMako, loaded.length > 0);
     assert.equal(result.showOptiSection, false);
   }

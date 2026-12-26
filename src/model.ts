@@ -167,18 +167,15 @@ export function visibleParts(
     return true;
   });
 }
-export function sections(
-  profile: Profile | undefined,
-  running: boolean,
-  native: boolean,
-  config: boolean,
-  advanced: boolean
-) {
+export const pages = ["Framegen", "Upscaling", "Composants"] as const;
+export type Page = (typeof pages)[number];
+
+export function adjacentPage(page: Page, direction: -1 | 1): Page {
+  return pages[(pages.indexOf(page) + direction + pages.length) % pages.length];
+}
+
+export function sections(profile: Profile | undefined, running: boolean, native: boolean) {
   const showMako = !running || (profile?.mako && profile.loaded?.includes("MAKO"));
   const showOptiSection = !!profile && !running && !native;
-  const endsWithFold = showOptiSection
-    ? !!profile?.opti && !config
-    : !!(showMako && profile?.mako && !advanced);
-
-  return { showMako, showOptiSection, endsWithFold };
+  return { showMako, showOptiSection };
 }

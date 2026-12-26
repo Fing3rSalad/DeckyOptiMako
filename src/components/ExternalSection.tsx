@@ -64,7 +64,7 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
     }
   }
   return (
-    <PanelSection title={kind === "mako" ? "Mako FrameGen" : "OptiScaler"}>
+    <PanelSection>
       <Row>
         <ToggleField
           label={"Activer " + title}

@@ -8,7 +8,7 @@ function fixture() {
   const style = { display: "flex", flexDirection: "column", paddingBottom: "8px" };
   let resize;
   const view = {
-    getComputedStyle: () => style,
+    getComputedStyle: (node) => node === viewport ? style : node.style,
     ResizeObserver: class {
       constructor(callback) { resize = callback; }
       observe(node) { observed.add(node); }
@@ -23,7 +23,7 @@ function fixture() {
   const title = { height: 48 };
   const panel = {
     ownerDocument: { defaultView: view },
-    parentElement: { parentElement: viewport, previousElementSibling: title },
+    parentElement: { parentElement: viewport, previousElementSibling: title, style: {} },
     style: {
       getPropertyValue: key => values.get(key),
       setProperty: (key, value) => values.set(key, value),
@@ -34,10 +34,19 @@ function fixture() {
     },
   };
   const cleanup = observePanelHeight(panel, viewport);
-  return { viewport, title, observed, resize, cleanup, style, height: () => values.get("--optimako-panel-height") };
+  return { viewport, title, observed, resize, cleanup, style, wrapper: panel.parentElement.style,
+    height: () => values.get("--optimako-panel-height") };
 }
 
-test("Panel minimum follows viewport and title size independently of scrolling and zoom", () => {
+test("Theme spacing and fractional pixels do not create an outer scroll range", () => {
+  const { wrapper, resize, height, cleanup } = fixture();
+  Object.assign(wrapper, { paddingBottom: "8px", marginBottom: "4.5px", borderBottomWidth: "1px" });
+  resize();
+  assert.equal(height(), "414px");
+  cleanup();
+});
+
+test("Settings viewport height follows viewport and title size independently of scrolling and zoom", () => {
   const { viewport, title, observed, resize, cleanup, height } = fixture();
   assert.deepEqual(observed, new Set([viewport, title]));
   assert.equal(height(), "428px");
@@ -53,7 +62,7 @@ test("Panel minimum follows viewport and title size independently of scrolling a
   assert.equal(height(), undefined);
 });
 
-test("Hidden and non-flex panels fall back to their natural height", () => {
+test("Hidden panels recover their size even in non-flex themes", () => {
   const { viewport, style, resize, cleanup, height } = fixture();
   viewport.clientHeight = 0;
   resize();
@@ -63,6 +72,6 @@ test("Hidden and non-flex panels fall back to their natural height", () => {
   assert.equal(height(), "428px");
   style.display = "block";
   resize();
-  assert.equal(height(), undefined);
+  assert.equal(height(), "428px");
   cleanup();
 });

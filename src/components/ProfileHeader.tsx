@@ -1,11 +1,18 @@
+import { Children, type ReactNode } from "react";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem, ToggleField } from "@decky/ui";
 import type { SelectedGame } from "../steam";
+import type { Page } from "../model";
 import type { Panel } from "../state/panel";
 import { pick } from "../state/session";
+
+// Decky reserves space even when a section contains no visible rows.
+function ProfileRows({ children }: { children: ReactNode }) {
+  return Children.toArray(children).some(Boolean) ? <PanelSection>{children}</PanelSection> : null;
+}
+
 export function ProfileHeader({
   panel,
   selected,
-  gameName,
   listing,
   chooseGame,
   removalOnly,
@@ -16,12 +23,12 @@ export function ProfileHeader({
   warning,
   running,
   native,
+  page,
   showMako,
   shortcuts,
 }: {
   panel: Panel;
   selected: SelectedGame;
-  gameName?: string;
   listing: boolean;
   chooseGame: () => Promise<void>;
   removalOnly: boolean;
@@ -32,6 +39,7 @@ export function ProfileHeader({
   warning: string;
   running: boolean;
   native: boolean;
+  page: Page;
   showMako?: boolean;
   shortcuts: string;
 }) {
@@ -50,41 +58,13 @@ export function ProfileHeader({
   const issues = running ? profile?.issues?.join(" · ") : "";
 
   return (
-    <PanelSection>
-      {selected ? (
+    <ProfileRows>
+      {loaded && (
         <Row>
-          <Field
-            label={
-              <span style={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere" }}>
-                Profil actif
-                <strong
-                  style={{
-                    display: "block",
-                    marginTop: 3,
-                    fontSize: "0.85em",
-                    fontWeight: 700,
-                    lineHeight: 1.3,
-                  }}
-                >
-                  {gameName || "Jeu Steam " + selected.appid}
-                </strong>
-                {loaded && (
-                  <span
-                    style={{
-                      display: "block",
-                      fontSize: "0.85em",
-                      lineHeight: 1.4,
-                      marginTop: 3,
-                    }}
-                  >
-                    ✓ {loaded}
-                  </span>
-                )}
-              </span>
-            }
-          />
+          <Field label={"✓ " + loaded} />
         </Row>
-      ) : (
+      )}
+      {!selected && (
         <Row>
           <ButtonItem layout="below" disabled={pending || listing} onClick={chooseGame}>
             {listing ? "Chargement…" : "Choisir un jeu"}
@@ -105,7 +85,7 @@ export function ProfileHeader({
             disabled={busy || saving || !!missing}
             description={
               missing
-                ? "Installe les composants manquants ci-dessous."
+                ? "Installe les éléments manquants dans le panneau Composants."
                 : profile?.opti
                   ? "Jeux solo compatibles uniquement. Évite les jeux avec anti-triche."
                   : undefined
@@ -141,7 +121,7 @@ export function ProfileHeader({
           />
         </Row>
       )}
-      {native && !running && !removalOnly && baseline?.opti && profile && (
+      {page === "Upscaling" && native && !running && !removalOnly && baseline?.opti && profile && (
         <Row>
           <ToggleField
             label="Activer OptiScaler"
@@ -157,20 +137,19 @@ export function ProfileHeader({
           <Field label={issues} />
         </Row>
       )}
-      {running && profile && !profile.mako && !profile.opti && (
+      {profile && !removalOnly && page === "Framegen" && running && !showMako && (
         <Row>
-          <Field
-            label={
-              native ? "Ferme le jeu pour activer MAKO." : "Ferme le jeu pour activer MAKO et OptiScaler."
-            }
-          />
+          <Field label={profile.mako ? "MAKO n’est pas chargé pour ce jeu." : "Ferme le jeu pour activer MAKO."} />
         </Row>
       )}
-      {running && profile?.opti && !showMako && (
+      {profile && !removalOnly && page === "Upscaling" && (running || (native && !baseline?.opti)) && (
         <Row>
-          <Field label={shortcuts} />
+          <Field label={
+            native ? "OptiScaler nécessite la version Windows du jeu sous Proton."
+              : profile.opti ? shortcuts : "Ferme le jeu pour activer OptiScaler."
+          } />
         </Row>
       )}
-    </PanelSection>
+    </ProfileRows>
   );
 }

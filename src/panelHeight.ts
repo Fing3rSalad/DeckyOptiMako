@@ -1,14 +1,13 @@
 const heightProperty = "--optimako-panel-height";
 
-// Only the plugin owns this minimum. A long panel still grows and scrolls normally.
+// Keep the navigation outside the settings scrollport, even in non-flex themes.
 export function observePanelHeight(panel: HTMLElement, viewport: HTMLElement) {
   const view = panel.ownerDocument.defaultView;
   if (!view) return;
 
   const measure = () => {
     const style = view.getComputedStyle(viewport);
-    // The old layout only expanded into free space in a vertical flex container.
-    if (!viewport.clientHeight || !style.display.endsWith("flex") || style.flexDirection !== "column") {
+    if (!viewport.clientHeight) {
       panel.style.removeProperty(heightProperty);
       return;
     }
@@ -18,8 +17,16 @@ export function observePanelHeight(panel: HTMLElement, viewport: HTMLElement) {
     const scale = viewport.offsetHeight / bounds.height;
     const offset = (panel.getBoundingClientRect().top - bounds.top) * scale;
     const top = offset - viewport.clientTop + viewport.scrollTop;
-    const available = viewport.clientHeight - top - parseFloat(style.paddingBottom);
-    const value = Math.max(0, available) + "px";
+    // Reserve the bottom spacing of Decky's wrappers so the outer menu cannot
+    // scroll a few extra pixels when a theme adds padding or margins.
+    let bottom = parseFloat(style.paddingBottom) || 0;
+    for (let node = panel.parentElement; node && node !== viewport; node = node.parentElement) {
+      const wrapper = view.getComputedStyle(node);
+      bottom += (parseFloat(wrapper.paddingBottom) || 0) + (parseFloat(wrapper.marginBottom) || 0)
+        + (parseFloat(wrapper.borderBottomWidth) || 0);
+    }
+    const available = viewport.clientHeight - top - bottom;
+    const value = Math.max(0, Math.floor(available)) + "px";
     if (panel.style.getPropertyValue(heightProperty) !== value) {
       panel.style.setProperty(heightProperty, value);
     }

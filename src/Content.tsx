@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { showModal } from "@decky/ui";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Focusable, GamepadButton, showModal } from "@decky/ui";
 import { scroller, useTouchScroll } from "./touchScroll";
 import { observePanelHeight } from "./panelHeight";
 import { steamTitle } from "./steamTitle";
@@ -10,6 +10,7 @@ import { usePanel } from "./state/panel";
 import {
   components,
   disabling,
+  dialog,
   games as library,
   loadComponents,
   onDialog,
@@ -17,10 +18,11 @@ import {
   useFolds,
   viewed,
 } from "./state/session";
-import { optiKey, connectionError, panelGame, sections, visibleParts, type Game } from "./model";
+import { PageBar } from "./components/PageBar";
+import { adjacentPage, type Page, optiKey, connectionError, panelGame, sections, visibleParts, type Game } from "./model";
 import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
-import { PanelStyles, Footer, SectionDivider } from "./components/Layout";
+import { PanelStyles, PanelDivider, Footer } from "./components/Layout";
 import { ProfileHeader } from "./components/ProfileHeader";
 import { ExternalSection } from "./components/ExternalSection";
 import { MakoSection } from "./components/MakoSection";
@@ -28,7 +30,18 @@ import { OptiSection } from "./components/OptiSection";
 import { ComponentsSection } from "./components/ComponentsSection";
 
 export function Content() {
-  const ref = useTouchScroll<HTMLDivElement>();
+  const ref = useRef<HTMLDivElement>(null);
+  const settings = useTouchScroll<HTMLDivElement>();
+  const [page, setPage] = useState<Page>("Framegen");
+  const currentPage = useRef<HTMLDivElement>(null);
+  function scrollToStart() {
+    if (settings.current) settings.current.scrollTop = 0;
+  }
+  function navigate(direction: -1 | 1) {
+    currentPage.current?.focus({ preventScroll: true });
+    setPage((previous) => adjacentPage(previous, direction));
+    scrollToStart();
+  }
   const [record, setRecord] = useState<Game>();
   const [listing, setListing] = useState(false);
   const { visible, qamVisible, selected, app } = useSelectedGame(ref);
@@ -120,8 +133,8 @@ export function Content() {
     !!info &&
     !!profile &&
     ((profile.opti && !info.installed[optiKey(profile.channel)]) || (profile.mako && !info.installed.mako));
-  const { showParts, advanced, config, expand, setConfig, setAdvanced } = useFolds(app, visible, missing);
-  const { showMako, showOptiSection, endsWithFold } = sections(profile, running, native, config, advanced);
+  const { advanced, config, setConfig, setAdvanced } = useFolds(app);
+  const { showMako, showOptiSection } = sections(profile, running, native);
   const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
   const available = visibleParts(
     native,
@@ -135,13 +148,34 @@ export function Content() {
   );
   const actions = maintenanceActions(panel, ref, error);
   return (
-    <div ref={ref} data-optimako-panel="">
+    <Focusable
+      ref={ref}
+      data-optimako-panel=""
+      flow-children="column"
+      onButtonDown={(event) => {
+        if (!qamVisible || dialog.read()) return;
+        const { button, is_repeat } = event.detail;
+        if (button !== GamepadButton.BUMPER_LEFT && button !== GamepadButton.BUMPER_RIGHT) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!is_repeat) navigate(button === GamepadButton.BUMPER_LEFT ? -1 : 1);
+      }}
+    >
       <PanelStyles />
-      <div style={{ display: "flow-root" }}>
+      <PageBar
+        page={page}
+        profileName={selected ? gameName || "Jeu Steam " + selected.appid : undefined}
+        onFocusBar={scrollToStart}
+        currentPage={currentPage}
+        navigate={navigate}
+        update={available.some((key) => info?.actions[key] === "update")}
+      />
+      <PanelDivider />
+      <div ref={settings} data-optimako-settings="" data-picked-profile={selected?.source === "picked" || undefined}>
         <ProfileHeader
+          page={page}
           panel={panel}
           selected={selected}
-          gameName={gameName}
           listing={listing || bulk}
           chooseGame={chooseGame}
           removalOnly={removalOnly}
@@ -155,7 +189,8 @@ export function Content() {
           showMako={showMako}
           shortcuts={shortcuts}
         />
-        {profile &&
+        {page === "Framegen" &&
+          profile &&
           !removalOnly &&
           showMako &&
           (profile.external?.mako && !running ? (
@@ -170,7 +205,8 @@ export function Content() {
               setAdvanced={setAdvanced}
             />
           ))}
-        {profile &&
+        {page === "Upscaling" &&
+          profile &&
           !removalOnly &&
           showOptiSection &&
           (profile.external?.opti && !running ? (
@@ -187,21 +223,20 @@ export function Content() {
               installed={info?.installed[optiKey(profile.channel)]}
             />
           ))}
-        <SectionDivider afterFold={!removalOnly && endsWithFold} />
-        <ComponentsSection
-          panel={panel}
-          info={info}
-          available={available}
-          showParts={visible && showParts}
-          expand={expand}
-          running={running}
-          busy={busy}
-          selected={!!selected}
-          actions={actions}
-          askReset={askReset}
-        />
+        {page === "Composants" && visible && (
+          <ComponentsSection
+            panel={panel}
+            info={info}
+            available={available}
+            running={running}
+            busy={busy}
+            selected={!!selected}
+            actions={actions}
+            askReset={askReset}
+          />
+        )}
+        <Footer />
       </div>
-      <Footer />
-    </div>
+    </Focusable>
   );
 }
