@@ -120,8 +120,16 @@ def rollback_files(*paths):
         raise
 
 
-def launcher_config(home, app, hdr):
-    """Override only HDR in a game-specific copy of MAKO's launcher settings."""
+def default_zink(home):
+    source = home / ".config/mako-render/launcher.conf"
+    try:
+        return bool(re.search(r"^\s*enable_zink\s*=\s*1\s*$",source.read_text(),re.M))
+    except (OSError, UnicodeError):
+        return False
+
+
+def launcher_config(home, app, hdr, zink=False):
+    """Override HDR and Zink in a game-specific copy of MAKO's launcher settings."""
     if not re.fullmatch(r"[0-9]{1,10}",app):
         raise ValueError("Jeu invalide.")
     folder = home / ".config/mako-render"
@@ -132,6 +140,10 @@ def launcher_config(home, app, hdr):
     if not any(re.match(r"^\s*version\s*=",line) for line in lines):
         lines.insert(0,"version=1")
     lines.append("disable_hdr_exposure=" + ("0" if hdr else "1"))
+    # Older launchers reject the entire file if they encounter an unknown key.
+    others = [line for line in lines if not re.match(r"^\s*enable_zink\s*=",line)]
+    if zink or len(others) != len(lines):
+        lines = others + [f"enable_zink={int(zink)}"]
     target = folder / f"optimako-{app}.conf"
     atomic_write(target,("\n".join(lines)+"\n").encode())
     return target

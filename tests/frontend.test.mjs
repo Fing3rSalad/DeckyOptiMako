@@ -104,6 +104,7 @@ const profile = {
   mako: true,
   opti: true,
   hdr: false,
+  zink: false,
   factor: 2,
   hook: "dxgi.dll",
   mode: "balanced",
@@ -166,7 +167,7 @@ test("Only changes requiring a stopped game trigger Apply", () => {
     { settings: { ...profile.settings, reserve: 10 } },
   ])
     assert.equal(dirty(patch), false);
-  for (const patch of [{ hdr: true }, { hook: "winmm.dll" }, { mako: false }, { opti: false }]) {
+  for (const patch of [{ zink: true }, { hdr: true }, { hook: "winmm.dll" }, { mako: false }, { opti: false }]) {
     assert.equal(dirty(patch), true);
     assert.equal(dirty(patch, true), false);
   }

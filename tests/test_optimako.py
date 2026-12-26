@@ -177,6 +177,23 @@ class OptiMakoTests(unittest.TestCase):
         opts=games.options("--launcher-skip","292030","/home/user/.local/bin/mako-launch",True,True)
         self.assertEqual(opts, games.override("dxgi.dll")+"MAKO_PROFILE=optimako-292030 /home/user/.local/bin/mako-launch %command% --launcher-skip")
 
+    def test_zink_per_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp)
+            target=games.launcher_config(home,"1",False,True)
+            self.assertIn("enable_zink=1",target.read_text())
+            self.assertNotIn("enable_zink",games.launcher_config(home,"1",False,False).read_text())
+            source=target.parent/"launcher.conf"
+            original="version=1\nenable_zink = 1\nzink_gamescope_composition=0\n"
+            source.write_text(original)
+            self.assertTrue(games.default_zink(home))
+            config=games.launcher_config(home,"2",True,False).read_text()
+            self.assertEqual(config.count("enable_zink"),1)
+            self.assertIn("enable_zink=0",config)
+            self.assertIn("zink_gamescope_composition=0",config)
+            self.assertIn("disable_hdr_exposure=0",config)
+            self.assertEqual(source.read_text(),original)
+
     def test_hdr_per_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=Path(tmp)

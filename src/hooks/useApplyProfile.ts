@@ -50,7 +50,8 @@ export function useApplyProfile(
         hook,
         defaults,
         confirmedFiles ?? null,
-        profile.channel
+        profile.channel,
+        profile.zink
       );
       if (r.launch === undefined) return say(r.error || "Échec de la configuration.");
       const updated = await game(id, false, r.launch);

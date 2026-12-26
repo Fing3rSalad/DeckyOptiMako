@@ -131,6 +131,17 @@ export function MakoSection({
               {!running && (
                 <Row>
                   <ToggleField
+                    label="Compatibilité OpenGL (Zink)"
+                    description="Utilise Vulkan pour les jeux OpenGL comme Minecraft Java. Peut provoquer des blocages."
+                    checked={profile.zink}
+                    disabled={busy}
+                    onChange={(zink) => edit({ zink })}
+                  />
+                </Row>
+              )}
+              {!running && (
+                <Row>
+                  <ToggleField
                     label="Compatibilité HDR"
                     checked={profile.hdr}
                     disabled={busy}

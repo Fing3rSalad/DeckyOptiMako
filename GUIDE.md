@@ -29,6 +29,7 @@ Pour un raccourci hors Steam déjà supprimé, ouvre **Composants → Profils or
 | Cible FPS | Pour un nouveau profil, le plugin essaie de lire la fréquence active avec `xrandr`. La valeur de repli est 144 FPS, dans une plage de 30 à 240. |
 | FPS réels max. | Limite avant génération, de 30 à 144 FPS ou Off. Une limite plus basse fixée dans le jeu reste déterminante. |
 | Réserve GPU | Off, 5 %, 10 %, 15 % ou 20 %. Son efficacité dépend de la télémétrie AMD. |
+| Compatibilité OpenGL (Zink) | Pour Minecraft Java en OpenGL, mets MAKO Renderer à jour, ferme le jeu et son lanceur, active Zink dans les réglages avancés de MAKO, applique puis relance depuis Steam. Zink traduit OpenGL en Vulkan. Désactive-le si le jeu se bloque ou utilise déjà Vulkan. |
 | Compatibilité HDR | Active le HDR dans Steam et le jeu. Coche cette option jeu fermé, applique le profil et relance. |
 
 En jeu, seuls les réglages à chaud restent accessibles. Les réglages de génération sont enregistrés automatiquement si MAKO est déjà activé. Une hausse du multiplicateur peut interrompre brièvement le rendu ou nécessiter une relance. La mise à l’échelle MAKO est désactivée. OptiMako désactive la génération d’images interne d’OptiScaler pour éviter de cumuler les deux moteurs.

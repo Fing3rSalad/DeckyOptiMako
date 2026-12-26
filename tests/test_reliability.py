@@ -466,6 +466,17 @@ class Reliability(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(),before)
         self.assertTrue((self.folder/"dxgi.dll").exists())
 
+    def test_zink_requires_support_and_roundtrips(self):
+        plugin=main.Plugin()
+        with self.assertRaisesRegex(ValueError,"Zink"):
+            main.apply("45","",False,True,2,"balanced",zink=True)
+        self.runner.write_text("enable_zink)")
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            result=asyncio.run(plugin.configure("45","",False,True,2,"balanced",zink=True))
+        self.assertIn("MAKO_LAUNCH_CONFIG=",result["launch"])
+        self.assertIn("enable_zink=1",(self.conf/"optimako-45.conf").read_text())
+        self.assertTrue(asyncio.run(plugin.game("45",False,result["launch"]))["zink"])
+
     def test_bulk_removal_snapshot_retry_and_preferences(self):
         plugin=main.Plugin()
         with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):

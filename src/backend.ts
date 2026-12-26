@@ -54,6 +54,7 @@ export const configure = callable<
     boolean,
     Record<string, string> | null,
     Profile["channel"],
+    boolean,
   ],
   { launch?: string; error?: string }
 >("configure");

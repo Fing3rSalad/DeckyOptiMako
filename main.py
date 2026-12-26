@@ -121,7 +121,7 @@ def save_profile(file, data, app, *, config=None, legacy=False):
             if backup.exists():
                 mark(backup)
         if config:
-            games.launcher_config(HOME,app,data["hdr"])
+            games.launcher_config(HOME,app,data["hdr"],data.get("zink",False))
             mark(config)
         games.atomic_write(file,json.dumps(data).encode())
 
@@ -165,14 +165,15 @@ def disable_integration(app,current,token):
     if current not in (data["written"],data["original"],data.get("pending_from")):
         raise ValueError("Options Steam modifiées. Désactive ce profil individuellement.")
     return apply(app,current,False,False,data.get("factor",DEFAULT_FACTOR),data.get("mode",DEFAULT_MODE),
-                 hdr=data.get("hdr",False),settings=data.get("settings"),hook=data.get("hook",DEFAULT_HOOK),
+                 hdr=data.get("hdr",False),zink=data["zink"] if "zink" in data else games.default_zink(HOME),settings=data.get("settings"),hook=data.get("hook",DEFAULT_HOOK),
                  expected_identity=identity)
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, expected_identity=None):
-    if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,reset)):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, zink=False, expected_identity=None):
+    if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,zink,reset)):
         raise ValueError("Options de profil invalides.")
     if reset:
+        zink = False
         opti,mako,factor,mode,hdr,settings,hook = False,False,DEFAULT_FACTOR,DEFAULT_MODE,False,None,DEFAULT_HOOK
     settings = games.tuning(settings)
     games.validate_mako(factor,mode)
@@ -219,6 +220,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     base = games.original_options(app,current,old,HOME)
     folder = HOME/".config/mako-render"
     config = folder/f"optimako-{app}.conf" if binary and binary.name=="mako-launch" else None
+    if mako and zink and (not config or b"enable_zink" not in binary.read_bytes()):
+        raise ValueError("Mets à jour MAKO Renderer pour utiliser Zink avec OpenGL.")
     if mako and hdr and not config:
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
     launch = games.options(base,app,binary,opti,mako,config,hook,mode_ref)
@@ -231,7 +234,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
 
     def commit(patch):
         # Keep the previous game files until both MAKO and the manifest are durable.
-        data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,settings=settings,
+        data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,zink=zink,settings=settings,
                     hook=hook,channel=channel,original=base,written=launch)
         if reset:
             backups = games.cleanup.archives(CACHE,app)
@@ -443,7 +446,7 @@ class Plugin:
         return dict(**check,channel=releases.profile_channel(data),patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
-                    hdr=data.get("hdr",False),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
+                    hdr=data.get("hdr",False),zink=data["zink"] if "zink" in data else games.default_zink(HOME),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
 
     async def confirm_launch(self,app:str,current:str):
         async with LOCK:
@@ -507,13 +510,13 @@ class Plugin:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
                 first_patcher = opti and not op.active(CACHE)[0]
-                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel)
+                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel,zink=zink)
                 if first_patcher and (version:=op.active(CACHE)[0]):
                     DAILY.latest["patcher"] = version
                     DAILY.save()

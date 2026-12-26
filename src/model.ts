@@ -46,6 +46,7 @@ export type Profile = {
   opti: boolean;
   mako: boolean;
   hdr: boolean;
+  zink: boolean;
   factor: number;
   mode: string;
   version: string;
@@ -103,7 +104,7 @@ export function needsApply(saved: Profile, draft: Profile, version?: string) {
     saved.unconfirmed ||
     saved.mako !== draft.mako ||
     saved.opti !== draft.opti ||
-    (draft.mako && saved.hdr !== draft.hdr) ||
+    (draft.mako && (saved.hdr !== draft.hdr || saved.zink !== draft.zink)) ||
     (draft.opti &&
       (saved.channel !== draft.channel ||
         saved.hook !== draft.hook ||
