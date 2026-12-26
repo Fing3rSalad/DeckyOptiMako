@@ -85,6 +85,8 @@ export function OptiSection({
               <Row>
                 <Field
                   label="DirectX 12 · DirectX 11 expérimental"
+                  bottomSeparator={refMode ? "standard" : "none"}
+                  focusable={false}
                   description={"Par défaut, " + shortcuts + "."}
                 />
               </Row>
@@ -92,6 +94,8 @@ export function OptiSection({
                 <Row>
                   <Field
                     label="REFramework"
+                    bottomSeparator="none"
+                    focusable={false}
                     description={
                       rise
                         ? "Hook " + riseHook + " automatique · Correctif 16/10. Sélectionne DLSS en jeu."

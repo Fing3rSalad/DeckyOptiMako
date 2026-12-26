@@ -1,9 +1,11 @@
 import asyncio
 import json
 import re
+import subprocess
 import time
 from pathlib import Path, PureWindowsPath
 import decky
+from multifg import plugin_update
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import external, optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
@@ -315,6 +317,16 @@ async def perform(kind):
 
 
 class Plugin:
+    async def plugin_release(self, confirmed: str = ""):
+        try:
+            return await asyncio.to_thread(plugin_update.run, HOME, decky.DECKY_PLUGIN_VERSION, confirmed)
+        except ValueError as exc:
+            return dict(status="error", message=str(exc))
+        except (subprocess.SubprocessError, RuntimeError):
+            return dict(status="error", message="Publication GitHub inaccessible. Vérifie la connexion et l’accès public au dépôt.")
+        except OSError:
+            return dict(status="error", message="Vérifie curl, le dossier de téléchargement et l’espace disponible.")
+
     async def library(self, app:str=""):
         if app and not re.fullmatch(r"[0-9]{1,10}",app):
             return []

@@ -1,5 +1,9 @@
-import { DialogButton, PanelSectionRow as Row, PanelSection, Field, gamepadDialogClasses } from "@decky/ui";
+import { ButtonItem, DialogButton, PanelSection, PanelSectionRow as Row, gamepadDialogClasses } from "@decky/ui";
+import { toaster } from "@decky/api";
+import { pluginRelease } from "../backend";
+import { confirmation } from "../dialogs";
 import { version } from "../../package.json";
+import { useEffect, useRef, useState } from "react";
 
 export function PanelDivider({ footer = false }: { footer?: boolean }) {
   const separator = gamepadDialogClasses?.StandaloneFieldSeparator;
@@ -91,12 +95,12 @@ export function PanelStyles() {
       }
       [data-optimako-settings]::-webkit-scrollbar { display: none; }
       [data-optimako-settings] > * { flex-shrink: 0; }
-      /* Keep the profile actions and settings as close as rows in one section. */
-      [data-optimako-settings][data-picked-profile] > :first-child:has(+ :not(footer)) {
+      /* Keep the profile header and settings as close as rows in one section. */
+      [data-optimako-settings][data-compact-profile] > :first-child:has(+ :not(footer)) {
         margin-bottom: 0;
         padding-bottom: 0;
       }
-      [data-optimako-settings][data-picked-profile] > :first-child + :not(footer) {
+      [data-optimako-settings][data-compact-profile] > :first-child + :not(footer) {
         margin-top: 0;
         padding-top: 0;
       }
@@ -106,18 +110,77 @@ export function PanelStyles() {
     `}</style>
   );
 }
+type Release = Awaited<ReturnType<typeof pluginRelease>>;
+let cached: { label: string; until: number } | undefined;
+let checking: Promise<Release> | undefined;
+
+function lookup() {
+  return checking ??= pluginRelease("").finally(() => { checking = undefined; });
+}
+
+function remember(result?: Release) {
+  const label = !result || result.status === "error" ? "Réessayer la vérification"
+    : result.status === "current" ? "À jour" : "MaJ disponible";
+  cached = { label, until: Date.now() + 30 * 60_000 };
+  return label;
+}
+
 export function Footer() {
+  const [status, setStatus] = useState(() =>
+    cached && cached.until > Date.now() ? cached.label : ""
+  );
+  const [progress, setProgress] = useState("");
+  const pending = useRef(false);
+  useEffect(() => {
+    if (status) return;
+    let active = true;
+    lookup().then(remember, () => remember()).then(label => {
+      if (active) setStatus(label);
+    });
+    return () => { active = false; };
+  }, [status]);
+  const notify = (body: string) => toaster.toast({ title: "OptiMako", body });
+  const failed = () => notify("Impossible de vérifier la mise à jour. Réessaie plus tard.");
+  async function check(token = "") {
+    if (pending.current) return;
+    pending.current = true;
+    setProgress(token ? "Téléchargement…" : "Vérification…");
+    try {
+      const result = await (token ? pluginRelease(token) : lookup());
+      setStatus(remember(result));
+      if (result.status === "error") notify(result.message);
+      else if (result.status === "current") notify("OptiMako est à jour.");
+      else if (result.status === "saved") {
+        notify("ZIP vérifié dans " + result.path + ". Installe-le via Decky Loader → Développeur.");
+      } else {
+        confirmation(failed)(
+          "OptiMako " + result.version + " disponible",
+          "Télécharger le ZIP dans " + result.path + " ? Installe-le ensuite depuis les réglages développeur de Decky Loader.",
+          "Télécharger",
+          () => check(result.token)
+        );
+      }
+    } catch {
+      setStatus(remember());
+      failed();
+    } finally {
+      pending.current = false;
+      setProgress("");
+    }
+  }
   return (
     <footer>
       <PanelDivider footer />
       <PanelSection>
         <Row>
-          <Field
-            bottomSeparator="none"
-            description={
-              <span style={{ display: "block", width: "100%", textAlign: "center" }}>v{version}</span>
-            }
-          />
+          <ButtonItem layout="below" onClick={() => void check()}>
+            <span style={{ display: "flex", flexDirection: "column", textAlign: "center", lineHeight: 1.2 }}>
+              <span>OptiMako {version}</span>
+              <span aria-live="polite" style={{ fontSize: 12 }}>
+                {progress || status || "Vérification…"}
+              </span>
+            </span>
+          </ButtonItem>
         </Row>
       </PanelSection>
     </footer>

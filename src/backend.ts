@@ -1,4 +1,10 @@
 import { callable, toaster } from "@decky/api";
+type PluginRelease =
+  | { status: "current"; version: string }
+  | { status: "available"; version: string; path: string; token: string }
+  | { status: "saved"; version: string; path: string }
+  | { status: "error"; message: string };
+export const pluginRelease = callable<[string], PluginRelease>("plugin_release");
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
 export const previousVersion = callable<[Part, string], string>("previous_version");
 export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");

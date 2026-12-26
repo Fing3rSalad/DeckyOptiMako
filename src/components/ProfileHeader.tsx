@@ -54,7 +54,13 @@ export function ProfileHeader({
           ? "Réapplique pour confirmer les options Steam."
           : "Jeu absent. Aucun composant actif."
       : warning || profile?.note);
-  const loaded = running ? profile?.loaded?.join(" · ") : "";
+  const loaded = running
+    ? profile?.loaded?.flatMap((label) => {
+        if (label === "MAKO") return page === "Framegen" ? ["MAKO Chargé"] : [];
+        if (label.startsWith("FSR 4 Lite") && page !== "Upscaling") return [];
+        return [label];
+      }).join(" · ")
+    : "";
   const issues = running ? profile?.issues?.join(" · ") : "";
 
   return (

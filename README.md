@@ -25,7 +25,7 @@ Si un autre gestionnaire a déjà activé OptiScaler ou MAKO, consulte le [netto
 
 1. Prépare Decky Loader sous Linux et vérifie que `curl`, `7z` et Bash sont disponibles. Prévois une connexion Internet pour les téléchargements et un accès en écriture au jeu. Lance le jeu une première fois sans mod, puis ferme-le.
 2. Télécharge le fichier **OptiMako-X.Y.Z.zip** joint à la [version souhaitée](https://github.com/Fing3rSalad/DeckyOptiMako/releases). Dans les réglages développeur de Decky, installe ce ZIP directement. Les archives de code source générées par GitHub ne contiennent pas l’interface compilée.
-3. Ouvre **OptiMako**. Utilise **R1** et **L1** ou touche les icônes latérales pour passer de **Framegen** (MAKO) à **Upscaling** (OptiScaler) et à **Composants**. Les modifications du profil restent en attente quand tu changes de panneau. Ouvre **Composants**. Installe OptiScaler, MAKO ou les deux. Le [canal OptiScaler](GUIDE.md#régler-optiscaler) se choisit par jeu dans **OptiScaler → Configuration**. Stable est le choix par défaut. Nightly est expérimental et dispose de son propre cache. MAKO utilise son programme d’installation officiel dans `~/.local` et peut donc partager son moteur avec d’autres outils.
+3. Ouvre **OptiMako**. Utilise **R1** et **L1** ou touche les icônes latérales pour passer de **Framegen** (MAKO) à **Upscaling** (OptiScaler) et à **Composants**. Les modifications du profil restent en attente quand tu changes de panneau. Ouvre **Composants**. Installe OptiScaler, MAKO ou les deux. Le [canal OptiScaler](GUIDE.md#régler-optiscaler) se choisit par jeu dans **Upscaling → Configuration**. Stable est le choix par défaut. Nightly est expérimental et dispose de son propre cache. MAKO utilise son programme d’installation officiel dans `~/.local` et peut donc partager son moteur avec d’autres outils.
 4. Jeu fermé, ouvre sa fiche Steam ou utilise **Choisir un jeu** depuis l’accueil. Vérifie le nom sous **Profil actif**. Active les composants souhaités, puis sélectionne **Appliquer au jeu** au-dessus de **Mako FrameGen**. Attends la confirmation de Steam.
 5. Pour OptiScaler, active une entrée compatible dans les paramètres du jeu. Appuie sur **Inser** pour vérifier la version FSR et le modèle actif. Avec OptiScaler 0.9.5, cherche **FSR 4.1.2** et **Active: INT8 Lite**. Pour MAKO, commence par **2X** en mode **Équilibré**.
 
@@ -33,9 +33,13 @@ Lorsque le jeu est reconnu, OptiMako installe automatiquement **REFramework** ou
 
 ## Mettre à jour
 
+**OptiMako** — À l’ouverture du panneau, le bouton de version affiche le résultat de la vérification de la dernière publication stable sur GitHub. Ce résultat est conservé 30 minutes. Appuie sur **A** pour relancer la vérification à tout moment. Si une mise à jour est disponible, confirme le téléchargement. OptiMako vérifie l’empreinte SHA-256 du ZIP et le dépose dans ton dossier de téléchargements. Installe ensuite ce ZIP depuis **Decky Loader → Développeur**, sans supprimer les données du plugin. La publication doit être accessible sans connexion à GitHub et contenir le ZIP installable.
+
+**Composants**
+
 La première ouverture du panneau chaque jour déclenche une vérification des versions. Elle ne s’exécute pas en continu. **À jour** permet une vérification manuelle. **Mettre à jour** remplace le composant choisi dans le cache ou, pour MAKO, le moteur partagé. Ferme les jeux concernés avant l’opération.
 
-Les catalogues suivent les versions de REFramework et d’OptiPatcher. Pour mettre à jour les fichiers d’un jeu déjà configuré ou nouvellement reconnu, ouvre son profil et réapplique-le. Pour mettre à jour OptiMako lui-même, installe le nouveau ZIP dans Decky sans supprimer les données du plugin.
+Les catalogues suivent les versions de REFramework et d’OptiPatcher. Pour mettre à jour les fichiers d’un jeu déjà configuré ou nouvellement reconnu, ouvre son profil et réapplique-le.
 
 ## Retirer les modifications
 

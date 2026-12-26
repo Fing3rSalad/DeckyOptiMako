@@ -22,6 +22,7 @@ MODULES = [
     "maintenance.py",
     "optipatcher.json",
     "optipatcher.py",
+    "plugin_update.py",
     "reframework.py",
     "releases.py",
     "restore.py",

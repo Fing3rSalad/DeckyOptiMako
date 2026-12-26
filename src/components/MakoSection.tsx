@@ -116,6 +116,7 @@ export function MakoSection({
               <Row>
                 <SliderField
                   label="Réserve GPU"
+                  bottomSeparator={running ? "none" : "standard"}
                   min={0}
                   max={reserves.length - 1}
                   step={1}
@@ -143,6 +144,7 @@ export function MakoSection({
                 <Row>
                   <ToggleField
                     label="Compatibilité HDR"
+                    bottomSeparator="none"
                     checked={profile.hdr}
                     disabled={busy}
                     onChange={(hdr) => edit({ hdr })}

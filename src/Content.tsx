@@ -171,7 +171,11 @@ export function Content() {
         update={available.some((key) => info?.actions[key] === "update")}
       />
       <PanelDivider />
-      <div ref={settings} data-optimako-settings="" data-picked-profile={selected?.source === "picked" || undefined}>
+      <div
+        ref={settings}
+        data-optimako-settings=""
+        data-compact-profile={selected?.source === "picked" || (running && page === "Framegen" && showMako) || undefined}
+      >
         <ProfileHeader
           page={page}
           panel={panel}
