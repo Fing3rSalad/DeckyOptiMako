@@ -5,7 +5,6 @@ import { observePanelHeight } from "./panelHeight";
 import { steamTitle } from "./steamTitle";
 import { isShortcut } from "./launchOptions";
 import { useSelectedGame } from "./hooks/useSelectedGame";
-import { useModeMenu } from "./hooks/useModeMenu";
 import { useApplyProfile } from "./hooks/useApplyProfile";
 import { usePanel } from "./state/panel";
 import {
@@ -39,7 +38,6 @@ export function Content() {
     if (!panel || !viewport) return;
     return observePanelHeight(panel, viewport);
   }, [ref, qamVisible]);
-  const openMode = useModeMenu(ref, app, qamVisible);
   const selectedRecord = record?.id === app ? record : undefined;
   const unavailable = !!selectedRecord?.unavailable;
   const id = unavailable ? undefined : selectedRecord?.id;
@@ -170,7 +168,6 @@ export function Content() {
               edit={edit}
               advanced={advanced}
               setAdvanced={setAdvanced}
-              openMode={openMode}
             />
           ))}
         {profile &&

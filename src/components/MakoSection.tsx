@@ -1,4 +1,5 @@
-import { PanelSection, PanelSectionRow as Row, ToggleField, SliderField, DropdownItem } from "@decky/ui";
+import { ProfileDropdown } from "./ProfileDropdown";
+import { PanelSection, PanelSectionRow as Row, ToggleField, SliderField } from "@decky/ui";
 import {
   factors,
   reserves,
@@ -18,7 +19,6 @@ export function MakoSection({
   edit,
   advanced,
   setAdvanced,
-  openMode,
 }: {
   profile: LiveProfile;
   running: boolean;
@@ -26,7 +26,6 @@ export function MakoSection({
   edit: Panel["edit"];
   advanced: boolean;
   setAdvanced: (value: boolean) => void;
-  openMode: () => void;
 }) {
   function changeMako(changes: Partial<Pick<Profile, "factor" | "mode">>, settings: Partial<Tuning> = {}) {
     if (!profile.id || !profile.mako || busy) return;
@@ -87,10 +86,10 @@ export function MakoSection({
             </Row>
           )}
           <Row>
-            <DropdownItem
+            <ProfileDropdown
+              app={profile.id}
               label="Mode MAKO"
               menuLabel="Mode MAKO"
-              onMenuOpened={openMode}
               renderButtonValue={(value) => (value === "Performance maximale" ? "Perf. maximale" : value)}
               selectedOption={profile.mode}
               disabled={busy}

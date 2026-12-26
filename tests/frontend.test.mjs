@@ -25,6 +25,18 @@ test("A game follows only its selected OptiScaler channel", () => {
   assert.deepEqual(visibleParts(false,"",undefined,"",false,"",undefined,versions.nightly),["opti","nightly","mako"]);
 });
 
+test("Enabling OptiScaler and switching channels keeps the new profile applicable", () => {
+  const installed = { opti: "stable-build", nightly: "nightly-build" };
+  for (const [from, to] of [["stable", "nightly"], ["nightly", "stable"]]) {
+    const saved = { id: "42", opti: false, channel: from, refMode: "" };
+    const enabled = { ...saved, opti: true };
+    const draft = { ...enabled, channel: to };
+    assert.equal(profileChanged(false, saved, draft, "", installed), true);
+    assert.equal(profileChanged(false, enabled, draft, "", installed), true);
+    assert.equal(profileChanged(false, draft, draft, "", installed), false);
+  }
+});
+
 test("An absent Steam game offers no fresh profile, but a saved one remains removable", () => {
   assert.equal(panelGame("42", undefined, false, false).unavailable, true);
   assert.equal(panelGame("42", undefined, true, false).unavailable, false);

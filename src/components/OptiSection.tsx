@@ -1,9 +1,9 @@
+import { ProfileDropdown } from "./ProfileDropdown";
 import {
   PanelSection,
   PanelSectionRow as Row,
   ToggleField,
   SliderField,
-  DropdownItem,
   Field,
 } from "@decky/ui";
 import { hooks, riseHook, type LiveProfile } from "../model";
@@ -53,7 +53,8 @@ export function OptiSection({
           {config && (
             <>
               <Row>
-                <DropdownItem
+                <ProfileDropdown
+                  app={profile.id}
                   label="Canal"
                   menuLabel="Canal OptiScaler"
                   disabled={busy}
