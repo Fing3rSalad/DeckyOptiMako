@@ -19,6 +19,40 @@ export function store<T>(initial: T) {
   };
 }
 
+// Decky and Quick Tab can report the same menu closing in different renders.
+// Keep the session until both copies close. Ignore queued intersection events
+// from a previous opening, even if the same DOM element is reused.
+export function panelVisibility(onClose: () => void) {
+  const viewed = store(false);
+  let copies = 0;
+  function watch(panel: HTMLElement) {
+    copies++;
+    let active = true;
+    const Observer = panel.ownerDocument.defaultView?.IntersectionObserver;
+    let observer: IntersectionObserver | undefined;
+    if (!viewed.read() && Observer) {
+      observer = new Observer((entries) => {
+        if (!active || !entries.some((entry) => entry.isIntersecting)) return;
+        observer?.disconnect();
+        viewed.write(true);
+      });
+      observer.observe(panel);
+    } else if (!Observer) {
+      viewed.write(true);
+    }
+    return () => {
+      if (!active) return;
+      active = false;
+      observer?.disconnect();
+      if (--copies === 0 && viewed.read()) {
+        viewed.write(false);
+        onClose();
+      }
+    };
+  }
+  return { watch, read: viewed.read, subscribe: viewed.subscribe };
+}
+
 // Start a single subscription on first use and detach it after the last view closes.
 export function sharedSource<T>(initial: T, start: (publish: (value: T) => void) => () => void) {
   const current = store(initial);

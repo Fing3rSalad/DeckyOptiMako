@@ -927,6 +927,7 @@ class Reliability(unittest.TestCase):
         with patch.object(main.diagnostics,"mapped",return_value={"dxgi.dll"}),patch.object(games,"live_session",return_value=active):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
             self.assertEqual(snapshot["loaded"],["MAKO","OptiScaler"])
+            self.assertEqual(snapshot["indicators"],{"OptiScaler":True,"FSR 4 Lite":False})
             live=snapshot["live"]
             self.assertIn("MAKO ×2",live)
             self.assertIn("OptiScaler chargé",live)
@@ -936,10 +937,13 @@ class Reliability(unittest.TestCase):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
             self.assertIn(lite,scan.call_args.args[1])
             self.assertEqual(snapshot["loaded"],["MAKO","FSR 4 Lite chargé"])
+            self.assertEqual(snapshot["indicators"],{"OptiScaler":True,"FSR 4 Lite":True})
+            scan.assert_called_once()
             self.assertFalse(snapshot["issues"])
         with patch.object(main.diagnostics,"mapped",return_value=set()),patch.object(games,"live_session",return_value={}):
             snapshot=main.diagnostics.inspect(self.home,self.home,"45",data,True)
             self.assertFalse(snapshot["loaded"])
+            self.assertEqual(snapshot["indicators"],{"OptiScaler":False,"FSR 4 Lite":False})
             self.assertEqual(snapshot["issues"],["OptiScaler non détecté","MAKO non détecté"])
 
     def test_hook_change_revalidates_installed_dll(self):
@@ -1039,12 +1043,13 @@ class Reliability(unittest.TestCase):
             self.apply(line,hook="winmm.dll")
         self.assertEqual(ini.read_text(),"Dx11Upscaler=auto")
 
-    def test_refresh_rate_new_profiles_only(self):
+    def test_refresh_tracks_display_without_overwriting_adaptive_target(self):
         with patch.object(main.maintenance,"refresh_rate",return_value=90) as read:
             self.assertEqual(asyncio.run(main.Plugin().game("45"))["settings"]["target"],90)
             main.apply("45","",False,False,2,"balanced",settings={"target":75})
-            self.assertEqual(asyncio.run(main.Plugin().game("45"))["settings"]["target"],75)
-            read.assert_called_once()
+            read.return_value=120
+            settings=asyncio.run(main.Plugin().game("45"))["settings"]
+            self.assertEqual((settings["target"],settings["refresh"]),(75,120))
 
     def test_refresh_modes(self):
         for text,expected in [("gamescope connected\n  1920x1200    143.89*+",144),

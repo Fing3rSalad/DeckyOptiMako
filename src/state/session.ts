@@ -1,11 +1,10 @@
 import { useSyncExternalStore, useEffect } from "react";
-import { store, requestCache } from "./store";
+import { store, requestCache, panelVisibility } from "./store";
 import { listStatus } from "./listStatus";
 import { integrations, orphanProfiles, library, status, checkComponent, update } from "../backend";
 import { timing, type Part, type Status } from "../model";
 // One request per opening, shared by Decky and Quick Tab. No idle timers.
 export const disabling = store(false);
-export const viewed = store(false);
 export const components = store<Status | undefined>(undefined);
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 function publishStatus(value: Status) {
@@ -46,6 +45,10 @@ export const orphans = listStatus(orphanProfiles);
 export const games = requestCache(library);
 export const picker = store<string | null>(null);
 export const pick = picker.write;
+export const viewed = panelVisibility(() => {
+  games.clear();
+  pick(null);
+});
 export const dialog = store(false);
 // Remember only the most recently viewed game, shared between both QAM entries.
 const emptyFolds = { id: "", advanced: false, config: false };

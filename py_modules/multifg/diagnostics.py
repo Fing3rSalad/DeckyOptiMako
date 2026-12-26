@@ -104,6 +104,7 @@ def inspect(home, cache, app, data, running):
     patch = data.get("opti")
     note,repair = "",False
     status, loaded, issues = [], [], []
+    indicators = {}
     if patch:
         try:
             if running:
@@ -117,11 +118,14 @@ def inspect(home, cache, app, data, running):
                 # Include the Lite DLL in the same snapshot. Loading it does not prove which model is rendering.
                 lite = "OptiScaler/"+amd.UPSCALER
                 seen = mapped(Path(patch["folder"]),[*names.values(),lite])
+                indicators = {"OptiScaler":hook in seen, "FSR 4 Lite":lite in seen}
+                indicators.update({label:name in seen for label,name in names.items()})
                 if hook in seen:
                     if lite in seen:
                         loaded.append("FSR 4 Lite chargé")
                         if rendering(Path(patch["folder"])):
                             loaded[-1]="FSR 4 Lite · rendu FSR détecté"
+                            indicators["Rendu FSR"] = True
                     else:
                         loaded.append("OptiScaler")
                 for component in ("REFramework","OptiPatcher"):
@@ -139,6 +143,7 @@ def inspect(home, cache, app, data, running):
         if problem:
             note = " ".join(filter(None,(note,problem)))
             repair = True
+    session = {}
     if running and data.get("mako"):
         session = games.live_session(home,app)
         applied = session.get("applied",{})
@@ -147,7 +152,9 @@ def inspect(home, cache, app, data, running):
             label = "MAKO inactif" if session.get("frame_generation_unavailable") else "MAKO en pause"
             if session.get("frame_generation_active") and applied.get("frame_generation_enabled"):
                 label = "MAKO actif"
-                if not applied.get("adaptive") and applied.get("multiplier"):
+                if applied.get("partitioned_real_fps") and not applied.get("adaptive"):
+                    label = "MAKO partitionné"
+                elif not applied.get("adaptive") and applied.get("multiplier"):
                     label = "MAKO ×"+str(applied["multiplier"])
                 elif applied.get("adaptive"):
                     label = "MAKO adaptatif"
@@ -156,7 +163,8 @@ def inspect(home, cache, app, data, running):
         else:
             issues.append(label)
         status.append(label)
-    return dict(note=note,repair=repair,loaded=loaded,issues=issues,live=" · ".join(status),
+    return dict(note=note,repair=repair,loaded=loaded,issues=issues,indicators=indicators,live=" · ".join(status),
+                displayHz=session.get("display_refresh_hz"), outputLimit=session.get("partitioned_output_limit_fps"),
                 expected=data.get("written") if not running and (patch or data.get("mako")) else None)
 
 

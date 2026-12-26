@@ -1,13 +1,29 @@
 import { Children, type ReactNode } from "react";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem, ToggleField } from "@decky/ui";
 import type { SelectedGame } from "../steam";
-import type { Page } from "../model";
+import { appliedConfig, menuShortcuts, runtimeStatus, type Page } from "../model";
 import type { Panel } from "../state/panel";
 import { pick } from "../state/session";
 
 // Decky reserves space even when a section contains no visible rows.
 function ProfileRows({ children }: { children: ReactNode }) {
   return Children.toArray(children).some(Boolean) ? <PanelSection>{children}</PanelSection> : null;
+}
+
+function SummaryRows({ title, rows }: { title: string; rows: [string, ReactNode][] }) {
+  return (
+    <Row>
+      <div style={{ padding: "8px 0", color: "var(--gpColor-White, #fff)" }}>
+        <div style={{ fontWeight: 600, marginBottom: 6 }}>{title}</div>
+        {rows.map(([name, value]) => (
+          <div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, lineHeight: "24px" }}>
+            <span>{name}</span>
+            <span style={{ textAlign: "right", overflowWrap: "anywhere" }}>{value}</span>
+          </div>
+        ))}
+      </div>
+    </Row>
+  );
 }
 
 export function ProfileHeader({
@@ -25,7 +41,6 @@ export function ProfileHeader({
   native,
   page,
   showMako,
-  shortcuts,
 }: {
   panel: Panel;
   selected: SelectedGame;
@@ -41,7 +56,6 @@ export function ProfileHeader({
   native: boolean;
   page: Page;
   showMako?: boolean;
-  shortcuts: string;
 }) {
   const { profile, baseline, pending, saving, msg } = panel;
   const active = baseline?.opti || baseline?.mako;
@@ -54,22 +68,22 @@ export function ProfileHeader({
           ? "Réapplique pour confirmer les options Steam."
           : "Jeu absent. Aucun composant actif."
       : warning || profile?.note);
-  const loaded = running
-    ? profile?.loaded?.flatMap((label) => {
-        if (label === "MAKO") return page === "Framegen" ? ["MAKO Chargé"] : [];
-        if (label.startsWith("FSR 4 Lite") && page !== "Upscaling") return [];
-        return [label];
-      }).join(" · ")
-    : "";
-  const issues = running ? profile?.issues?.join(" · ") : "";
+  const { indicators, makoIssue } = runtimeStatus(profile, running, page);
+  const config = appliedConfig(baseline, running && !native && !removalOnly, page);
+  const showOptiHint = native ? running || !baseline?.opti : running && !baseline?.opti;
 
   return (
     <ProfileRows>
-      {loaded && (
-        <Row>
-          <Field label={"✓ " + loaded} />
-        </Row>
+      {indicators.length > 0 && (
+        <SummaryRows title="Indicateurs de fonctionnement" rows={indicators.map(([name, seen]) => [
+          name,
+          seen ? (
+            <><span style={{ color: "#8de4ae" }}>✓</span> {name === "Rendu FSR" ? "Détecté" : "Chargé"}</>
+          ) : "Non détecté",
+        ])} />
       )}
+      {config.length > 0 && <SummaryRows title="Configuration appliquée" rows={config} />}
+      {config.length > 0 && <SummaryRows title="Raccourcis clavier" rows={menuShortcuts(baseline?.refMode)} />}
       {!selected && (
         <Row>
           <ButtonItem layout="below" disabled={pending || listing} onClick={chooseGame}>
@@ -138,21 +152,16 @@ export function ProfileHeader({
           />
         </Row>
       )}
-      {issues && (
-        <Row>
-          <Field label={issues} />
-        </Row>
-      )}
       {profile && !removalOnly && page === "Framegen" && running && !showMako && (
         <Row>
-          <Field label={profile.mako ? "MAKO n’est pas chargé pour ce jeu." : "Ferme le jeu pour activer MAKO."} />
+          <Field bottomSeparator="none" label={makoIssue ?? (profile.mako ? "MAKO n’est pas chargé pour ce jeu." : "Ferme le jeu pour activer MAKO.")} />
         </Row>
       )}
-      {profile && !removalOnly && page === "Upscaling" && (running || (native && !baseline?.opti)) && (
+      {profile && !removalOnly && page === "Upscaling" && showOptiHint && (
         <Row>
-          <Field label={
+          <Field bottomSeparator="none" label={
             native ? "OptiScaler nécessite la version Windows du jeu sous Proton."
-              : profile.opti ? shortcuts : "Ferme le jeu pour activer OptiScaler."
+              : "Ferme le jeu pour activer OptiScaler."
           } />
         </Row>
       )}

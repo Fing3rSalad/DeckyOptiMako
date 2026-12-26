@@ -448,8 +448,13 @@ class Plugin:
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
         settings=games.tuning(data.get("settings"))
+        hz = check.pop("displayHz",None)
+        if type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]:
+            settings["refresh"]=round(hz)
+        elif data.get("mako") or not running:
+            settings["refresh"]=await asyncio.to_thread(maintenance.refresh_rate)
         if not data and not running:
-            settings["target"]=await asyncio.to_thread(maintenance.refresh_rate)
+            settings["target"]=settings["refresh"]
         if not running and data.get("opti") and check["note"] and not check["repair"]:
             game=(await asyncio.to_thread(records,app)).get(app,{})
             if game.get("settled",True) and game.get("build") and data.get("build")!=game["build"]:

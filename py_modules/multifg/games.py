@@ -11,7 +11,7 @@ from . import optipatcher as op, cleanup, external, fsr4lite as amd, reframework
 from .target import Target
 from .releases import enable_dx11, is_nightly, DRIVERS
 
-from .defaults import DEFAULT_HOOK, FPS, HOOKS, MODES, RESERVES, RISE_HOOK, TUNING
+from .defaults import DEFAULT_HOOK, FPS, HOOKS, INPUT_OPTIONS, MODES, RESERVES, RISE_HOOK, TUNING
 
 SUPPORT = ("OptiScaler.ini", "OptiScaler")
 
@@ -32,6 +32,10 @@ def tuning(value=None):
     opts = {**defaults,**value}
     if (any(type(opts[k]) is not type(v) for k,v in defaults.items())
             or not 0 <= opts["cap"] <= FPS["capMax"] or not FPS["targetMin"] <= opts["target"] <= FPS["targetMax"]
+            or not FPS["targetMin"] <= opts["refresh"] <= FPS["targetMax"]
+            or not 0 <= opts["realFps"] < FPS["targetMax"]
+            or (opts["adaptive"] and opts["realFps"])
+            or any(opts[key] not in choices for key,choices in INPUT_OPTIONS.items())
             or opts["reserve"] not in RESERVES):
         raise ValueError("Options MAKO invalides.")
     return opts
@@ -253,12 +257,33 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
     return (override(hook,ref_mode) if opti else "") + base
 
 
+def effective_cap(opts):
+    return 0 if opts["adaptive"] or opts["realFps"] else opts["cap"]
+
+
+def effective_smooth(opts):
+    return opts["smooth"] and not opts["realFps"] and not effective_cap(opts)
+
+
+def multiplier(factor, opts):
+    if not opts["realFps"]:
+        return factor or 2
+    real = opts["realFps"]
+    return max(2, min(5, (opts["refresh"] + real - 1) // real))
+
+
 def matches(applied, factor, opts):
-    expected = dict(adaptive=opts["adaptive"],base_fps_cap=opts["cap"],gpu_headroom_percent=opts["reserve"])
+    expected = dict(adaptive=opts["adaptive"],base_fps_cap=effective_cap(opts),gpu_headroom_percent=opts["reserve"])
     if opts["adaptive"]:
         expected.update(adaptive_max_multiplier=factor,target_fps=opts["target"])
     else:
-        expected.update(multiplier=factor)
+        expected.update(multiplier=multiplier(factor, opts))
+    # Older runtime reports omit these fields. Input mappings and boost
+    # are not included in the Renderer 5.8 runtime report.
+    if applied.get("partitioned_real_fps", 0) != opts["realFps"]:
+        return False
+    if "adaptive_stable_cadence" in applied and applied["adaptive_stable_cadence"] != effective_smooth(opts):
+        return False
     return all(applied.get(k) == v for k,v in expected.items())
 
 
@@ -325,12 +350,17 @@ mako_fg_mode = "{mode}"
 frame_generation_enabled = {"true" if factor else "false"}
 frame_generation_provisioned = true
 scaling_enabled = false
-multiplier = {factor or 2}
+multiplier = {multiplier(factor, opts)}
+partitioned_real_fps = {opts["realFps"]}
+adaptive_stable_cadence = {str(effective_smooth(opts)).lower()}
+fg_camera_input = "{opts["camera"]}"
+fg_movement_input = "{opts["movement"]}"
+fg_motion_boost = "{opts["boost"]}"
 adaptive = {str(opts["adaptive"] and bool(factor)).lower()}
 adaptive_max_multiplier = {factor or 2}
 target_fps = {opts["target"]}
 adaptive_target_refresh_rate = false
-base_fps_cap = {opts["cap"]}
+base_fps_cap = {effective_cap(opts)}
 gpu_headroom_percent = {opts["reserve"]}
 '''
     content = without_profile(before,name).rstrip()+"\n\n"+section

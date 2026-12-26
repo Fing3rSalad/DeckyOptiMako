@@ -7,5 +7,12 @@
   "reserveStep": 5,
   "reserveLevels": 5,
   "fps": {"targetMin": 30, "targetMax": 240, "off": 29, "capMax": 144},
-  "tuning": {"cap": 0, "adaptive": false, "target": 144, "reserve": 0}
+  "cameraInputs": {"off": "Désactivé", "left-stick": "Stick gauche", "right-stick": "Stick droit", "mouse": "Souris"},
+  "movementInputs": {"off": "Désactivé", "left-stick": "Stick gauche", "right-stick": "Stick droit", "wasd": "Touches WASD", "arrows": "Flèches"},
+  "motionBoost": {"off": "Désactivé", "medium": "Moyen", "strong": "Fort", "extreme": "Extrême"},
+  "tuning": {
+    "cap": 0, "adaptive": false, "target": 144, "reserve": 0,
+    "realFps": 0, "refresh": 144, "smooth": true,
+    "camera": "off", "movement": "off", "boost": "off"
+  }
 }

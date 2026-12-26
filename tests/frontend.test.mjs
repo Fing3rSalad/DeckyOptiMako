@@ -1,19 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sharedSource, requestCache } from "../src/state/store.ts";
+import { sharedSource, requestCache, panelVisibility } from "../src/state/store.ts";
 import { listStatus } from "../src/state/listStatus.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
 import {
   adjacentPage,
   panelGame,
   sections,
+  runtimeStatus,
+  appliedConfig,
+  menuShortcuts,
   profileChanged,
   visibleParts,
   timing,
   reserves,
   factors,
+  partitionRange,
+  canSmoothCadence,
+  generationTypes,
+  boostOptions,
   connectionError,
 } from "../src/model.ts";
+
+test("Generation dropdown pairs each mode with its French label", () => {
+  assert.deepEqual(generationTypes.map(({ data, label }) => [data, label]), [
+    ["fixed", "Fixe"], ["adaptive", "Adaptatif"], ["partitioned", "Partitionné"],
+  ]);
+});
+
+test("Smooth cadence is available in adaptive and uncapped fixed modes", () => {
+  const fixed = { adaptive: false, cap: 48, realFps: 0 };
+  assert.equal(canSmoothCadence(fixed), false);
+  assert.equal(canSmoothCadence({ ...fixed, cap: 0 }), true);
+  assert.equal(canSmoothCadence({ ...fixed, adaptive: true }), true);
+  assert.equal(canSmoothCadence({ ...fixed, cap: 0, realFps: 60 }), false);
+});
+
+test("Motion smoothing dropdown keeps the MAKO values for all four levels", () => {
+  assert.deepEqual(boostOptions.map(({ data, label }) => [data, label]), [
+    ["off", "Désactivé"], ["medium", "Moyen"], ["strong", "Fort"], ["extreme", "Extrême"],
+  ]);
+});
+
+test("Partitioned uses the display, Steam limit and real FPS cap independently", () => {
+  const settings = { refresh: 120, cap: 0, realFps: 0, target: 75 };
+  assert.deepEqual(partitionRange(settings), { min: 24, max: 119, value: 60 });
+  assert.deepEqual(partitionRange(settings, 90), { min: 18, max: 89, value: 45 });
+  assert.deepEqual(partitionRange({ ...settings, cap: 30, realFps: 52 }), { min: 24, max: 119, value: 52 });
+});
 
 test("R1 and L1 cycle through all three panels in opposite directions", () => {
   for (const [page, previous, next] of [
@@ -124,6 +158,55 @@ const profile = {
   settings: { adaptive: false, cap: 0, target: 144, reserve: 0 },
 };
 
+test("A late intersection cannot reopen a closed panel or activate its replacement", () => {
+  const callbacks = [];
+  const view = {
+    IntersectionObserver: class {
+      constructor(callback) { callbacks.push(callback); }
+      observe() {}
+      disconnect() {}
+    },
+  };
+  const panel = { ownerDocument: { defaultView: view } };
+  let closes = 0;
+  const session = panelVisibility(() => closes++);
+  const transitions = [];
+  session.subscribe(() => transitions.push(session.read()));
+  for (let i = 0; i < 100; i++) {
+    const close = session.watch(panel);
+    const stale = callbacks.at(-1);
+    close();
+    const closeDecky = session.watch(panel);
+    const closeQuickTab = session.watch(panel);
+    const current = callbacks.at(-1);
+    stale([{ isIntersecting: true }]);
+    current([{ isIntersecting: false }]);
+    assert.equal(session.read(), false);
+    current([{ isIntersecting: true }]);
+    closeDecky();
+    assert.equal(session.read(), true);
+    closeQuickTab();
+    current([{ isIntersecting: true }]);
+    assert.equal(session.read(), false);
+  }
+  assert.equal(closes, 100);
+  assert.equal(transitions.length, 200);
+});
+
+test("A second panel can take over without resetting the selected game", () => {
+  const panel = { ownerDocument: { defaultView: {} } };
+  let closes = 0;
+  const session = panelVisibility(() => closes++);
+  const first = session.watch(panel);
+  const second = session.watch(panel);
+  first();
+  assert.equal(closes, 0);
+  assert.equal(session.read(), true);
+  second();
+  assert.equal(closes, 1);
+  assert.equal(session.read(), false);
+});
+
 test("Decky and Quick Tab share one listener until both close", () => {
   let starts = 0,
     stops = 0,
@@ -192,6 +275,46 @@ test("Native games, Rise and the home page expose the appropriate components", (
   assert.deepEqual(visibleParts(false, "rise", "1446780"), ["opti", "mako", "ref"]);
   assert.deepEqual(visibleParts(false, "", undefined, "v1"), ["opti", "mako", "ref"]);
   assert.equal(sections(profile, false, true).showOptiSection, false);
+});
+
+test("Menu shortcuts use one row per installed component", () => {
+  assert.deepEqual(menuShortcuts(""), [["OptiScaler", "Inser"]]);
+  for (const mode of ["rise", "standard"]) {
+    assert.deepEqual(menuShortcuts(mode), [["OptiScaler", "Inser"], ["REFramework", "F10"]]);
+  }
+});
+
+test("Applied configuration only shows deployed versions in game on Upscaling", () => {
+  const rise = { ...profile, hook: "d3d12.dll", channel: "nightly",
+    version: "nightly-20260501-1234abcd", refVersion: "r123" };
+  assert.deepEqual(appliedConfig(rise, true, "Upscaling"), [
+    ["OptiScaler", "Nightly · 01/05/2026"], ["Hook", "d3d12.dll"], ["REFramework", "r123"],
+  ]);
+  assert.deepEqual(appliedConfig({ ...profile, channel: "stable", version: "v1", patcherVersion: "v2" }, true, "Upscaling"),
+    [["OptiScaler", "Stable · v1"], ["Hook", "dxgi.dll"], ["OptiPatcher", "v2"]]);
+  for (const page of ["Framegen", "Composants"]) assert.deepEqual(appliedConfig(rise, true, page), []);
+  assert.deepEqual(appliedConfig(rise, false, "Upscaling"), []);
+  assert.deepEqual(appliedConfig({ ...rise, opti: false }, true, "Upscaling"), []);
+  assert.deepEqual(appliedConfig(undefined, true, "Upscaling"), []);
+});
+
+test("Rise keeps status rows on their own tabs, including missing components", () => {
+  const empty = { indicators: [], makoIssue: undefined };
+  for (const seen of [true, false]) {
+    const rise = {
+      indicators: { OptiScaler: true, REFramework: seen },
+      loaded: seen ? ["MAKO", "OptiScaler", "REFramework"] : ["OptiScaler"],
+      issues: seen ? [] : ["REFramework non détecté", "MAKO non détecté"],
+    };
+    assert.deepEqual(runtimeStatus(rise, true, "Composants"), empty);
+    assert.deepEqual(runtimeStatus(rise, true, "Upscaling"), {
+      ...empty, indicators: [["OptiScaler", true], ["REFramework", seen]],
+    });
+    assert.deepEqual(runtimeStatus(rise, true, "Framegen"), {
+      ...empty, makoIssue: seen ? undefined : "MAKO non détecté",
+    });
+    assert.deepEqual(runtimeStatus(rise, false, "Upscaling"), empty);
+  }
 });
 
 test("In-game controls follow the components actually loaded", () => {

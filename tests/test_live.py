@@ -38,7 +38,7 @@ class LiveTests(unittest.TestCase):
 
     def test_tuning(self):
         opts=games.tuning(dict(cap=48,adaptive=True,target=144,reserve=10))
-        applied=dict(base_fps_cap=48,adaptive=True,adaptive_max_multiplier=3,
+        applied=dict(base_fps_cap=0,adaptive=True,adaptive_max_multiplier=3,
                      target_fps=144,gpu_headroom_percent=10)
         self.assertTrue(games.matches(applied,3,opts))
         self.assertFalse(games.matches(applied,2,opts))
@@ -47,6 +47,60 @@ class LiveTests(unittest.TestCase):
                     dict(target=29),dict(target=241),dict(other=10)]:
             with self.assertRaises(ValueError):
                 games.tuning(bad)
+
+    def test_partition_and_controls(self):
+        opts = games.tuning(dict(realFps=50, cap=30, refresh=120, smooth=False, camera="mouse",
+                                 movement="wasd", boost="strong"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(games,"validate_and_write") as write:
+            games.profile(Path(tmp),"42",2,"balanced",opts)
+            lines = write.call_args.args[3].splitlines()
+            for entry in ['fg_camera_input = "mouse"', 'fg_movement_input = "wasd"',
+                          'fg_motion_boost = "strong"', 'adaptive_stable_cadence = false',
+                          'base_fps_cap = 0', 'partitioned_real_fps = 50', 'multiplier = 3', 'adaptive = false']:
+                self.assertIn(entry, lines)
+        applied = dict(base_fps_cap=0, adaptive=False, multiplier=3, gpu_headroom_percent=0,
+                       partitioned_real_fps=50, adaptive_stable_cadence=False)
+        self.assertTrue(games.matches(applied,2,opts))
+        self.assertFalse(games.matches(dict(applied,partitioned_real_fps=0),2,opts))
+        self.assertFalse(games.matches(dict(applied,adaptive_stable_cadence=True),2,opts))
+        self.assertFalse(games.matches(dict(applied,base_fps_cap=30),2,opts))
+        self.assertEqual(games.multiplier(2,dict(opts,refresh=240,cap=30)),5)
+        for bad in [dict(camera="wasd"),dict(movement="mouse"),dict(boost="high"),dict(smooth=1),
+                    dict(realFps=-1),dict(realFps=30,adaptive=True),dict(refresh=0)]:
+            with self.assertRaises(ValueError):
+                games.tuning(bad)
+
+    def test_smooth_preference_survives_mode_and_cap_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(games,"validate_and_write") as write:
+            for preference in (True, False):
+                opts = games.tuning(dict(smooth=preference))
+                for changes, available in [
+                    ({}, True), (dict(cap=48), False), (dict(adaptive=True), True),
+                    (dict(adaptive=False, realFps=60), False), (dict(cap=0), False),
+                    (dict(realFps=0), True),
+                ]:
+                    opts = games.tuning(dict(opts, **changes))
+                    games.profile(Path(tmp),"42",2,"balanced",opts)
+                    expected = preference and available
+                    self.assertIn(f"adaptive_stable_cadence = {str(expected).lower()}",
+                                  write.call_args.args[3].splitlines())
+                    self.assertEqual(opts["smooth"], preference)
+                    applied = dict(adaptive=opts["adaptive"], base_fps_cap=games.effective_cap(opts),
+                                   multiplier=games.multiplier(2,opts), adaptive_max_multiplier=2,
+                                   target_fps=opts["target"], gpu_headroom_percent=opts["reserve"],
+                                   partitioned_real_fps=opts["realFps"], adaptive_stable_cadence=expected)
+                    self.assertTrue(games.matches(applied,2,opts))
+                    applied["adaptive_stable_cadence"] = not expected
+                    self.assertFalse(games.matches(applied,2,opts))
+
+    def test_manual_cap_only_applies_in_fixed_mode(self):
+        opts = games.tuning(dict(cap=48))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(games,"validate_and_write") as write:
+            for adaptive, real, expected in [(False,0,48), (True,0,0), (False,50,0), (False,0,48)]:
+                opts = games.tuning(dict(opts, adaptive=adaptive, realFps=real))
+                games.profile(Path(tmp),"42",2,"balanced",opts)
+                self.assertIn(f"base_fps_cap = {expected}", write.call_args.args[3].splitlines())
+                self.assertEqual(opts["cap"], 48)
 
     def test_pause_resume_and_validation(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(games.subprocess,"run") as run:

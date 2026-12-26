@@ -26,14 +26,16 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
   );
 }
 
-export type Tuning = { cap: number; adaptive: boolean; target: number; reserve: number };
+export type Tuning = typeof defaults.tuning;
 export type ExternalKind = "opti" | "mako";
 export type Profile = {
+  outputLimit?: number | null;
   external?: Partial<Record<ExternalKind, boolean>>;
   replaced?: Record<string, string>;
   expected?: string;
   note: string;
   loaded?: string[];
+  indicators?: Record<string, boolean>;
   issues?: string[];
   repair: boolean;
   patcherVersion?: string;
@@ -93,6 +95,28 @@ export const parts = {
 export const { modes, hooks, riseHook, fps, reserveStep } = defaults;
 
 const labelsFor = (labels: string[]) => labels.map((label, notchIndex) => ({ label, notchIndex }));
+export const generationTypes = [
+  { data: "fixed", label: "Fixe" },
+  { data: "adaptive", label: "Adaptatif" },
+  { data: "partitioned", label: "Partitionné" },
+];
+export const boostOptions = Object.entries(defaults.motionBoost).map(([data, label]) => ({ data, label }));
+export const controlOptions = [
+  { key: "camera", label: "Caméra", inputs: defaults.cameraInputs },
+  { key: "movement", label: "Déplacement", inputs: defaults.movementInputs },
+] as const;
+
+export function canSmoothCadence({ adaptive, cap, realFps }: Tuning) {
+  return realFps === 0 && (adaptive || cap === 0);
+}
+
+export function partitionRange({ refresh, realFps }: Tuning, limit?: number | null) {
+  const output = limit && Number.isInteger(limit) && limit > 1 ? Math.min(refresh, limit) : refresh;
+  const max = output - 1;
+  const min = Math.min(max, Math.ceil(output / 5), realFps || output);
+  const value = Math.max(min, Math.min(max, realFps || Math.round(output / 2)));
+  return { min, max, value };
+}
 export const factors = labelsFor(["1X", "2X", "3X", "4X"]);
 export const reserves = labelsFor(
   Array.from({ length: defaults.reserveLevels }, (_, i) => (i ? i * reserveStep + "%" : "Off"))
@@ -169,6 +193,31 @@ export function visibleParts(
 }
 export const pages = ["Framegen", "Upscaling", "Composants"] as const;
 export type Page = (typeof pages)[number];
+
+export function menuShortcuts(refMode?: string): [string, string][] {
+  const rows: [string, string][] = [["OptiScaler", "Inser"]];
+  if (refMode) rows.push(["REFramework", "F10"]);
+  return rows;
+}
+
+export function appliedConfig(saved: Profile | undefined, running: boolean, page: Page): [string, string][] {
+  if (!running || page !== "Upscaling" || !saved?.opti) return [];
+  const channel = saved.channel === "nightly" ? "Nightly" : "Stable";
+  const rows: [string, string][] = [
+    ["OptiScaler", [channel, displayVersion(saved.version)].filter(Boolean).join(" · ")],
+    ["Hook", saved.hook],
+  ];
+  if (saved.refVersion) rows.push(["REFramework", saved.refVersion]);
+  if (saved.patcherVersion) rows.push(["OptiPatcher", saved.patcherVersion]);
+  return rows;
+}
+
+export function runtimeStatus(profile: Profile | undefined, running: boolean, page: Page) {
+  const indicators = running && page === "Upscaling" ? Object.entries(profile?.indicators ?? {}) : [];
+  const framegen = running && page === "Framegen";
+  const makoIssue = framegen ? profile?.issues?.find(issue => issue.startsWith("MAKO ")) : undefined;
+  return { indicators, makoIssue };
+}
 
 export function adjacentPage(page: Page, direction: -1 | 1): Page {
   return pages[(pages.indexOf(page) + direction + pages.length) % pages.length];

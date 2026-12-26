@@ -19,7 +19,7 @@ import {
   viewed,
 } from "./state/session";
 import { PageBar } from "./components/PageBar";
-import { adjacentPage, type Page, optiKey, connectionError, panelGame, sections, visibleParts, type Game } from "./model";
+import { adjacentPage, type Page, optiKey, connectionError, menuShortcuts, panelGame, sections, visibleParts, type Game } from "./model";
 import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
 import { PanelStyles, PanelDivider, Footer } from "./components/Layout";
@@ -46,6 +46,7 @@ export function Content() {
   const [listing, setListing] = useState(false);
   const { visible, qamVisible, selected, app } = useSelectedGame(ref);
   useLayoutEffect(() => {
+    if (!qamVisible) return;
     const panel = ref.current;
     const viewport = scroller(panel);
     if (!panel || !viewport) return;
@@ -135,7 +136,7 @@ export function Content() {
     ((profile.opti && !info.installed[optiKey(profile.channel)]) || (profile.mako && !info.installed.mako));
   const { advanced, config, setConfig, setAdvanced } = useFolds(app);
   const { showMako, showOptiSection } = sections(profile, running, native);
-  const shortcuts = "Inser pour OptiScaler" + (refMode ? " · F10 pour REFramework" : "");
+  const shortcuts = menuShortcuts(refMode).map(([name, key]) => key + " pour " + name).join(" · ");
   const available = visibleParts(
     native,
     refMode,
@@ -174,7 +175,7 @@ export function Content() {
       <div
         ref={settings}
         data-optimako-settings=""
-        data-compact-profile={selected?.source === "picked" || (running && page === "Framegen" && showMako) || undefined}
+        data-compact-profile={selected?.source === "picked" || undefined}
       >
         <ProfileHeader
           page={page}
@@ -191,7 +192,6 @@ export function Content() {
           running={running}
           native={native}
           showMako={showMako}
-          shortcuts={shortcuts}
         />
         {page === "Framegen" &&
           profile &&

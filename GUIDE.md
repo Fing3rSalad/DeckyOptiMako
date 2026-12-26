@@ -30,12 +30,24 @@ L’application reçoit un accès en lecture aux fichiers Vulkan, au moteur et �
 
 ## Régler MAKO
 
+Dans **Framegen**, utilise MAKO Renderer 5.8.0 ou plus récent pour profiter de tous ces réglages.
+
 | Commande | Effet |
 | --- | --- |
 | 1X | Suspend la génération, le moteur reste chargé. Sélectionne 2X, 3X ou 4X pour reprendre. |
-| Mode adaptatif | Le multiplicateur devient un plafond. La cible désigne les FPS après génération. |
+| Fixe | MAKO applique le multiplicateur choisi à chaque image réelle. |
+| Adaptatif | Le multiplicateur devient un plafond. La cible désigne les FPS après génération. |
+| Partitionné | Choisis les FPS réels. MAKO complète jusqu’à la fréquence de l’écran ou la limite Steam, dans la limite de 5×. À 90 Hz, commence par 45 FPS réels. Le dernier cran suspend la génération. |
 | Cible FPS | Pour un nouveau profil, le plugin essaie de lire la fréquence active avec `xrandr`. La valeur de repli est 144 FPS, dans une plage de 30 à 240. |
-| FPS réels max. | Limite avant génération, de 30 à 144 FPS ou Off. Une limite plus basse fixée dans le jeu reste déterminante. |
+| FPS réels max. | En mode fixe, choisis un plafond de 30 à 144 FPS avant génération ou désactive-le avec Off. En modes adaptatif et partitionné, le curseur disparaît et le plafond manuel reste en mémoire pour le retour au mode fixe. Une limite plus basse fixée dans le jeu reste déterminante. |
+
+### Réglages avancés
+
+| Commande | Effet |
+| --- | --- |
+| Cadence lissée | Activée par défaut, elle stabilise le rythme d’affichage. En mode partitionné ou fixe avec un plafond de FPS réels, le plugin la masque et la désactive. Il rétablit ton choix en mode adaptatif ou fixe sans plafond. |
+| Lissage des mouvements (Motion Boost) | Désactivé, moyen, fort ou extrême. Les rotations paraissent plus fluides, mais les détails en mouvement perdent en netteté dans les images générées. |
+| Caméra et Déplacement | Choisis les commandes utilisées dans le jeu pour aider MAKO à limiter les traînées lors des changements de direction. Les commandes du jeu restent inchangées. Si les traînées ou la charge GPU augmentent, remets les deux sur « Désactivé ». |
 | Réserve GPU | Off, 5 %, 10 %, 15 % ou 20 %. Son efficacité dépend de la télémétrie AMD. |
 | Compatibilité OpenGL (Zink) | Pour Minecraft Java en OpenGL, mets MAKO Renderer à jour, ferme le jeu et son lanceur, active Zink dans les réglages avancés de MAKO, applique puis relance depuis Steam. Zink traduit OpenGL en Vulkan. Désactive-le si le jeu se bloque ou utilise déjà Vulkan. |
 | Compatibilité HDR | Active le HDR dans Steam et le jeu. Coche cette option jeu fermé, applique le profil et relance. |
@@ -60,7 +72,11 @@ Par défaut, OptiMako suit les [versions stables](https://github.com/optiscaler/
 
 Sur Stable, le chemin DirectX 11 expérimental utilise `Dx11Upscaler=fsr31_12` sous Proton. Pour Baldur’s Gate 3, sélectionne la version Windows et DirectX 11. Le plugin recherche `bg3_dx11.exe` et active `UseFsr2Dx11Inputs`. La compatibilité dépend du rendu du jeu. Le rendu Vulkan natif n’a pas été validé dans ce profil Lite.
 
-L’indication « FSR 4 Lite » dans Decky confirme le chargement de la bibliothèque. « Rendu FSR détecté » exige des appels répétés dans un journal récent. Les journaux détaillés sont désactivés par défaut. Utilise **Inser** pour contrôler le modèle actif et l’entrée réellement utilisée.
+En jeu, **Upscaling → Indicateurs de fonctionnement** affiche le chargement d’OptiScaler et de FSR 4 Lite, ainsi que d’OptiPatcher et de REFramework si le profil les utilise. Si le jeu démarre encore, rouvre le profil après le chargement. La ligne **Rendu FSR** apparaît uniquement si un journal récent contient des appels répétés. Les journaux détaillés restent désactivés par défaut. Le chargement de la bibliothèque ne garantit pas que le jeu utilise le modèle Lite.
+
+Sous les indicateurs, **Configuration appliquée** affiche en lecture seule le canal et la version d’OptiScaler, la DLL de hook et les versions disponibles de REFramework et d’OptiPatcher. Ces valeurs proviennent du profil enregistré pour le jeu. Les changements effectués dans le menu Inser ne sont pas suivis en direct.
+
+Dans Steam Input, tu peux associer **Inser** à un bouton pour contrôler le modèle actif dans OptiScaler et **F10** à un autre pour ouvrir REFramework.
 
 ## Composants automatiques
 
