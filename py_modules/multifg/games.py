@@ -41,6 +41,75 @@ RUN = re.compile(r"""(?:MAKO_PROFILE=(?:legion|optimako)-\d+ +)?(?:'[^']*/mako-(
 API_OPTION = re.compile(r"""(?i)(?:^|\s)["']?-(?:dx1[12]|d3d1[12]|vulkan)["']?(?=\s|$)""")
 
 
+FLATPAK_BIN = {"flatpak","/usr/bin/flatpak","/bin/flatpak","/usr/local/bin/flatpak"}
+FLATPAK_RUN = re.compile(
+    r"""(?:^|%command%\s+)(?:(?:"?--(?:user|system|installation=[\w.-]+)"?)\s+)*(?:"run"|'run'|run)(?=\s)"""
+)
+FLATPAK_ID = re.compile(r"[A-Za-z_][\w-]*(?:\.[\w-]+){2,}",re.ASCII)
+
+
+def flatpak_run(line):
+    """Match the subcommand, never a 'run' argument passed to a game."""
+    line = line.strip()
+    match = FLATPAK_RUN.search(line)
+    if not match:
+        return None
+    try:
+        args = shlex.split(line[match.end():])
+    except ValueError:
+        return None
+    # Options can use either "--command=foo" or "--command foo".
+    for arg in args:
+        if FLATPAK_ID.fullmatch(arg.removeprefix("app/").split("/")[0]):
+            return match
+    return None
+
+
+def flatpak_export(exe,home):
+    """Recognise only stock export scripts. Never execute arbitrary script contents."""
+    path = Path(exe)
+    if path.parent not in (Path("/var/lib/flatpak/exports/bin"),home/".local/share/flatpak/exports/bin"):
+        return ""
+    if not FLATPAK_ID.fullmatch(path.name):
+        return ""
+    try:
+        with path.open(encoding="utf8") as script:
+            body = script.read(2049)
+    except (OSError,UnicodeError):
+        return ""
+    pattern = r'#!/bin/sh\s+exec /usr/bin/flatpak run ((?:(?:--branch|--arch)=[\w.-]+\s+)*' + re.escape(path.name) + r') "\$@"\s*'
+    match = re.fullmatch(pattern,body)
+    return match[1] if match and len(body)<=2048 else ""
+
+
+def flatpak_flags(home,with32=True):
+    # Scope access to this launch. Only the live state directory needs writes.
+    return " ".join((
+        "--filesystem=~/.local/share/mako-render/vulkan:ro",
+        "--filesystem=~/.local/lib/libmako-render.so:ro",
+        *(("--filesystem=~/.local/lib32/libmako-render.so:ro",) if with32 else ()),
+        "--filesystem=~/.local/lib/mako-fg:ro",
+        "--filesystem=~/.config/mako-render:ro",
+        "--filesystem=~/.config/mako-render/runtime-state:create",
+        "--env=MAKO_CONFIG="+shlex.quote(str(home/".config/mako-render/conf.toml")),
+    ))
+
+
+def flatpak_options(line,home,exe):
+    flags = flatpak_flags(home)
+    if exe in FLATPAK_BIN:
+        line = line.strip()
+        match = flatpak_run(line)
+        if match and flags not in line:
+            return line[:match.end()]+" "+flags+line[match.end():],""
+    elif export := flatpak_export(exe,home):
+        # The exported executable becomes sh's $0. Forward only its arguments.
+        command = 'exec /usr/bin/flatpak run '+flags+' '+export+' "$@"'
+        prefix = "/bin/sh -c "+shlex.quote(command)+" "
+        return line,prefix
+    return line,""
+
+
 def original_options(app, current, old, home):
     """Strip only the wrappers previously written for this game."""
     if not old:
@@ -67,9 +136,22 @@ def original_options(app, current, old, home):
             for token in ("MAKO_PROFILE="+name+" ", "MAKO_LAUNCH_CONFIG="+shlex.quote(str(config))+" "):
                 if token in old["written"]:
                     line = line.removeprefix(token)
+        exported = old.get("flatpak_wrapper","")
+        if exported:
+            if not isinstance(exported,str) or exported+"%command%" not in old["written"] or exported+"%command%" not in line:
+                raise ValueError("Commande Flatpak modifiée. Vérifie les options Steam.")
+            line = line.replace(exported+"%command%","%command%",1)
+        else:
+            for with32 in (True,False):  # Also undo the 0.1.62 Prism options.
+                flags = " "+flatpak_flags(home,with32)
+                if flags in old["written"] and flags not in old["original"]:
+                    if flags not in line:
+                        raise ValueError("Options Flatpak modifiées. Vérifie les options Steam.")
+                    line = line.replace(flags,"",1)
+                    break
         for binary in ("mako-launch", "mako-run"):
             wrapper = shlex.quote(str(home/".local/bin"/binary))+" %command%"
-            if wrapper in old["written"]:
+            if wrapper.replace("%command%",exported+"%command%") in old["written"]:
                 line = line.replace(wrapper, "%command%", 1)
     # Keep manual additions while removing only the API option we supplied.
     if (patch and app==op.PALWORLD and not API_OPTION.search(old["original"])
@@ -180,6 +262,31 @@ def matches(applied, factor, opts):
     return all(applied.get(k) == v for k,v in expected.items())
 
 
+def process_matches(folder,ticks):
+    try:
+        stat = (folder/"stat").read_text().rsplit(")",1)[1].split()
+        return stat[0] != "Z" and int(stat[19]) == ticks
+    except (OSError,ValueError,IndexError):
+        return False
+
+
+def flatpak_process(proc,pid,ticks):
+    # Flatpak reports the PID inside its namespace. Start ticks are shared.
+    for folder in proc.glob("[0-9]*"):
+        if not process_matches(folder,ticks):
+            continue
+        try:
+            ids = next(line.split()[1:] for line in (folder/"status").read_text().splitlines()
+                       if line.startswith("NSpid:"))
+            if len(ids)>1 and ids[-1]==str(pid):
+                info = (folder/"root/.flatpak-info").read_text()
+                if any(FLATPAK_ID.fullmatch(v[5:]) for v in info.splitlines() if v.startswith("name=")):
+                    return True
+        except (OSError,StopIteration,UnicodeError):
+            continue
+    return False
+
+
 def live_session(home, app, proc=Path("/proc")):
     folder = home / ".config/mako-render/runtime-state"
     for path in folder.glob("*-frame-generation-*.json"):
@@ -188,8 +295,10 @@ def live_session(home, app, proc=Path("/proc")):
             pid = int(state["pid"])
             if pid <= 0 or state["applied"]["name"] not in (f"legion-{app}",f"optimako-{app}"):
                 continue
-            stat = (proc / str(pid) / "stat").read_text().rsplit(")",1)[1].split()
-            if stat[0] != "Z" and int(stat[19]) == state["process_start_ticks"]:
+            ticks = state["process_start_ticks"]
+            if process_matches(proc/str(pid),ticks) or (
+                (home/".var/app").is_dir() and flatpak_process(proc,pid,ticks)
+            ):
                 return state
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             continue

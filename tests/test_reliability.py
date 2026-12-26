@@ -466,6 +466,58 @@ class Reliability(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(),before)
         self.assertTrue((self.folder/"dxgi.dll").exists())
 
+    def test_flatpak_shortcuts(self):
+        for line in ('run com.example.Game --fullscreen',
+                     'env A=1 %command% run --command heroic com.heroicgameslauncher.hgl heroic://launch/foo',
+                     '"run" "--branch=stable" "com.modrinth.ModrinthApp" --foo',
+                     '%command% --user run app/org.example.Game/x86_64/stable'):
+            with self.subTest(line=line):
+                prepared,wrapper=games.flatpak_options(line,main.HOME,"/usr/bin/flatpak")
+                self.assertFalse(wrapper)
+                self.assertIn("--filesystem=~/.local/lib32/libmako-render.so:ro",prepared)
+                self.assertEqual(prepared.replace(" "+games.flatpak_flags(main.HOME),""),line)
+                self.assertEqual(games.flatpak_options(prepared,main.HOME,"flatpak")[0],prepared)
+                self.assertEqual(games.flatpak_options(line,main.HOME,"/usr/bin/game")[0],line)
+        for line in ("install org.example.Game","run","run 'org.example.Game"):
+            self.assertEqual(games.flatpak_options(line,main.HOME,"flatpak")[0],line)
+
+    def test_flatpak_export_launch_and_removal(self):
+        exe=main.HOME/".local/share/flatpak/exports/bin/org.example.Game"
+        exe.parent.mkdir(parents=True)
+        exe.write_text('#!/bin/sh\nexec /usr/bin/flatpak run --branch=stable --arch=x86_64 org.example.Game "$@"\n')
+        self.game.update(native=True,_shortcut_exe=str(exe))
+        base='--launch "Game 2"'
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=main.apply("45",base,False,True,2,"balanced")["launch"]
+        self.assertIn('org.example.Game "$@"',line)
+        self.assertTrue(line.endswith("%command% "+base))
+        old=main.state("45")[1]
+        self.assertEqual(games.original_options("45",line,old,main.HOME),base)
+        self.assertEqual(games.original_options("45",line+" --extra",old,main.HOME),"%command% "+base+" --extra")
+        exe.write_text("#!/bin/sh\nexec other-app")
+        self.assertFalse(games.flatpak_export(str(exe),main.HOME))
+
+    def test_prism_flatpak_launch_and_removal(self):
+        self.game.update(native=True,_shortcut_exe="/usr/bin/flatpak")
+        base='"run" "--branch=stable" "--command=prismlauncher" "--file-forwarding" "org.prismlauncher.PrismLauncher" "@@u" "@@" "--launch" "jp"'
+        self.assertFalse(games.flatpak_run(base.replace("org.prismlauncher.PrismLauncher","other.app")))
+        self.assertTrue(games.flatpak_run("%command% "+base))
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            with patch.object(games,"flatpak_options",return_value=(base,"")):
+                previous=main.apply("45",base,False,True,2,"balanced")["launch"]
+        plugin=main.Plugin()
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",previous)))
+        self.assertTrue(asyncio.run(plugin.game("45",False,previous))["repair"])
+        self.runner.write_text("enable_zink)")
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=main.apply("45",previous,False,True,2,"balanced",zink=True)["launch"]
+        self.assertIn('%command% "run" --filesystem=~/.local/share/mako-render/vulkan:ro',line)
+        self.assertIn("--env=MAKO_CONFIG=",line)
+        self.assertFalse(main.diagnostics.mako_health(main.HOME,"45",line))
+        old=main.state("45")[1]
+        self.assertEqual(games.original_options("45",line,old,main.HOME),base)
+        self.assertEqual(games.original_options("45",line+" --extra",old,main.HOME),"%command% "+base+" --extra")
+
     def test_zink_requires_support_and_roundtrips(self):
         plugin=main.Plugin()
         with self.assertRaisesRegex(ValueError,"Zink"):

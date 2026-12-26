@@ -26,6 +26,15 @@ class LiveTests(unittest.TestCase):
             state["process_start_ticks"]=124
             f.write_text(json.dumps(state))
             self.assertFalse(games.live_session(home,"692890",proc))
+            (home/".var/app"/"org.example.Game").mkdir(parents=True)
+            host = proc/"158036"
+            (host/"root").mkdir(parents=True)
+            (host/"stat").write_text("158036 (java) S "+"0 "*18+"124")
+            (host/"status").write_text("NSpid:\t158036\t42\n")
+            (host/"root/.flatpak-info").write_text("[Application]\nname="+"org.example.Game"+"\n")
+            self.assertEqual(games.live_session(home,"692890",proc),state)
+            (host/"status").write_text("NSpid:\t158036\t43\n")
+            self.assertFalse(games.live_session(home,"692890",proc))
 
     def test_tuning(self):
         opts=games.tuning(dict(cap=48,adaptive=True,target=144,reserve=10))

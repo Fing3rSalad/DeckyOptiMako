@@ -33,6 +33,7 @@ def records(app=None):
             result.append(dict(appid=key,name=shortcut["name"] or Path(shortcut["exe"]).name or key,non_steam=True))
         elif key == app:
             g = shortcuts.picker_record(HOME,shortcut,tools.get(key,""))
+            g["_shortcut_exe"] = shortcut["exe"]
             if not g["native"]:
                 g["ref_mode"] = ref.plan(key,Path(shortcut["exe"]).name,CACHE/"reframework")
                 candidates = []
@@ -224,7 +225,10 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Mets à jour MAKO Renderer pour utiliser Zink avec OpenGL.")
     if mako and hdr and not config:
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    launch = games.options(base,app,binary,opti,mako,config,hook,mode_ref)
+    prepared,wrapper = games.flatpak_options(base,HOME,game.get("_shortcut_exe","")) if mako else (base,"")
+    launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref)
+    if wrapper:
+        launch = launch.replace("%command%",wrapper+"%command%",1)
 
     ignore = old.get("ignore_backup")
     if ignore:
@@ -236,6 +240,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,zink=zink,settings=settings,
                     hook=hook,channel=channel,original=base,written=launch)
+        if wrapper:
+            data["flatpak_wrapper"] = wrapper
         if reset:
             backups = games.cleanup.archives(CACHE,app)
             if backups:
@@ -440,7 +446,13 @@ class Plugin:
                     check.update(repair=True,replaced=changed,note="DLL remplacée. Vérifie les fichiers avant réparation.")
         if not running and isinstance(current,str) and not (data.get("opti") and data.get("mako")):
             try:
-                check["external"]=await asyncio.to_thread(lambda:external.inspect(records(app).get(app),current,data))
+                game = (await asyncio.to_thread(records,app)).get(app)
+                check["external"]=await asyncio.to_thread(external.inspect,game,current,data)
+                if game and data.get("mako") and not check["repair"]:
+                    base = data["original"]
+                    prepared,wrapper = await asyncio.to_thread(games.flatpak_options,base,HOME,game.get("_shortcut_exe",""))
+                    if (prepared!=base or wrapper) and games.flatpak_flags(HOME) not in data["written"]:
+                        check.update(repair=True,note="Réapplique le profil pour donner accès à MAKO dans Flatpak.")
             except (OSError,ValueError):
                 check["note"]=check.get("note") or "Intégrations externes non vérifiables."
         return dict(**check,channel=releases.profile_channel(data),patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),

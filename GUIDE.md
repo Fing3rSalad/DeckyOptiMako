@@ -20,6 +20,14 @@ Le nettoyage conserve les fichiers retirés et la commande précédente dans `ex
 
 Pour un raccourci hors Steam déjà supprimé, ouvre **Composants → Profils orphelins → À nettoyer**. Le retrait vérifie le dossier et l’inventaire d’origine avant de toucher aux fichiers gérés. En cas de disque inaccessible ou de dossier partagé, vérifie les autres profils et reconnecte les supports. Le nettoyage ne recrée pas le raccourci. Il conserve le profil, que tu peux ensuite supprimer séparément.
 
+## Jeux et lanceurs Flatpak
+
+Ferme le jeu et quitte complètement son lanceur. Active MAKO dans le profil Steam puis applique le profil, même si MAKO était déjà actif avant la mise à jour. Relance depuis Steam. Pour un jeu OpenGL comme Minecraft Java avec Prism Launcher, active aussi **Réglages avancés → Compatibilité OpenGL (Zink)**.
+
+OptiMako reconnaît les raccourcis qui ciblent directement `flatpak` avec la commande `run` et les scripts standard de Flatpak dans `exports/bin`. Les scripts personnalisés qui masquent la commande Flatpak ne sont pas détectés. Un lanceur qui ouvre un second environnement isolé peut nécessiter un raccourci direct vers le jeu.
+
+L’application reçoit un accès en lecture aux fichiers Vulkan, au moteur et à la configuration de MAKO pour ce lancement. Seul le dossier d’état `runtime-state` reçoit un accès en écriture. Les permissions permanentes de Flatpak restent inchangées.
+
 ## Régler MAKO
 
 | Commande | Effet |
