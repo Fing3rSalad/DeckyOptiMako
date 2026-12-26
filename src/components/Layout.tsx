@@ -79,17 +79,11 @@ export function PanelStyles() {
     <style>{`
       /* The divider supplies its own spacing regardless of Steam's section margin. */
       [data-optimako-panel] > div > :has(+ [data-optimako-divider]) { margin-bottom: 0; }
-      /* Fill spare space in both Decky and Quick Tab without fixing the footer. */
-      [data-optimako-panel],
-      div:has(> [data-optimako-panel]),
-      div:has(> div > [data-optimako-panel]) {
+      [data-optimako-panel] {
         display: flex;
         flex-direction: column;
         flex: 1 0 auto;
-      }
-      div:has(> div > [data-optimako-panel]) {
-        height: auto !important;
-        padding-bottom: 0 !important;
+        min-height: var(--optimako-panel-height, auto);
       }
       [data-optimako-panel] > div > :last-child { margin-bottom: 6px; }
       [data-optimako-panel] > footer { margin-top: auto; }

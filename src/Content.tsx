@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { showModal } from "@decky/ui";
-import { useTouchScroll } from "./touchScroll";
+import { scroller, useTouchScroll } from "./touchScroll";
+import { observePanelHeight } from "./panelHeight";
 import { steamTitle } from "./steamTitle";
 import { isShortcut } from "./launchOptions";
 import { useSelectedGame } from "./hooks/useSelectedGame";
@@ -32,6 +33,12 @@ export function Content() {
   const [record, setRecord] = useState<Game>();
   const [listing, setListing] = useState(false);
   const { visible, qamVisible, selected, app } = useSelectedGame(ref);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    const viewport = scroller(panel);
+    if (!panel || !viewport) return;
+    return observePanelHeight(panel, viewport);
+  }, [ref, qamVisible]);
   const openMode = useModeMenu(ref, app, qamVisible);
   const selectedRecord = record?.id === app ? record : undefined;
   const unavailable = !!selectedRecord?.unavailable;
