@@ -1,4 +1,4 @@
-import { ProfileDropdown } from "./ProfileDropdown";
+import { t } from "../i18n.ts";
 import {
   PanelSection,
   PanelSectionRow as Row,
@@ -34,10 +34,10 @@ export function OptiSection({
     <PanelSection>
       <Row>
         <ToggleField
-          label="Activer OptiScaler"
+          label={t("Activer OptiScaler")}
           description={
             outdated
-              ? "Réapplique le profil pour utiliser " +
+              ? t("Réapplique le profil pour utiliser ") +
                 (profile.channel === "nightly" ? "Nightly" : "Stable") +
                 "."
               : "FSR 4.1.2 Lite"
@@ -49,21 +49,16 @@ export function OptiSection({
       </Row>
       {profile.opti && (
         <>
-          <Fold afterField label="Configuration" open={config} toggle={() => setConfig(!config)} />
+          <Fold afterField label={t("Configuration")} open={config} toggle={() => setConfig(!config)} />
           {config && (
             <>
               <Row>
-                <ProfileDropdown
-                  app={profile.id}
-                  label="Canal"
-                  menuLabel="Canal OptiScaler"
+                <ToggleField
+                  label={t("Utiliser Nightly")}
+                  description={t("Désactive cette option pour utiliser Stable.")}
                   disabled={busy}
-                  selectedOption={profile.channel}
-                  rgOptions={[
-                    { label: "Stable", data: "stable" },
-                    { label: "Nightly", data: "nightly" },
-                  ]}
-                  onChange={(option) => edit({ channel: option.data === "nightly" ? "nightly" : "stable" })}
+                  checked={profile.channel === "nightly"}
+                  onChange={(enabled) => edit({ channel: enabled ? "nightly" : "stable" })}
                 />
               </Row>
               {!rise && (
@@ -84,10 +79,10 @@ export function OptiSection({
               )}
               <Row>
                 <Field
-                  label="DirectX 12 · DirectX 11 expérimental"
+                  label={t("DirectX 12 · DirectX 11 expérimental")}
                   bottomSeparator={refMode ? "standard" : "none"}
                   focusable={false}
-                  description={"Par défaut, " + shortcuts + "."}
+                  description={t("Par défaut, ") + shortcuts + "."}
                 />
               </Row>
               {refMode && (
@@ -98,8 +93,8 @@ export function OptiSection({
                     focusable={false}
                     description={
                       rise
-                        ? "Hook " + riseHook + " automatique · Correctif 16/10. Sélectionne DLSS en jeu."
-                        : "Installation automatique avec OptiScaler."
+                        ? "Hook " + riseHook + t(" automatique · Correctif 16/10. Sélectionne DLSS en jeu.")
+                        : t("Installation automatique avec OptiScaler.")
                     }
                   />
                 </Row>

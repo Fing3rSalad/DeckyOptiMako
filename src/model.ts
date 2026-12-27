@@ -1,3 +1,4 @@
+import { language, t } from "./i18n.ts";
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
 export type Channel = "stable" | "nightly";
 export const optiKey = (channel?: Channel) => (channel === "nightly" ? "nightly" : "opti");
@@ -18,7 +19,7 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
   return (
     record ?? {
       id: app,
-      name: "Jeu Steam " + app,
+      name: t("Jeu Steam ") + app,
       native: shortcut,
       shortcut,
       unavailable: !running,
@@ -29,7 +30,11 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
 export type Tuning = typeof defaults.tuning;
 export type ExternalKind = "opti" | "mako";
 export type Profile = {
+  cleanupOperation?: string;
+  refreshEstimated?: boolean;
   outputLimit?: number | null;
+  appliedReal?: number | null;
+  appliedMultiplier?: number | null;
   external?: Partial<Record<ExternalKind, boolean>>;
   replaced?: Record<string, string>;
   expected?: string;
@@ -62,6 +67,9 @@ export const labels = {
 };
 export type Status = {
   previous: Partial<Record<Part, string>>;
+  recoverMako?: boolean;
+  repairRef?: string;
+  lastSuccess?: Partial<Record<Part, { version: string; date: string }>>;
   expires: number;
   actions: Record<Part, keyof typeof labels>;
   checking: boolean;
@@ -95,6 +103,28 @@ export const parts = {
 export const { modes, hooks, riseHook, fps, reserveStep } = defaults;
 
 const labelsFor = (labels: string[]) => labels.map((label, notchIndex) => ({ label, notchIndex }));
+export type Choice = { data: string; label: string };
+// Keep the full selection in the heading, shorten only the tick labels.
+const shortLabels = new Map([
+  ["partitioned", "Cible"],
+  ["extreme", "Max"],
+  ["off", "Off"],
+  ["left-stick", "Stick G"],
+  ["right-stick", "Stick D"],
+  ["wasd", "WASD"],
+  ["arrows", "←↑↓→"],
+  ["performance", "Perf."],
+  ["extra-performance", "Perf. max"],
+]);
+export function choiceLabels(options: Choice[]) {
+  return labelsFor(options.map(({ data, label }) => shortLabels.get(data) ?? label));
+}
+
+export function selectChoice(options: Choice[], current: string, index: number) {
+  const next = Number.isInteger(index) ? options[index] : undefined;
+  return next?.data === current ? undefined : next;
+}
+
 export const generationTypes = [
   { data: "fixed", label: "Fixe" },
   { data: "adaptive", label: "Adaptatif" },
@@ -116,6 +146,27 @@ export function partitionRange({ refresh, realFps }: Tuning, limit?: number | nu
   const min = Math.min(max, Math.ceil(output / 5), realFps || output);
   const value = Math.max(min, Math.min(max, realFps || Math.round(output / 2)));
   return { min, max, value };
+}
+export function partitionHint({ min, max, value }: ReturnType<typeof partitionRange>, limited: boolean) {
+  const output = max + 1;
+  const ratio = (output / value).toFixed(2).replace(/\.?0+$/, "").replace(".", language() === "en" ? "." : ",");
+  const label = t("{0} · {1} FPS. Rapport visé ×{2}.", t(limited ? "Limite" : "Sortie visée"), output, ratio);
+  if (output % value === 0) return label;
+  const multiple = [2, 3, 4, 5]
+    .filter(n => output % n === 0 && output / n >= min)
+    .sort((a, b) => Math.abs(output / a - value) - Math.abs(output / b - value))[0];
+  const suggestion = multiple ? t("essaie {0} FPS réels (×{1})", output / multiple, multiple) : "";
+  const steam = limited ? t("désactive la limite Steam") : "";
+  const advice = [suggestion, steam].filter(Boolean).join(t(" ou "));
+  return advice ? t("{0} En cas de latence, {1}.", label, advice) : label;
+}
+
+export function partitionNeedsUpdate(profile: Pick<Profile, "settings" | "outputLimit" | "appliedReal" | "appliedMultiplier">) {
+  const { settings, outputLimit, appliedReal, appliedMultiplier } = profile;
+  const { max, value } = partitionRange(settings, outputLimit);
+  const multiplier = Math.min(5, Math.max(2, Math.ceil((max + 1) / value)));
+  return (appliedReal != null && appliedReal !== value) ||
+    (appliedMultiplier != null && appliedMultiplier !== multiplier);
 }
 export const factors = labelsFor(["1X", "2X", "3X", "4X"]);
 export const reserves = labelsFor(
@@ -143,7 +194,6 @@ export const timing = {
   preflight: 250,
   live: 300,
   dialog: 600,
-  focus: 180,
   steamConfirm: 300,
   retries: 5,
   orphanConfirm: 450,
@@ -195,7 +245,7 @@ export const pages = ["Framegen", "Upscaling", "Composants"] as const;
 export type Page = (typeof pages)[number];
 
 export function menuShortcuts(refMode?: string): [string, string][] {
-  const rows: [string, string][] = [["OptiScaler", "Inser"]];
+  const rows: [string, string][] = [["OptiScaler", t("Inser")]];
   if (refMode) rows.push(["REFramework", "F10"]);
   return rows;
 }

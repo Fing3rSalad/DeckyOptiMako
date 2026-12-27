@@ -1,3 +1,4 @@
+import { message, t } from "./i18n.ts";
 import { finishLaunch, readLaunchOptions } from "./launchOptions.ts";
 import type { confirmLaunch, disableProfile, integrations } from "./backend";
 
@@ -15,33 +16,33 @@ export async function disableBatch(
   let done = 0;
   for (const [index, item] of items.entries()) {
     if (running()) {
-      failures.push("Jeu lancé. Opération interrompue.");
+      failures.push(t("Jeu lancé. Opération interrompue."));
       break;
     }
-    progress("Désactivation " + (index + 1) + "/" + items.length + " · " + item.name);
+    progress(t("Désactivation ") + (index + 1) + "/" + items.length + " · " + item.name);
     try {
       if (!item.token) {
-        failures.push(item.name + " · Profil illisible ou modifié.");
+        failures.push(item.name + t(" · Profil illisible ou modifié."));
         continue;
       }
       const current = await readLaunchOptions(Number(item.id));
       if (current === null) {
-        failures.push(item.name + " · Options Steam indisponibles.");
+        failures.push(item.name + t(" · Options Steam indisponibles."));
         continue;
       }
       if (running()) {
-        failures.push("Jeu lancé. Opération interrompue.");
+        failures.push(t("Jeu lancé. Opération interrompue."));
         break;
       }
       const result = await disable(item.id, current, item.token);
       const problem =
         result.launch === undefined
-          ? result.error || "Retrait impossible."
-          : await finishLaunch(item.id, current, result.launch, confirm);
-      if (problem) failures.push(item.name + " · " + problem);
+          ? result.error || t("Retrait impossible.")
+          : await finishLaunch(item.id, current, result.launch, confirm, running);
+      if (problem) failures.push(item.name + " · " + message(problem));
       else done++;
     } catch {
-      failures.push(item.name + " · Connexion interrompue. Vérifie le profil.");
+      failures.push(item.name + t(" · Connexion interrompue. Vérifie le profil."));
     }
   }
   return { done, failures };

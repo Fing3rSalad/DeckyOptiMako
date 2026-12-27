@@ -62,7 +62,7 @@ def _read_json(path: Path):
         return None
 
 
-def read_binary_vdf(data: bytes) -> dict:
+def read_binary_vdf(data: bytes, *, strict=False) -> dict:
     """Steam's binary KeyValues (shortcuts.vdf): 0x00 nested map, 0x01 string, 0x02 int32, 0x07 uint64, 0x08 end."""
     pos = 0
 
@@ -84,6 +84,8 @@ def read_binary_vdf(data: bytes) -> dict:
             if t == 0x08:
                 return out
             key = cstr()
+            if strict and key in out:
+                raise ValueError("Clé VDF dupliquée.")
             if t == 0x00:
                 out[key] = node(depth+1)
             elif t == 0x01:
@@ -96,9 +98,14 @@ def read_binary_vdf(data: bytes) -> dict:
                 pos += 8
             else:
                 raise ValueError(f"unknown KeyValues type {t}")
+        if strict:
+            raise ValueError("Objet VDF incomplet.")
         return out
 
-    return node()
+    result=node()
+    if strict and pos!=len(data):
+        raise ValueError("Données VDF inattendues.")
+    return result
 
 
 def _unquote(value: str) -> str:
@@ -122,7 +129,7 @@ def all_shortcuts(home: Path, *, strict=False) -> list[dict]:
                     continue
                 seen_files.add(key)
                 raw = _read_capped(f, MAX_VDF)
-                data = read_binary_vdf(raw) if raw else {}
+                data = read_binary_vdf(raw,strict=strict) if raw else {}
                 if strict and (not raw or not raw.endswith(b"\x08\x08") or not isinstance(data.get("shortcuts"),dict)):
                     raise ValueError("Liste de raccourcis incomplète.")
             except (OSError, ValueError, struct.error, IndexError) as exc:
@@ -133,12 +140,18 @@ def all_shortcuts(home: Path, *, strict=False) -> list[dict]:
                 continue
             for s in data["shortcuts"].values():
                 if not isinstance(s, dict):
+                    if strict:
+                        raise ValueError("Raccourci Steam illisible. Profil conservé.")
                     continue
                 low = {k.lower(): v for k, v in s.items()}
                 try:
                     appid = int(low.get("appid") or 0) & 0xFFFFFFFF
                 except (TypeError,ValueError):
+                    if strict:
+                        raise ValueError("Identifiant Steam illisible. Profil conservé.")
                     continue
+                if strict and not appid:
+                    raise ValueError("Identifiant Steam absent. Profil conservé.")
                 if not appid or appid in seen_ids:
                     continue
                 seen_ids.add(appid)

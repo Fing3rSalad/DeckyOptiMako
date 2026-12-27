@@ -61,6 +61,28 @@ class DailyTests(unittest.IsolatedAsyncioTestCase):
             await second.task
             self.assertEqual(fetch.call_count,4)
 
+    async def test_failed_check_keeps_dated_success_without_stale_alert(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(daily.releases,"latest") as api:
+            path=Path(tmp)/"daily.json"
+            d=daily.Daily(path)
+            api.return_value=dict(version="r1500")
+            d.ensure(include_ref=True)
+            await d.task
+            previous=d.success["ref"]
+            self.assertEqual(previous,dict(version="r1500",date=datetime.now().date().isoformat()))
+            api.side_effect=OSError("offline")
+            with self.assertLogs("multifg.daily",level="ERROR"):
+                self.assertTrue(d.manual("ref"))
+                await d.task
+            restored=daily.Daily(path)
+            restored.ensure()
+            self.assertIsNone(restored.task)
+            info=restored.status({"ref":"r1480"})
+            self.assertEqual(info["lastSuccess"]["ref"],previous)
+            self.assertEqual(info["actions"]["ref"],"unknown")
+            self.assertNotIn("ref",info["latest"])
+            self.assertEqual(info["alerts"],{})
+
     async def test_offline_not_retried_on_reopen(self):
         def partial(k):
             if k=="mako":

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanExternalLaunch, readLaunchOptions, writeLaunchOptions } from "../src/launchOptions.ts";
+import { cleanExternalLaunch, recoverExternalLaunch, finishProfile, readLaunchOptions, writeLaunchOptions } from "../src/launchOptions.ts";
 
 test("Steam and shortcut options are kept separate, even with synchronous callbacks", async () => {
   let closed = 0;
@@ -33,6 +33,23 @@ test("Steam and shortcut options are kept separate, even with synchronous callba
     ["steam", 292030, "--launcher-skip"],
     ["shortcut", 3999999999, 'env X=1 %command% "a b"'],
   ]);
+});
+
+test("A game starting before the Steam write leaves a shortcut pending", async () => {
+  const calls = [];
+  let running = false;
+  globalThis.SteamClient = { Apps: {
+    RegisterForAppDetails(id, cb) {
+      running = true;
+      cb({ strShortcutLaunchOptions: "before" });
+    },
+    SetShortcutLaunchOptions() { calls.push("write"); },
+  }};
+  const result = await finishProfile("3885287337", "before", "after",
+    async () => { calls.push("confirm"); return true; },
+    async () => { calls.push("refresh"); return {}; }, () => running);
+  assert.match(result.problem, /Jeu lancé/);
+  assert.deepEqual(calls, []);
 });
 
 test("An unavailable Steam callback cannot clear a launch line", async () => {
@@ -93,6 +110,23 @@ test("A late Steam response cannot overwrite a timeout result", async (t) => {
   assert.equal(closed, 1);
 });
 
+test("A diagnostic failure cannot prevent or repeat a confirmed Steam write", async () => {
+  let line = "old";
+  const calls = [];
+  globalThis.SteamClient = { Apps: {
+    RegisterForAppDetails(id, cb) { cb({ strLaunchOptions: line }); },
+    SetAppLaunchOptions(id, value) { calls.push("write"); line = value; },
+  } };
+  const result = await finishProfile("45", "old", "new", async () => {
+    calls.push("confirm"); return true;
+  }, async () => { calls.push("refresh"); throw Error("offline"); });
+  assert.deepEqual(calls, ["write","confirm","refresh"]);
+  assert.match(result.problem, /options Steam confirmées/);
+  const lost = await finishProfile("45", "new", "new", async () => { throw Error("offline"); }, async () => ({}));
+  assert.equal(lost.saved.unconfirmed, true);
+  assert.match(lost.problem, /Confirmation Steam interrompue/);
+});
+
 test("External cleanup rechecks Steam, rolls back a refusal and respects concurrent edits", async () => {
   let line = "managed";
   const writes = [];
@@ -107,15 +141,19 @@ test("External cleanup rechecks Steam, rolls back a refusal and respects concurr
       },
     },
   };
-  const clean = (commit) => cleanExternalLaunch("45", "managed", "", commit);
-  assert.equal(await clean(async () => "stale"), "stale");
+  const clean = (commit) => cleanExternalLaunch("45", "managed", "", "op", async (_, __, step) => {
+    if (step === "commit") return { error: await commit() };
+    if (step === "resolve") return { phase: "cancelled", current: "managed", launch: "" };
+    return {};
+  }, () => false);
+  assert.match(await clean(async () => "stale"), /stale/);
   assert.deepEqual(writes, ["", "managed"]);
-  assert.equal(
+  assert.match(
     await clean(async () => {
       line = "user edit";
       return "busy";
     }),
-    "busy"
+    /Modification manuelle/
   );
   assert.equal(line, "user edit");
   assert.ok(
@@ -124,4 +162,42 @@ test("External cleanup rechecks Steam, rolls back a refusal and respects concurr
     })
   );
   assert.deepEqual(writes, ["", "managed", ""]);
+  line = "";
+  assert.match(await clean(async () => { throw Error("must not commit"); }), /annulé/);
+  assert.equal(line, "");
+});
+
+test("A partial restore reports the backup after a lost reply and leaves Steam untouched", async () => {
+  let writes = 0;
+  globalThis.SteamClient = { Apps: {
+    RegisterForAppDetails(id, cb) { cb({ strLaunchOptions: "" }); },
+    SetAppLaunchOptions() { writes++; },
+  } };
+  const detail = "external-backups/45-test/files/OptiScaler.ini";
+  const message = await recoverExternalLaunch("45", "op", async () => ({ phase: "conflict", detail }), () => false);
+  assert.ok(message.includes(detail));
+  assert.equal(writes, 0);
+});
+
+test("A dropped cleanup request restores Steam, a lost success reply leaves it cleaned", async () => {
+  for (const phase of ["cancelled", "done", "conflict", "offline"]) {
+    let line = "external", ack = false;
+    globalThis.SteamClient = { Apps: {
+      RegisterForAppDetails(id, cb) { cb({ strLaunchOptions: line }); },
+      SetAppLaunchOptions(id, value) { line = value; },
+    } };
+    const request = async (id, operation, step) => {
+      if (step === "commit" || phase === "offline") throw Error("offline");
+      if (step === "ack") ack = true;
+      return { phase, current: "external", launch: "" };
+    };
+    const msg = await cleanExternalLaunch("45", "external", "", "op", request, () => false);
+    assert.equal(line, phase === "cancelled" ? "external" : "");
+    assert.equal(ack, phase !== "offline");
+    assert.equal(!msg, phase === "done");
+    if (phase === "offline") {
+      await recoverExternalLaunch("45", "op", async () => ({phase:"cancelled",current:"external",launch:""}), () => false);
+      assert.equal(line, "external");
+    }
+  }
 });

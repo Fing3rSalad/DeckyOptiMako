@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import secrets
 import subprocess
 import time
 from pathlib import Path, PureWindowsPath
@@ -79,10 +80,14 @@ def valid_relative_name(name):
     return bool(path.parts) and not path.anchor and ".." not in path.parts
 
 
-def state(app):
+def profile_path(app):
     if not isinstance(app,str) or not re.fullmatch(r"[0-9]{1,10}",app):
         raise ValueError("Jeu invalide.")
-    file = SETTINGS/f"game-{app}.json"
+    return SETTINGS/f"game-{app}.json"
+
+
+def state(app):
+    file = profile_path(app)
     if file.is_symlink() or (file.exists() and not games.cleanup.regular(SETTINGS,file.name)):
         raise ValueError("Fichier de profil inattendu. Vérifie les réglages OptiMako.")
     if not file.exists():
@@ -110,7 +115,16 @@ def state(app):
         raise ValueError("Profil illisible. Le fichier existant est conservé.") from exc
 
 
-def save_profile(file, data, app, *, config=None, legacy=False):
+def profile_snapshot(app):
+    file = profile_path(app)
+    before = games._identity(file)
+    file,data = state(app)
+    if games._identity(file)!=before:
+        raise ValueError("Le profil a changé. Rouvre le panneau.")
+    return file,data,before
+
+
+def save_profile(file, data, app, *, expected, config=None, legacy=False, output_limit=None, reload=False):
     """Write MAKO first, then the Decky manifest. Undo only our own changes."""
     conf = HOME/".config/mako-render/conf.toml"
     backup = conf.with_suffix(".toml.optimako.bak")
@@ -119,14 +133,14 @@ def save_profile(file, data, app, *, config=None, legacy=False):
         paths.append(config)
     with games.rollback_files(*paths) as mark:
         if data["mako"]:
-            games.profile(HOME,app,data["factor"],data["mode"],data["settings"],legacy=legacy)
+            games.profile(HOME,app,data["factor"],data["mode"],data["settings"],legacy=legacy,output_limit=output_limit,reload=reload)
             mark(conf)
             if backup.exists():
                 mark(backup)
         if config:
             games.launcher_config(HOME,app,data["hdr"],data.get("zink",False))
             mark(config)
-        games.atomic_write(file,json.dumps(data).encode())
+        games.atomic_write(file,json.dumps(data).encode(),expected=expected)
 
 
 def has_integration(data):
@@ -181,14 +195,13 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     settings = games.tuning(settings)
     games.validate_mako(factor,mode)
     games.override(hook)
-    file, old = state(app)
+    file, old, prior_profile = profile_snapshot(app)
     prior_channel = releases.profile_channel(old)
     if reset:
         channel = "stable"
     elif channel is None or not opti:
         channel = prior_channel
     kind = releases.cache_key(channel)
-    prior_profile = games._identity(file)
     if expected_identity is not None and prior_profile!=expected_identity:
         raise ValueError("Profil modifié. Réessaie.")
     game = records(app).get(app)
@@ -216,8 +229,12 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     binary = runner() if mako else None
     if mako and not binary:
         raise ValueError("Installe MAKO.")
-    if opti and not old.get("opti") and external.scan(game,current)[0]:
-        raise ValueError("OptiScaler externe détecté. Retire cette installation avant de continuer.")
+    if opti and not old.get("opti"):
+        found,location,_,_=external.scan(game,current)
+        if found:
+            if location:
+                games.cleanup.check_pending(location)
+            raise ValueError("OptiScaler externe détecté. Retire cette installation avant de continuer.")
     if opti and not versions()[kind]:
         raise ValueError("Installe OptiScaler.")
     base = games.original_options(app,current,old,HOME)
@@ -256,7 +273,9 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             raise ValueError("Installation Steam modifiée. Rouvre le profil.")
         if games._identity(file)!=prior_profile:
             raise ValueError("Le profil a changé. Rouvre le panneau.")
-        save_profile(file,data,app,config=config)
+        if games.live_session(HOME,app):
+            raise ValueError("Session MAKO active. Ferme le jeu avant de modifier le profil.")
+        save_profile(file,data,app,expected=prior_profile,config=config)
 
     if opti or (old.get("opti") and (not removing or game["install_found"])):
         with diagnostics.preserve_replaced(game,CACHE,app,old.get("opti"),confirmed if opti else None):
@@ -266,13 +285,24 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     return {"launch":launch}
 
 
-def external_action(app,current,kind,token):
+def external_journal(app):
+    if not isinstance(app,str) or not re.fullmatch(r"[0-9]{1,10}",app):
+        raise ValueError("Jeu invalide.")
+    path = SETTINGS/f"external-{app}.json"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("Journal de nettoyage inattendu.")
+    return path
+
+
+def external_action(app,current,kind,token,*,prepare=False,record=None):
     file,data=state(app)
     identity=games._identity(file)
     game=records(app).get(app)
     if not isinstance(current,str) or not game or games.live_session(HOME,app):
         raise ValueError("Jeu absent ou encore actif.")
     plan=external.plan(game,current,data,kind)
+    if plan["folder"]:
+        games.cleanup.check_pending(Path(plan["folder"]))
     if not token:
         return dict(token=plan["token"],launch=plan["launch"],files=list(plan["files"]))
     if plan["token"]!=token:
@@ -288,8 +318,70 @@ def external_action(app,current,kind,token):
             if updated!=data:
                 games.atomic_write(file,json.dumps(updated).encode())
     verify()
-    external.preserve(CACHE,app,plan["folder"],plan["files"],current,commit)
+    if prepare:
+        path = external_journal(app)
+        if path.exists():
+            raise ValueError("Nettoyage en attente. Rouvre le panneau.")
+        operation = secrets.token_hex(16)
+        entry = dict(operation=operation,kind=kind,current=current,launch=plan["launch"],
+                     token=token,files=plan["files"],folder=str(plan["folder"] or ""),phase="prepared")
+        games.atomic_write(path,json.dumps(entry).encode())
+        return dict(operation=operation,launch=plan["launch"])
+    external.preserve(CACHE,app,plan["folder"],plan["files"],current,commit,record)
     return dict(launch=plan["launch"])
+
+
+def external_step(app,operation,step):
+    # Called under LOCK. Recovery fences any delayed commit before touching Steam.
+    path = external_journal(app)
+    if not path.exists():
+        raise ValueError("Aucun nettoyage en attente pour ce jeu.")
+    entry = json.loads(path.read_text(encoding="utf-8"))
+    if not operation or entry["operation"] != operation:
+        raise ValueError("Opération de nettoyage différente. Rouvre le panneau.")
+    def mark(phase):
+        entry["phase"] = phase
+        games.atomic_write(path,json.dumps(entry).encode())
+    if step == "discard" and entry["phase"] == "prepared":
+        path.unlink()
+        return {}
+    if step == "commit" and entry["phase"] == "prepared":
+        mark("started")
+        def record(name):
+            entry["backup"]=name
+            mark("started")
+        try:
+            external_action(app,entry["current"],entry["kind"],entry["token"],record=record)
+        except ValueError as exc:
+            entry["detail"]=str(exc)
+            mark("started")
+            raise
+        mark("done")
+        return dict(launch=entry["launch"])
+    if step == "resolve":
+        if entry["phase"] != "done":
+            # A crash during removal may leave a partial backup. Never reactivate
+            # the launcher unless the original profile and all files still match.
+            mark("cancelled")
+            try:
+                preview = external_action(app,entry["current"],entry["kind"],"")
+                unchanged = preview["token"] == entry["token"] and preview["launch"] == entry["launch"]
+            except ValueError:
+                unchanged = False
+            if not unchanged:
+                mark("conflict")
+                detail=entry.get("detail","")
+                if entry.get("backup") and not detail:
+                    detail="Sauvegarde dans external-backups/"+entry["backup"]+"/."
+                return dict(phase="conflict",detail=detail)
+        return dict(phase=entry["phase"],current=entry["current"],launch=entry["launch"])
+    if step == "ack" and entry["phase"] in ("done","cancelled","conflict"):
+        if entry["phase"] == "conflict":
+            path.replace(path.with_name(f"external-{app}-conflict-{secrets.token_hex(8)}.json"))
+        else:
+            path.unlink()
+        return {}
+    raise ValueError("Nettoyage déjà traité ou annulé.")
 
 
 async def perform(kind):
@@ -299,15 +391,15 @@ async def perform(kind):
             current = versions()[kind]
             asset = await asyncio.to_thread(releases.latest,kind)
             if daily.action(current,asset["version"],False) not in ("install","update"):
-                DAILY.latest[kind] = asset["version"]
-                DAILY.save()
+                DAILY.record(kind,asset["version"])
                 JOB.update(message="Aucune mise à jour nécessaire.",until=time.monotonic()+4)
                 return
+            if kind=="mako":
+                await asyncio.to_thread(games.require_idle_mako,HOME)
             await asyncio.to_thread(maintenance.install,kind,asset,HOME,CACHE,current,releases.install)
-            if versions()[kind] != asset["version"]:
+            if (await asyncio.to_thread(versions))[kind] != asset["version"]:
                 raise ValueError("Installation à vérifier.")
-            DAILY.latest[kind] = asset["version"]
-            DAILY.save()
+            DAILY.record(kind,asset["version"])
             JOB.update(message="Installation terminée.",until=time.monotonic()+4)
         except Exception as exc:
             decky.logger.exception(kind)
@@ -353,15 +445,19 @@ class Plugin:
         remaining=JOB.get("until",0)-time.monotonic()
         msg=JOB["message"] if not JOB.get("until") or remaining>0 else ""
         return dict(busy=JOB["busy"],message=msg,expires=max(0,int(remaining*1000)),
+                    repairRef="" if installed["ref"] else ref.damaged_version(CACHE/"reframework"),
+                    recoverMako=not JOB["busy"] and maintenance.mako_journal(CACHE) is not None,
                     previous={k:maintenance.previous(CACHE,k) for k in (*releases.OPTI_KINDS,"mako")},
                     installed=installed, **DAILY.status(installed))
 
-    async def previous_version(self,kind:str,version:str):
+    async def previous_version(self,kind:str,version:str,recover:bool=False):
         if LOCK.locked() or JOB["busy"] or DAILY.running() or kind not in (*releases.OPTI_KINDS,"mako"):
             return "Action indisponible."
         async with LOCK:
             try:
-                await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version)
+                if kind=="mako":
+                    await asyncio.to_thread(games.require_idle_mako,HOME)
+                await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version,recover is True)
                 if versions()[kind]!=version:
                     return "Vérifie la version restaurée."
                 JOB.update(message="",until=0)
@@ -428,12 +524,16 @@ class Plugin:
         except (ValueError,OSError) as exc:
             return str(exc)
 
-    async def external_cleanup(self,app:str,current:str,kind:str,token:str):
+    async def external_cleanup(self,app:str,current:str,kind:str,token:str,step:str="preview",operation:str=""):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Modification en cours."}
         async with LOCK:
             try:
-                return await asyncio.to_thread(external_action,app,current,kind,token)
+                if step == "preview" and not token:
+                    return await asyncio.to_thread(external_action,app,current,kind,"")
+                if step == "prepare" and token:
+                    return await asyncio.to_thread(external_action,app,current,kind,token,prepare=True)
+                return await asyncio.to_thread(external_step,app,operation,step)
             except ValueError as exc:
                 return {"error":str(exc)}
             except Exception:
@@ -443,16 +543,26 @@ class Plugin:
     async def game(self, app:str,running:bool=False,current=None):
         try:
             data = state(app)[1]
+            journal = external_journal(app)
+            operation = None
+            if not running and journal.exists():
+                entry = json.loads(journal.read_text(encoding="utf-8"))
+                operation = entry.get("operation") if isinstance(entry,dict) else None
+                if not isinstance(operation,str) or not re.fullmatch(r"[a-f0-9]{32}",operation):
+                    raise ValueError("Journal de nettoyage illisible. Vérifie les options Steam.")
         except (ValueError,OSError) as exc:
             return {"error":str(exc) if isinstance(exc,ValueError) else "Lecture du profil impossible."}
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
+        if operation:
+            check["cleanupOperation"] = operation
         settings=games.tuning(data.get("settings"))
         hz = check.pop("displayHz",None)
-        if type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]:
+        if not (type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]):
+            hz = await asyncio.to_thread(maintenance.refresh_rate) if data.get("mako") or not running else None
+        check["refreshEstimated"] = hz is None
+        if hz is not None:
             settings["refresh"]=round(hz)
-        elif data.get("mako") or not running:
-            settings["refresh"]=await asyncio.to_thread(maintenance.refresh_rate)
         if not data and not running:
             settings["target"]=settings["refresh"]
         if not running and data.get("opti") and check["note"] and not check["repair"]:
@@ -497,13 +607,47 @@ class Plugin:
         self.job = asyncio.create_task(perform(kind))
         return True
 
-    async def live_mako(self, app:str, factor:int, mode:str, settings=None, require_session:bool=True):
+    async def sync_partition(self, app:str, limit:int):
+        """Only update the effective renderer profile. Never persist a Steam cap as a preference."""
+        if type(limit) is not int or not (limit == 0 or 2 <= limit <= games.FPS["targetMax"]):
+            return "skip"
         if LOCK.locked() or JOB["busy"]:
-            return {"error":"Patiente pendant la modification."}
+            return "retry"
         async with LOCK:
             try:
-                file, data = state(app)
-                session = games.live_session(HOME,app)
+                _, data = state(app)
+                if not data.get("mako") or not data.get("factor") or "pending_from" in data:
+                    return "skip"
+                opts = games.tuning(data.get("settings"))
+                if not opts["realFps"]:
+                    return "skip"
+                session = await asyncio.to_thread(games.live_session,HOME,app)
+                applied = session.get("applied",{})
+                if not applied.get("frame_generation_enabled") or session.get("error") or any((session.get("pending") or {}).values()):
+                    return "retry"
+                hz = session.get("display_refresh_hz")
+                if type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]:
+                    opts["refresh"] = round(hz)
+                effective = games.partition_settings(opts,limit)
+                if (applied.get("partitioned_real_fps") == effective["realFps"] and
+                        applied.get("multiplier") == games.multiplier(data["factor"],effective)):
+                    return "ok"
+                legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
+                await asyncio.to_thread(games.profile,HOME,app,data["factor"],data.get("mode",DEFAULT_MODE),
+                                        opts,legacy=legacy,output_limit=limit,reload=True)
+                return "written"
+            except Exception:
+                decky.logger.exception("Synchronisation de la limite Steam")
+                return "failed"
+
+    async def live_mako(self, app:str, factor:int, mode:str, settings=None, require_session:bool=True, steam_limit=None):
+        if LOCK.locked() or JOB["busy"]:
+            return {"error":"Patiente pendant la modification.","retry":True}
+        async with LOCK:
+            try:
+                file, data, prior_profile = profile_snapshot(app)
+                hint = {}
+                session = await asyncio.to_thread(games.live_session,HOME,app,hint=hint)
                 if "pending_from" in data:
                     return {"error":"Confirme les options Steam avant de modifier MAKO."}
                 if not data.get("mako"):
@@ -513,31 +657,62 @@ class Plugin:
                 legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
                 previous = data.get("settings")
                 settings = games.tuning(settings if settings is not None else previous)
+                hz = session.get("display_refresh_hz")
+                limit = session.get("partitioned_output_limit_fps")
+                if session and type(steam_limit) is int and (steam_limit == 0 or 2 <= steam_limit <= games.FPS["targetMax"]):
+                    limit = steam_limit
+                display = {}
+                if settings["realFps"]:
+                    if type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]:
+                        settings["refresh"] = round(hz)
+                        display.update(refresh=round(hz))
+                    display.update(outputLimit=limit)
                 data.update(factor=factor,mode=mode,settings=settings)
-                await asyncio.to_thread(save_profile,file,data,app,legacy=legacy)
+                await asyncio.to_thread(save_profile,file,data,app,expected=prior_profile,legacy=legacy,output_limit=limit,reload=bool(session))
                 if not session:
                     return {}
-                for _ in range(12):
-                    await asyncio.sleep(0.12)
-                    current = games.live_session(HOME,app)
-                    if current.get("state_revision") != session.get("state_revision") and not (
-                            current.get("pending") or {}).get("frame_generation_private"):
-                        break
-                pending = current.get("pending") or {}
-                if pending.get("process_restart"):
-                    return {"message":"Réglage enregistré. Relance le jeu pour l’activer."}
-                applied = current.get("applied",{})
-                if (not current or current.get("error") or pending.get("swapchain_recreation")
-                        or pending.get("frame_generation_private") or pending.get("frame_generation_policy")
-                        or (factor and current.get("frame_generation_active") is False)
-                        or applied.get("mako_fg_mode",mode)!=mode
-                        or applied.get("frame_generation_enabled") != bool(factor)
-                        or (factor and not games.matches(applied,factor,settings))):
-                    return {"message":"Réglage enregistré. Application en jeu non confirmée."}
-                return {}
+                saved = games._identity(file)
             except Exception as exc:
                 decky.logger.exception("Réglage MAKO en jeu")
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Échec du réglage MAKO."}
+
+        # A saved profile stays saved even if the renderer disappears during confirmation.
+        unconfirmed = dict(display,message="Réglage enregistré. Application en jeu non confirmée.")
+        try:
+            for _ in range(12):
+                await asyncio.sleep(0.12)
+                current = await asyncio.to_thread(games.live_session,HOME,app,hint=hint)
+                if not current or any(current.get(k)!=session.get(k) for k in ("pid","process_start_ticks","context")):
+                    return unconfirmed
+                pending = current.get("pending") or {}
+                if pending.get("process_restart"):
+                    return dict(display,message="Réglage enregistré. Relance le jeu pour l’activer.")
+                revision = current.get("state_revision")
+                if revision is not None and revision != session.get("state_revision") and not pending.get("frame_generation_private"):
+                    break
+            else:
+                return dict(display,message="Réglage enregistré. Aucune nouvelle confirmation de MAKO.")
+            if saved != games._identity(file):
+                return unconfirmed
+            applied = current.get("applied",{})
+            if settings["realFps"]:
+                display.update(appliedReal=applied.get("partitioned_real_fps"), appliedMultiplier=applied.get("multiplier"))
+            if (current.get("error") or pending.get("swapchain_recreation") or pending.get("frame_generation_policy")
+                    or (factor and current.get("frame_generation_active") is False)
+                    or applied.get("mako_fg_mode",mode)!=mode
+                    or applied.get("frame_generation_enabled") != bool(factor)
+                    or (factor and not games.matches(applied,factor,games.partition_settings(settings,limit)))):
+                return dict(display,message=unconfirmed["message"])
+            old = games.tuning(previous)
+            for key,field in (("camera","fg_camera_input"),("movement","fg_movement_input"),("boost","fg_motion_boost")):
+                # Renderer 5.8 omits these fields. A fresh reload is enough unless
+                # the renderer explicitly reports a conflicting value.
+                if settings[key] != old[key] and field in applied and applied[field] != settings[key]:
+                    return unconfirmed
+            return display
+        except Exception:
+            decky.logger.exception("Confirmation MAKO")
+            return unconfirmed
 
     async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False):
         if LOCK.locked() or JOB["busy"]:
@@ -561,17 +736,15 @@ class Plugin:
             decky.logger.exception("Séparation des caches OptiScaler")
         try:
             await asyncio.to_thread(ref.bootstrap,CACHE/"reframework")
+            # Prime the digest cache off the Decky event loop.
+            await asyncio.to_thread(ref.installed,CACHE/"reframework")
         except (OSError,ValueError):
             decky.logger.exception("Initialisation du catalogue REFramework")
         try:
             await asyncio.to_thread(op.bootstrap,CACHE)
         except (OSError,ValueError):
             decky.logger.exception("Initialisation du catalogue OptiPatcher")
-        try:
-            for kind in releases.OPTI_KINDS:
-                await asyncio.to_thread(releases.enable_dx11, CACHE/kind)
-        except OSError:
-            decky.logger.exception("Mise à jour du modèle DirectX 11")
+        # Templates are immutable. DX11 defaults are applied to the staged game copy.
         decky.logger.info("OptiMako prêt")
 
     async def _unload(self):

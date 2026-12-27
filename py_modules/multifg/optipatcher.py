@@ -165,8 +165,32 @@ def exchange_bundle(folder,dest):
         raise ValueError("Échange du cache impossible. Version précédente conservée.")
 
 
-def enabled(ini):
-    return bool(re.search(rb"(?mi)^LoadAsiPlugins[ \t]*=[ \t]*true[ \t]*\r?$",ini.read_bytes()))
+def auto_enabled(text):
+    # OptiScaler documents this default immediately above the key. It differs
+    # between 0.9.5 and v10, and Save Settings can serialize true as auto.
+    return bool(re.search(
+        rb"(?mi)^[ \t]*;[^\r\n]*Default[ \t]+\(auto\)[ \t]+is[ \t]+true[ \t]*\r?\n"
+        rb"[ \t]*LoadAsiPlugins[ \t]*=", text))
+
+
+def enabled(ini, patch, bundle):
+    text = ini.read_bytes()
+    values = re.findall(rb"(?mi)^[ \t]*LoadAsiPlugins[ \t]*=([^\r\n]*)", text)
+    if len(values)!=1:
+        return False
+    value = values[0].strip().lower()
+    if value!=b"auto":
+        return value==b"true"
+    if "asiAuto" in patch:
+        return patch["asiAuto"] is True
+    # Legacy profiles have no recorded default. Never use a newer build's
+    # template to interpret the version still deployed in the game.
+    from . import releases
+    template = bundle/"OptiScaler.ini"
+    if (patch.get("version") and releases.cached_version(bundle)==patch["version"]
+            and template.is_file() and not template.is_symlink()):
+        return auto_enabled(template.read_bytes())
+    return auto_enabled(text)
 
 
 def stage(cache, staged, game, exe):

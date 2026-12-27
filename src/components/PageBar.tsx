@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { Focusable } from "@decky/ui";
 import type { RefObject } from "react";
 import { LuBoxes, LuLayers, LuMaximize } from "react-icons/lu";
@@ -25,7 +26,7 @@ export function PageBar({
         role={direction ? "button" : "status"}
         tabIndex={0}
         aria-current={direction ? undefined : "page"}
-        aria-label={name + (badge ? " · Mise à jour disponible" : "")}
+        aria-label={t(name) + (badge ? t(" · Mise à jour disponible") : "")}
         onGamepadFocus={onFocusBar}
         onClick={direction ? () => navigate(direction) : undefined}
         onActivate={direction ? () => navigate(direction) : undefined}
@@ -39,7 +40,7 @@ export function PageBar({
         }}
       >
         <Icon size={17} aria-hidden />
-        {!direction && <span aria-live="polite">{name}</span>}
+        {!direction && <span aria-live="polite">{t(name)}</span>}
         {badge && <span aria-hidden style={{
           position: "absolute", right: 2, top: 1, background: "var(--SystemAccentColor, #63ceff)",
           width: 7, height: 7, borderRadius: "50%",
@@ -66,7 +67,7 @@ export function PageBar({
             contain: "inline-size",
           }}
         >
-          <span style={{ flexShrink: 0 }}>Profil actif :</span>
+          <span style={{ flexShrink: 0 }}>{t("Profil actif :")}</span>
           <strong style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{profileName}</strong>
         </div>
       )}

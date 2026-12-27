@@ -1,73 +1,97 @@
 # OptiMako
 
-OptiMako ajoute le panneau **Framegen et Upscaling** à [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader). Il gère par jeu la mise à l’échelle avec OptiScaler et la génération d’images avec MAKO. L’interface est en français.
+**Set up frame generation and upscaling once per game, then press Play in Steam.**
 
-**Version expérimentale.** Les essais en jeu ont été réalisés sur une Legion Go 2 sous Bazzite avec un Radeon 890M. La compatibilité dépend du jeu, du pilote et du matériel. Le profil OptiScaler impose **FSR 4.1.2 INT8 Lite**, y compris sur les autres GPU.
+OptiMako is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for Linux. It downloads [MAKO](https://github.com/eugeniosegala/MAKO) and [OptiScaler](https://github.com/optiscaler/OptiScaler), sets up the files each game needs and writes its Steam launch options. You can use either tool on its own or run both from the same profile.
 
-> **Avant de commencer**
->
-> Réserve ces modifications aux jeux solo compatibles. Évite les jeux protégés par un anti-triche. OptiMako ne détecte pas tous les systèmes de protection. Il modifie les options de lancement Steam et peut ajouter des DLL au dossier du jeu. Retire les intégrations de tes anciens plugins avant de les désinstaller et sauvegarde tes réglages personnels.
+[Download the latest release](https://github.com/Fing3rSalad/DeckyOptiMako/releases/latest) · [First setup](#first-setup) · [Everyday use](#everyday-use) · [Removal](#removal)
 
-## Que puis-je activer ?
+<p align="center">
+  <img src="docs/images/framegen.png" width="42%" alt="Monster Hunter Rise profile with MAKO set to Fixed, 2X and Balanced">
+  <img src="docs/images/upscaling.png" width="42%" alt="The same profile with OptiScaler, its Nightly option and game-specific REFramework instructions">
+</p>
 
-| Jeu | OptiScaler | MAKO |
-| --- | --- | --- |
-| Windows sous Proton, DirectX 12 | Oui si le jeu fournit une entrée compatible | Selon le rendu Vulkan |
-| Windows sous Proton, DirectX 11 | Expérimental | Selon le rendu Vulkan |
-| Linux natif ou AppImage | Masqué si identifié comme natif | Selon le rendu Vulkan |
-| Raccourci hors Steam | Si le plugin trouve une cible Windows | Selon le lanceur et le rendu |
+> [!WARNING]
+> Use OptiMako with compatible single-player games. **Avoid games with anti-cheat.** OptiMako can add DLLs to the game folder and cannot detect every protection system. Back up custom settings and remove previous integrations with their original manager before switching.
 
-OptiScaler utilise une entrée de mise à l’échelle temporelle du jeu, par exemple DLSS, FSR 2/3 ou XeSS. Sa présence dans le panneau ne garantit pas qu’une entrée fonctionne. Consulte la [liste de compatibilité d’OptiScaler](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) pour les particularités de chaque titre.
+## Why MAKO and OptiScaler?
 
-Si un autre gestionnaire a déjà activé OptiScaler ou MAKO, consulte le [nettoyage des installations externes](GUIDE.md#installation-externe) avant de changer de plugin.
+**OptiScaler** lets a compatible game render at a lower resolution and reconstruct the image using **FSR 4.1.2 INT8 Lite**. **MAKO** generates intermediate frames to make motion look smoother. For instance, if a game renders a steady 45 FPS, MAKO at 2X targets 90 displayed FPS. The game still processes input at its underlying rate.
 
-## Installer et configurer
+OptiMako focuses on one tool for each job so it can automate the whole setup, from choosing game-specific files to restoring the original launch options. Supporting **Lossless Scaling** or **HelixSR** would mean maintaining additional installation, configuration and removal paths. The choice is about keeping that workflow predictable. If you already like a game's built-in upscaler, you can keep it and enable MAKO alone.
 
-1. Prépare Decky Loader sous Linux et vérifie que `curl`, `7z` et Bash sont disponibles. Prévois une connexion Internet pour les téléchargements et un accès en écriture au jeu. Lance le jeu une première fois sans mod, puis ferme-le.
-2. Télécharge le fichier **OptiMako-X.Y.Z.zip** joint à la [version souhaitée](https://github.com/Fing3rSalad/DeckyOptiMako/releases). Dans les réglages développeur de Decky, installe ce ZIP directement. Les archives de code source générées par GitHub ne contiennent pas l’interface compilée.
-3. Ouvre **OptiMako**. Utilise **R1** et **L1** ou touche les icônes latérales pour passer de **Framegen** (MAKO) à **Upscaling** (OptiScaler) et à **Composants**. Les modifications du profil restent en attente quand tu changes de panneau. Ouvre **Composants**. Installe OptiScaler, MAKO ou les deux. Le [canal OptiScaler](GUIDE.md#régler-optiscaler) se choisit par jeu dans **Upscaling → Configuration**. Stable est le choix par défaut. Nightly est expérimental et dispose de son propre cache. MAKO utilise son programme d’installation officiel dans `~/.local` et peut donc partager son moteur avec d’autres outils.
-4. Jeu fermé, ouvre sa fiche Steam ou utilise **Choisir un jeu** depuis l’accueil. Vérifie le nom sous **Profil actif**. Active les composants souhaités, puis sélectionne **Appliquer au jeu** au-dessus de **Mako FrameGen**. Attends la confirmation de Steam.
-5. Pour OptiScaler, active une entrée compatible dans les paramètres du jeu. Appuie sur **Inser** pour vérifier la version FSR et le modèle actif. Avec OptiScaler 0.9.5, cherche **FSR 4.1.2** et **Active: INT8 Lite**. Pour MAKO, commence par **2X** en mode **Équilibré**.
+### Will my game work?
 
-Lorsque le jeu est reconnu, OptiMako installe automatiquement **REFramework** ou **OptiPatcher** avec OptiScaler. Ces composants peuvent être chargés même si le jeu n’en a pas strictement besoin. MAKO seul ne les installe pas. [Consulter les exceptions, les réglages et les procédures de dépannage](GUIDE.md).
+| Game | What to try |
+| --- | --- |
+| Windows game under Proton | OptiScaler needs a compatible temporal input such as DLSS, FSR 2/3 or XeSS. DirectX 12 is the main path. DirectX 11 support is experimental. MAKO needs a compatible Vulkan rendering path. |
+| Native Linux game or AppImage | Try MAKO with Vulkan. OptiScaler is hidden when OptiMako detects a native build. |
+| Non-Steam shortcut or Flatpak | Check which executable the launcher starts. MAKO supports recognized Flatpak launchers. OptiScaler requires an identifiable Windows game. |
 
-## Mettre à jour
+Tested on a **Legion Go 2 running Bazzite with a Radeon 890M**. OptiMako uses the same FSR Lite model on other GPUs. Results depend on the game, driver and hardware. Check the [OptiScaler compatibility list](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) for game-specific requirements.
 
-**OptiMako** — À l’ouverture du panneau, le bouton de version affiche le résultat de la vérification de la dernière publication stable sur GitHub. Ce résultat est conservé 30 minutes. Appuie sur **A** pour relancer la vérification à tout moment. Si une mise à jour est disponible, confirme le téléchargement. OptiMako vérifie l’empreinte SHA-256 du ZIP et le dépose dans ton dossier de téléchargements. Installe ensuite ce ZIP depuis **Decky Loader → Développeur**, sans supprimer les données du plugin. La publication doit être accessible sans connexion à GitHub et contenir le ZIP installable.
+## First setup
 
-**Composants**
+1. Install Decky Loader. Make sure Bash, `curl` and `7z` are available, the game folder is writable and you have an internet connection. Launch the unmodified game once, then quit.
+2. Download **OptiMako-X.Y.Z.zip** from the [release assets](https://github.com/Fing3rSalad/DeckyOptiMako/releases/latest). In **Decky Settings → Developer**, install the ZIP directly. GitHub's automatic source archives lack the compiled interface.
+3. Open **Frame generation & upscaling** in Decky. Press **L1 / R1** or tap the side icons to switch tabs. Under **Components**, install **MAKO**, **OptiScaler Stable** or both. MAKO uses its official installer and may share its engine with other tools.
+4. Open the game's Steam library page, then reopen the panel. Check **Active profile**. Under **Framegen**, enable MAKO and start with **Fixed → 2X → Balanced**. Under **Upscaling**, enable OptiScaler if you want it. Leave **Use Nightly** off for Stable. The screenshot above shows the optional experimental channel.
+5. Switch between tabs as needed, then select **Apply to game** near the top and wait for confirmation. For recognized titles, OptiMako also sets up REFramework or OptiPatcher with OptiScaler. MAKO alone skips these extras.
+6. Launch from Steam. For OptiScaler, select a supported upscaler in the game's graphics settings. Follow the hint in **Upscaling** if one appears. For example, the Monster Hunter Rise profile above asks for DLSS. Press **Insert** to check for **FSR 4.1.2** and **INT8 Lite** in the OptiScaler overlay.
 
-La première ouverture du panneau chaque jour déclenche une vérification des versions. Elle ne s’exécute pas en continu. **À jour** permet une vérification manuelle. **Mettre à jour** remplace le composant choisi dans le cache ou, pour MAKO, le moteur partagé. Ferme les jeux concernés avant l’opération.
+### What changes in Steam?
 
-Les catalogues suivent les versions de REFramework et d’OptiPatcher. Pour mettre à jour les fichiers d’un jeu déjà configuré ou nouvellement reconnu, ouvre son profil et réapplique-le.
+Open **Properties → General → Launch Options** to see the line OptiMako prepared for this game. Steam only shows part of it below. **You don't need to copy or edit it.** OptiMako keeps the original line for removal.
 
-## Retirer les modifications
+![Steam launch options for Monster Hunter Rise showing a Wine DLL override and the game's MAKO profile](docs/images/launch-options.png)
 
-Retirer le plugin de Decky laisse les intégrations actives dans les jeux. Consulte le [guide de désinstallation](GUIDE.md#désinstaller-optimako) pour les conséquences et la récupération.
+## Everyday use
 
-**Avant de désinstaller OptiMako**, ferme les jeux puis choisis **Composants → Désactiver toutes les intégrations** depuis l’accueil Steam. Confirme et vérifie le bilan. Tu peux aussi désactiver les deux interrupteurs de chaque profil puis sélectionner **Appliquer au jeu**. Vérifie ses options de lancement dans Steam. Les fichiers gérés sont retirés et la ligne d’origine est restaurée si elle n’a pas été modifiée entre-temps. En cas de conflit, conserve les fichiers personnels et suis le [guide de récupération](GUIDE.md#récupération).
+| Where you open the panel | What you can do |
+| --- | --- |
+| **Steam Home** with no game running | Install or update components, manage integrations across games, or use **Choose a game** to open an installed title or non-Steam shortcut. **Close profile** returns to the general controls. |
+| **A game's library page** | The panel selects that title automatically. With the game closed, change its setup and choose **Apply to game**. Other games keep their own settings. |
+| **In game** | The running game takes priority. Check which components loaded and adjust supported MAKO settings live. Quit the game before adding or removing components. |
 
-Les profils, les préférences sauvegardées, le cache et le moteur partagé de MAKO peuvent rester sur le disque. La vérification des fichiers par Steam ne garantit pas la suppression des fichiers ajoutés par un mod.
+Once configured, **launch the game as usual**. You only need the panel to check or change something. The manual game selection is temporary. Applied profiles persist. The interface follows Steam's language and supports English, French, German and Spanish, with English as the fallback.
 
-## Confidentialité et signalement
+- **To compare motion and responsiveness**, toggle **Pause frame generation** while playing. If movement feels sluggish, check the real frame rate before increasing the multiplier.
+- **To tune MAKO**, start with Fixed for a constant multiplier. Adaptive varies the multiplier up to your chosen maximum. Target lets you choose the real frame rate and accounts for Steam's frame limit. OptiMako leaves Steam's limit unchanged.
+- **If a switch is unavailable**, close the game and check for a missing component or an external installation. Review the proposed files and launch options before confirming any cleanup.
 
-La sélection des jeux et la lecture des profils se font localement. Les options de lancement d’origine et modifiées sont conservées dans les profils. Elles peuvent contenir des chemins personnels ou des identifiants. Les vérifications et installations contactent GitHub et ses services de téléchargement. Consulte le [guide](GUIDE.md#données-locales) avant de partager un journal.
+## Updates
 
-Pour signaler un problème, précise la version du plugin, la distribution Linux, le GPU, le jeu, son API graphique, la version de Proton, les composants actifs et les étapes de reproduction. Supprime les noms de compte, jetons et chemins privés. Ne joins ni profil complet ni DLL.
+**Plugin** — Select the **OptiMako version button** at the bottom of the panel and press **A** to check GitHub immediately. Automatic checks are cached for 30 minutes. Confirm the download, then install the verified ZIP from your Downloads folder through **Decky Settings → Developer**. The plugin checks the SHA-256 digest and archive contents. Installation remains manual.
 
-## Compiler depuis les sources
+**Components** — The first panel opening each day checks for component updates. Close affected games before updating. Reapply existing profiles to deploy updated game files. MAKO engine updates can also affect other tools that share it.
 
-Dans une copie propre sous Linux avec Node.js 24, pnpm 11 et Python 3.10 ou plus récent accessible par `python3`, exécute
+## Removal
+
+**Disable integrations before uninstalling the plugin.** Removing OptiMako from Decky leaves game files and launch options in place.
+
+- **One game** — Quit the game, turn off both switches and select **Apply to game**.
+- **All games** — Quit all games and return to Steam Home. Open **Components → Disable all integrations**, confirm and review the results.
+
+OptiMako removes managed files and restores the original launch options when safe. If you edited the line manually, check for conflicts before relaunching. Profiles, caches and the shared MAKO engine may remain on disk. See the [detailed recovery guide in French](GUIDE.md#récupération).
+
+## Help and privacy
+
+Game selection and profiles stay local. Downloads and update checks contact GitHub and related services. [Report an issue](https://github.com/Fing3rSalad/DeckyOptiMako/issues) with your plugin version, Linux distribution, GPU, game, graphics API, Proton version, active components and steps to reproduce. Launch options can contain private paths or credentials. Redact logs and avoid posting complete profiles or DLLs.
+
+<details>
+<summary>Build from source</summary>
+
+On Linux with Node.js 24, pnpm 11 and Python 3.10+ available as `python3`, run
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm package
 ```
 
-La commande vérifie les types, lance les tests Python et JavaScript, compile l’interface puis crée `out/OptiMako-X.Y.Z.zip`. Les tests sont aussi accessibles avec `pnpm test`. Aucun jeu ni composant graphique n’est requis pour ces tests.
+This checks types, runs the Python and JavaScript tests, builds the interface and verifies `out/OptiMako-X.Y.Z.zip`. The version comes from `package.json`. Use `pnpm test` for tests alone or `pnpm watch` during development.
 
-Chaque compilation avec `pnpm build` ou `pnpm package` incrémente le dernier numéro de version dans `package.json`. Inclus ce fichier dans le commit de la version. Pour travailler sans changer de version, utilise `pnpm watch`.
+</details>
 
-## Origine et licence
+## Credits and license
 
-Adaptation de [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen), distribuée sous [GPL-3.0-or-later](LICENSE). Voir les [crédits et notices](CREDITS.md). Les composants graphiques sont téléchargés séparément et conservent leurs licences respectives.
+Adapted from [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen). OptiMako is distributed under [GPL-3.0-or-later](LICENSE). See [credits and notices](CREDITS.md). Graphics components are downloaded separately and retain their own licenses.

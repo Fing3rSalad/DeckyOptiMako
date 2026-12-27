@@ -1,6 +1,8 @@
+import { t } from "../i18n.ts";
 import { useEffect, useState } from "react";
+import { Router } from "@decky/ui";
 import { preflight, game, confirmLaunch, configure } from "../backend";
-import { readLaunchOptions, finishLaunch } from "../launchOptions";
+import { readLaunchOptions, finishProfile } from "../launchOptions";
 import { confirmation } from "../dialogs";
 import { loadComponents } from "../state/session";
 import type { Panel } from "../state/panel";
@@ -28,16 +30,17 @@ export function useApplyProfile(
     wait(true);
     say(
       defaults
-        ? "Réinitialisation…"
+        ? t("Réinitialisation…")
         : profile.opti && patcher
-          ? "Installation d’OptiScaler et OptiPatcher…"
+          ? t("Installation d’OptiScaler et OptiPatcher…")
           : profile.opti && refMode
-            ? "Installation d’OptiScaler et REFramework…"
-            : "Application en cours…"
+            ? t("Installation d’OptiScaler et REFramework…")
+            : t("Application en cours…")
     );
     try {
       const current = await readLaunchOptions(Number(id));
-      if (current === null) return say("Impossible de lire les options de lancement Steam.");
+      if (Router.MainRunningApp) return say(t("Jeu lancé. Ferme le jeu avant de modifier le profil."));
+      if (current === null) return say(t("Impossible de lire les options de lancement Steam."));
       const r = await configure(
         id,
         current,
@@ -53,20 +56,18 @@ export function useApplyProfile(
         profile.channel,
         profile.zink
       );
-      if (r.launch === undefined) return say(r.error || "Échec de la configuration.");
-      const updated = await game(id, false, r.launch);
-      if ("error" in updated) return say(updated.error);
-      const saved = { ...updated, id, unconfirmed: true };
-      reset(saved);
-      const problem = await finishLaunch(id, current, r.launch, confirmLaunch);
-      if (problem) return say(problem);
-      reset({ ...saved, unconfirmed: false });
+      if (r.launch === undefined) return say(r.error || t("Échec de la configuration."));
+      const { launch } = r;
+      const { saved, problem } = await finishProfile(id, current, launch, confirmLaunch,
+        () => game(id, false, launch), () => !!Router.MainRunningApp);
+      if (saved) reset(saved);
+      if (problem || !saved) return say(problem);
       success(
         removalOnly
-          ? "Nettoyage terminé."
+          ? t("Nettoyage terminé.")
           : defaults
-            ? "Profil réinitialisé."
-            : "Profil appliqué. Relance le jeu pour l’utiliser."
+            ? t("Profil réinitialisé.")
+            : t("Profil appliqué. Relance le jeu pour l’utiliser.")
       );
       if ((saved.refMode && !info?.installed.ref) || (saved.patcherVersion && !info?.installed.patcher))
         void loadComponents().catch(error);
@@ -94,11 +95,11 @@ export function useApplyProfile(
         const current = await readLaunchOptions(Number(id));
         if (!active) return;
         if (current === null)
-          return warn("Options Steam indisponibles. Rouvre le panneau avant d’appliquer.");
+          return warn(t("Options Steam indisponibles. Rouvre le panneau avant d’appliquer."));
         const problem = await preflight(id, current, profile.opti, profile.mako, hook);
         if (active) warn(problem);
       } catch {
-        if (active) warn("Vérification préalable indisponible.");
+        if (active) warn(t("Vérification préalable indisponible."));
       }
     }, timing.preflight);
     return () => {
@@ -109,11 +110,11 @@ export function useApplyProfile(
   function applyProfile() {
     if (profile?.opti && profile.replaced) {
       confirm(
-        "Réparer OptiScaler ?",
-        "Fichiers remplacés · " +
+        t("Réparer OptiScaler ?"),
+        t("Fichiers remplacés · ") +
           Object.keys(profile.replaced).join(", ") +
-          ". Une copie sera conservée dans les données OptiMako (preserved). Annule si ces fichiers appartiennent à un mod.",
-        "Conserver et réparer",
+          t(". Une copie sera conservée dans les données OptiMako (preserved). Annule si ces fichiers appartiennent à un mod."),
+        t("Conserver et réparer"),
         () => apply(false, profile.replaced)
       );
     } else void apply();
@@ -121,10 +122,10 @@ export function useApplyProfile(
 
   function askReset() {
     confirm(
-      "Réinitialiser le profil ?",
+      t("Réinitialiser le profil ?"),
       gameName +
-        " · Désactive les composants, rétablit les options Steam et repart des réglages par défaut à la prochaine activation. Les autres jeux restent inchangés.",
-      "Réinitialiser",
+        t(" · Désactive les composants, rétablit les options Steam et repart des réglages par défaut à la prochaine activation. Les autres jeux restent inchangés."),
+      t("Réinitialiser"),
       () => apply(true)
     );
   }

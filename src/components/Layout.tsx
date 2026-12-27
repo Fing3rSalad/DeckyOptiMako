@@ -1,3 +1,4 @@
+import { t, message } from "../i18n.ts";
 import { ButtonItem, DialogButton, PanelSection, PanelSectionRow as Row, gamepadDialogClasses } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { pluginRelease } from "../backend";
@@ -140,23 +141,23 @@ export function Footer() {
     return () => { active = false; };
   }, [status]);
   const notify = (body: string) => toaster.toast({ title: "OptiMako", body });
-  const failed = () => notify("Impossible de vérifier la mise à jour. Réessaie plus tard.");
+  const failed = () => notify(t("Impossible de vérifier la mise à jour. Réessaie plus tard."));
   async function check(token = "") {
     if (pending.current) return;
     pending.current = true;
-    setProgress(token ? "Téléchargement…" : "Vérification…");
+    setProgress(token ? t("Téléchargement…") : t("Vérification…"));
     try {
       const result = await (token ? pluginRelease(token) : lookup());
       setStatus(remember(result));
-      if (result.status === "error") notify(result.message);
-      else if (result.status === "current") notify("OptiMako est à jour.");
+      if (result.status === "error") notify(message(result.message));
+      else if (result.status === "current") notify(t("OptiMako est à jour."));
       else if (result.status === "saved") {
-        notify("ZIP vérifié dans " + result.path + ". Installe-le via Decky Loader → Développeur.");
+        notify(t("ZIP vérifié dans ") + result.path + t(". Installe-le via Decky Loader → Développeur."));
       } else {
         confirmation(failed)(
-          "OptiMako " + result.version + " disponible",
-          "Télécharger le ZIP dans " + result.path + " ? Installe-le ensuite depuis les réglages développeur de Decky Loader.",
-          "Télécharger",
+          "OptiMako " + result.version + t(" disponible"),
+          t("Télécharger le ZIP dans {0} ? Installe-le ensuite depuis les réglages développeur de Decky Loader.", result.path),
+          t("Télécharger"),
           () => check(result.token)
         );
       }
@@ -177,7 +178,7 @@ export function Footer() {
             <span style={{ display: "flex", flexDirection: "column", textAlign: "center", lineHeight: 1.2 }}>
               <span>OptiMako {version}</span>
               <span aria-live="polite" style={{ fontSize: 12 }}>
-                {progress || status || "Vérification…"}
+                {progress || t(status) || t("Vérification…")}
               </span>
             </span>
           </ButtonItem>

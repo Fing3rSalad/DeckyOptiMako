@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from . import fsr4lite as amd, reframework as ref, optipatcher as op
+from . import fsr4lite as amd, reframework as ref, optipatcher as op, opti_cache
 
 SOURCES = {"patcher":"optiscaler/OptiPatcher","ref":"praydog/REFramework-nightly","opti": "optiscaler/OptiScaler", "mako": "eugeniosegala/MAKO"}
 
@@ -106,9 +106,30 @@ def select(kind, releases):
     raise ValueError("Aucune archive compatible publiée.")
 
 
+PAGE_LIMIT = 4 * 1024 * 1024
+
+
 def _page(url):
-    return subprocess.check_output(["curl","-q","-fsSL","--proto","=https","--compressed","--max-time","20",url],
-                                   env=amd._env()).decode(errors="replace")
+    # curl decompresses before writing stdout. Bound this stream even without
+    # Content-Length, and never parse a truncated response.
+    command = ["curl","-q","-fsSL","--proto","=https","--compressed","--max-time","20",url]
+    with subprocess.Popen(command,stdout=subprocess.PIPE,env=amd._env()) as child:
+        try:
+            data = bytearray()
+            while True:
+                chunk = child.stdout.read(min(65536,PAGE_LIMIT+1-len(data)))
+                if not chunk:
+                    break
+                if len(data)+len(chunk)>PAGE_LIMIT:
+                    raise ValueError("Réponse GitHub trop volumineuse.")
+                data.extend(chunk)
+            code = child.wait(timeout=5)
+            if code:
+                raise subprocess.CalledProcessError(code,command)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    return data.decode(errors="replace")
 
 
 _SECTION = re.compile(r"<section\b[^>]*data-release-anchor=", re.I)
@@ -310,7 +331,8 @@ def prepare_opti(archive, folder, previous, nightly=False):
         ensure_drivers(support,previous)
 
 
-def install_mako(archive, tmp, home, version):
+def install_mako(archive, tmp, home, version, before_install=None):
+    from . import games
     folder = tmp / "renderer"
     with tarfile.open(archive, "r:xz") as tar:
         for item in tar:
@@ -323,8 +345,11 @@ def install_mako(archive, tmp, home, version):
         raise PermissionError("MAKO nécessite une session Decky sans privilèges.")
     env = dict(amd._env(), HOME=str(home), MAKO_INSTALL_PREFIX=str(home / ".local"),
                MAKO_INSTALLER_ASSUME_YES="1", MAKO_INSTALLER_NO_LAUNCH="1")
+    fd=before_install() if before_install else None
+    games.require_idle_mako(home)
     subprocess.run(["bash",str(folder / "Install MAKO Renderer"),"--install"], env=env,
-                   cwd=folder, check=True, timeout=300, capture_output=True)
+                   pass_fds=() if fd is None else (fd,),
+                   cwd=folder, check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def install(kind, asset, home, cache):
@@ -337,7 +362,7 @@ def install(kind, asset, home, cache):
         if amd.sha256_file(archive) != asset["sha"]:
             raise ValueError("Empreinte incorrecte, installation annulée.")
         if kind == "mako":
-            install_mako(archive, tmp, home, asset["version"])
+            install_mako(archive, tmp, home, asset["version"],asset.get("before_install"))
             return
         if kind=="ref":
             ref.install(archive,cache/"reframework",asset)
@@ -357,10 +382,14 @@ def install(kind, asset, home, cache):
                 raise ValueError("Canal OptiScaler incohérent.")
             prepare_opti(archive, folder, cache/kind/"OptiScaler",kind=="nightly")
             (folder / "version").write_text(asset["version"])
+            opti_cache.seal(folder)
         old = cache / kind
         if old.is_symlink() or (old.exists() and not old.is_dir()):
             raise ValueError("Cache OptiScaler inattendu.")
-        if old.exists():
+        expected = asset.get("previous_inventory")
+        if old.exists()!=bool(expected) or (expected and opti_cache.verified(old)!=expected):
+            raise ValueError("Cache OptiScaler modifié pendant le téléchargement. Mise à jour annulée.")
+        if expected:
             op.exchange_bundle(folder,old)
         else:
             folder.rename(old)

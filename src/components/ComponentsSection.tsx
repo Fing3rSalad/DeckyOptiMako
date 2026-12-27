@@ -1,3 +1,4 @@
+import { t, message } from "../i18n.ts";
 import { useSyncExternalStore } from "react";
 import { activeProfiles, orphans } from "../state/session";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem } from "@decky/ui";
@@ -64,7 +65,15 @@ export function ComponentsSection({
         const v = info?.installed[k],
           next = info?.latest[k];
         const action = info?.actions[k] ?? "checking";
+        const repair = k === "ref" && info?.repairRef;
+        const verified = info?.lastSuccess?.[k];
         const checkOnly = action === "current" || action === "unknown";
+        if (k === "mako" && info?.recoverMako)
+          return (
+            <Row key={k}>
+              <Field label={parts[k]} description={running ? t("Ferme le jeu pour récupérer MAKO.") : t("Mise à jour interrompue.")} />
+            </Row>
+          );
         if (running && !checkOnly)
           return (
             <Row key={k}>
@@ -72,11 +81,12 @@ export function ComponentsSection({
                 bottomSeparator={bottomSeparator}
                 label={parts[k]}
                 description={
+                  repair ? t("Cache endommagé. Ferme le jeu pour réparer REFramework.") :
                   action === "checking"
-                    ? labels.checking
+                    ? t(labels.checking)
                     : action === "update"
-                      ? "Mise à jour disponible. Ferme le jeu pour l’installer."
-                      : "Ferme le jeu pour installer ce composant."
+                      ? t("Mise à jour disponible. Ferme le jeu pour l’installer.")
+                      : t("Ferme le jeu pour installer ce composant.")
                 }
               />
             </Row>
@@ -87,22 +97,25 @@ export function ComponentsSection({
               layout="below"
               bottomSeparator={bottomSeparator}
               disabled={busy || saving || info?.checking}
-              label={parts[k] + " · " + (displayVersion(v) || "Non installé")}
+              label={parts[k] + " · " + (repair || displayVersion(v) || t("Non installé"))}
               description={
+                repair ? t("Cache endommagé. La dernière version sera téléchargée et la DLL divergente conservée.") :
                 action === "unknown"
-                  ? "Clique pour réessayer."
-                  : (action === "update" ? "Version disponible : " + displayVersion(next) + ". " : "") +
+                  ? verified
+                    ? t("Dernière vérification réussie le {0} · {1}. Clique pour réessayer.", verified.date.split("-").reverse().join("/"), displayVersion(verified.version))
+                    : t("Clique pour réessayer.")
+                  : (action === "update" ? t("Version disponible : ") + displayVersion(next) + ". " : "") +
                     (k === "opti" || k === "nightly"
-                      ? "FSR 4.1.2 Lite · Réapplique les profils concernés après mise à jour."
+                      ? t("FSR 4.1.2 Lite · Réapplique les profils concernés après mise à jour.")
                       : k === "patcher"
-                        ? "Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés."
+                        ? t("Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés.")
                         : k === "ref"
-                          ? "Version universelle non-VR · Réapplique ensuite les profils concernés."
-                          : "Moteur partagé avec MAKO. Les profils existants sont conservés.")
+                          ? t("Version universelle non-VR · Réapplique ensuite les profils concernés.")
+                          : t("Moteur partagé avec MAKO. Les profils existants sont conservés."))
               }
               onClick={() => componentAction(k, checkOnly)}
             >
-              {labels[action]}
+              {repair ? t("Réparer REFramework") : t(labels[action])}
             </ButtonItem>
           </Row>
         );
@@ -110,15 +123,16 @@ export function ComponentsSection({
       {!running &&
         available.map((kind) => {
           const prior = info?.previous?.[kind];
-          if (!prior || prior === info?.installed[kind]) return null;
+          const recover = kind === "mako" && !!info?.recoverMako;
+          if (!prior || (!recover && prior === info?.installed[kind])) return null;
           return (
             <Row key={"previous-" + kind}>
               <ButtonItem
                 layout="below"
                 disabled={busy || saving || info?.checking}
-                onClick={() => restoreVersion(kind, prior)}
+                onClick={() => restoreVersion(kind, prior, recover)}
               >
-                Revenir à {parts[kind]} {displayVersion(prior)}
+                {recover ? t("Récupérer") : t("Revenir à")} {parts[kind]} {displayVersion(prior)}
               </ButtonItem>
             </Row>
           );
@@ -126,8 +140,8 @@ export function ComponentsSection({
       {!selected && !running && (
         <MaintenanceButton
           status={activeProfiles}
-          label="Désactiver toutes les intégrations"
-          hint="Aucune intégration active"
+          label={t("Désactiver toutes les intégrations")}
+          hint={t("Aucune intégration active")}
           busy={busy}
           separator
           open={disableAll}
@@ -136,8 +150,8 @@ export function ComponentsSection({
       {!selected && (
         <MaintenanceButton
           status={orphans}
-          label="Profils orphelins…"
-          hint="Aucun profil orphelin"
+          label={t("Profils orphelins…")}
+          hint={t("Aucun profil orphelin")}
           busy={busy}
           separator={!!info?.message}
           open={cleanupProfiles}
@@ -150,14 +164,12 @@ export function ComponentsSection({
             disabled={busy || saving}
             bottomSeparator={info?.message ? "standard" : "none"}
             onClick={askReset}
-          >
-            Réinitialiser ce profil…
-          </ButtonItem>
+          >{t("Réinitialiser ce profil…")}</ButtonItem>
         </Row>
       )}
       {info?.message && (
         <Row>
-          <Field bottomSeparator="none" label={info.message} />
+          <Field bottomSeparator="none" label={message(info.message)} />
         </Row>
       )}
     </PanelSection>

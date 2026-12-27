@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { sharedSource, requestCache, panelVisibility } from "../src/state/store.ts";
 import { listStatus } from "../src/state/listStatus.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
+import { steamLimit, watchSteamLimit } from "../src/state/steamLimit.ts";
 import {
   adjacentPage,
   panelGame,
@@ -16,13 +17,42 @@ import {
   reserves,
   factors,
   partitionRange,
+  partitionHint,
+  partitionNeedsUpdate,
   canSmoothCadence,
   generationTypes,
+  selectChoice,
+  choiceLabels,
+  modeOptions,
+  controlOptions,
   boostOptions,
   connectionError,
 } from "../src/model.ts";
 
-test("Generation dropdown pairs each mode with its French label", () => {
+test("Slider ticks follow the actual order and preserve full selected labels", () => {
+  const movement = Object.entries(controlOptions.find(o => o.key === "movement").inputs)
+    .map(([data, label]) => ({ data, label }));
+  for (const [options, expected] of [
+    [movement, ["Off", "Stick G", "Stick D", "WASD", "←↑↓→"]],
+    [generationTypes, ["Fixe", "Adaptatif", "Cible"]],
+    [modeOptions, ["Qualité", "Équilibré", "Perf.", "Perf. max"]],
+    [boostOptions, ["Off", "Moyen", "Fort", "Max"]],
+  ]) {
+    assert.deepEqual(choiceLabels(options), expected.map((label, notchIndex) => ({ label, notchIndex })));
+  }
+  assert.equal(movement[2].label, "Stick droit");
+  assert.equal(modeOptions[3].label, "Performance maximale");
+});
+
+test("Camera slider maps the right stick and ignores duplicate or invalid input", () => {
+  const options = Object.entries(controlOptions.find(o => o.key === "camera").inputs)
+    .map(([data, label]) => ({ data, label }));
+  assert.deepEqual(selectChoice(options, "off", 2), { data: "right-stick", label: "Stick droit" });
+  assert.equal(selectChoice(options, "right-stick", 0).data, "off");
+  for (const n of [0, -1, 0.5, 4, NaN]) assert.equal(selectChoice(options, "off", n), undefined);
+});
+
+test("Generation selector pairs each mode with its French label", () => {
   assert.deepEqual(generationTypes.map(({ data, label }) => [data, label]), [
     ["fixed", "Fixe"], ["adaptive", "Adaptatif"], ["partitioned", "Partitionné"],
   ]);
@@ -36,7 +66,7 @@ test("Smooth cadence is available in adaptive and uncapped fixed modes", () => {
   assert.equal(canSmoothCadence({ ...fixed, cap: 0, realFps: 60 }), false);
 });
 
-test("Motion smoothing dropdown keeps the MAKO values for all four levels", () => {
+test("Motion smoothing selector keeps the MAKO values for all four levels", () => {
   assert.deepEqual(boostOptions.map(({ data, label }) => [data, label]), [
     ["off", "Désactivé"], ["medium", "Moyen"], ["strong", "Fort"], ["extreme", "Extrême"],
   ]);
@@ -46,7 +76,34 @@ test("Partitioned uses the display, Steam limit and real FPS cap independently",
   const settings = { refresh: 120, cap: 0, realFps: 0, target: 75 };
   assert.deepEqual(partitionRange(settings), { min: 24, max: 119, value: 60 });
   assert.deepEqual(partitionRange(settings, 90), { min: 18, max: 89, value: 45 });
+  const saved = { ...settings, refresh: 90, realFps: 60 };
+  assert.deepEqual(partitionRange(saved, 40), { min: 8, max: 39, value: 39 });
+  assert.equal(partitionRange(saved, null).value, 60);
   assert.deepEqual(partitionRange({ ...settings, cap: 30, realFps: 52 }), { min: 24, max: 119, value: 52 });
+});
+
+test("Partition advice suggests exact ratios without changing the saved target", () => {
+  const settings = { refresh: 144, realFps: 72 };
+  const hint = (limit, realFps = 72) =>
+    partitionHint(partitionRange({ ...settings, realFps }, limit), limit > 0 && limit < 144);
+  assert.match(hint(90), /×1,25.*45 FPS réels \(×2\).*limite Steam/);
+  assert.match(hint(120), /×1,67.*60 FPS réels/);
+  assert.match(hint(90, 45), /×2\.$/);
+  assert.match(hint(144), /×2\.$/);
+  assert.match(hint(0), /×2\.$/);
+  assert.match(hint(0, 50), /48 FPS réels \(×3\)/);
+  assert.doesNotMatch(hint(89), /FPS réels/);
+  assert.equal(partitionRange(settings, 90).value, 72);
+});
+
+test("Recalculation stays available until MAKO recovers after a Steam cap", () => {
+  const normal = { settings: { refresh: 144, realFps: 72 }, appliedReal: 72, appliedMultiplier: 2 };
+  for (const outputLimit of [0, 144, null]) {
+    assert.equal(partitionNeedsUpdate({ ...normal, outputLimit }), false);
+    assert.equal(partitionNeedsUpdate({ ...normal, outputLimit, appliedReal: 47 }), true);
+  }
+  assert.equal(partitionNeedsUpdate({ ...normal, outputLimit: 48, appliedReal: 47 }), false);
+  assert.equal(partitionNeedsUpdate({ ...normal, appliedMultiplier: 3 }), true);
 });
 
 test("R1 and L1 cycle through all three panels in opposite directions", () => {
@@ -331,6 +388,133 @@ test("In-game controls follow the components actually loaded", () => {
     reserves.map((f) => f.label),
     ["Off", "5%", "10%", "15%", "20%"]
   );
+});
+
+test("Steam events coalesce, ignore duplicates and never poll while idle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let app = "692890", notify, reads = 0;
+  const calls = [];
+  const settings = { gamescope_enable_app_target_framerate: true, gamescope_app_target_framerate: 144 };
+  globalThis.settingsStore = { get clientSettings() { reads++; return settings; } };
+  t.after(() => delete globalThis.settingsStore);
+  const stop = watchSteamLimit({
+    RegisterForSettingsChanges(fn) { notify = fn; return { unregister() { notify = undefined; } }; }
+  }, () => app, async (...args) => { calls.push(args); return "ok"; });
+  t.mock.timers.tick(60000);
+  assert.equal(reads, 1);
+  settings.gamescope_app_target_framerate = 48;
+  notify(); notify();
+  t.mock.timers.tick(400);
+  await Promise.resolve();
+  notify();
+  t.mock.timers.tick(400);
+  settings.gamescope_disable_framelimit = true;
+  notify();
+  t.mock.timers.tick(400);
+  await Promise.resolve();
+  settings.gamescope_disable_framelimit = false;
+  notify();
+  app = "42";
+  t.mock.timers.tick(400);
+  notify();
+  stop();
+  t.mock.timers.tick(60000);
+  assert.equal(notify, undefined);
+  assert.deepEqual(calls, [["692890", 48], ["692890", 0]]);
+});
+
+test("Busy Steam limit writes retry only within bounds, recheck the game and accept later events", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let notify, app = "45", calls = 0;
+  const clientSettings = { gamescope_disable_framelimit: true, gamescope_enable_app_target_framerate: true, gamescope_app_target_framerate: 48 };
+  globalThis.settingsStore = { clientSettings };
+  t.after(() => delete globalThis.settingsStore);
+  const stop = watchSteamLimit({
+    RegisterForSettingsChanges(fn) { notify = fn; return { unregister() {} }; }
+  }, () => app, async () => { calls++; return "retry"; });
+  clientSettings.gamescope_disable_framelimit = false;
+  notify();
+  for (const ms of [350,400,1200,3000,60000,60000]) {
+    t.mock.timers.tick(ms);
+    await Promise.resolve();
+  }
+  assert.equal(calls, 4);
+  notify();
+  t.mock.timers.tick(350);
+  await Promise.resolve();
+  app = "46";
+  t.mock.timers.tick(60000);
+  assert.equal(calls, 5);
+  notify();
+  t.mock.timers.tick(350);
+  await Promise.resolve();
+  stop();
+  t.mock.timers.tick(60000);
+  assert.equal(calls, 6);
+});
+
+test("Steam keeps only the last cap during a save, including a return to the original value", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let notify, finish;
+  const calls = [];
+  const clientSettings = { gamescope_enable_app_target_framerate: true, gamescope_app_target_framerate: 144 };
+  globalThis.settingsStore = { clientSettings };
+  t.after(() => delete globalThis.settingsStore);
+  const stop = watchSteamLimit({
+    RegisterForSettingsChanges(fn) { notify = fn; return { unregister() {} }; }
+  }, () => "45", (_, limit) => {
+    calls.push(limit);
+    return new Promise(resolve => { finish = resolve; });
+  });
+  for (const fps of [48,72,144]) {
+    clientSettings.gamescope_app_target_framerate = fps;
+    notify();
+    t.mock.timers.tick(420);
+  }
+  assert.deepEqual(calls, [48]);
+  finish("written");
+  await Promise.resolve();
+  assert.deepEqual(calls, [48,144]);
+  finish("ok");
+  await Promise.resolve();
+  stop();
+});
+
+test("Recalculation reads Steam at send time, including removal of a 48 FPS cap", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(steamLimit(), null);
+  const clientSettings = { gamescope_enable_app_target_framerate: true, gamescope_app_target_framerate: 48 };
+  globalThis.settingsStore = { clientSettings };
+  t.after(() => delete globalThis.settingsStore);
+  const sent = [];
+  const enqueue = liveQueue(async (...args) => { sent.push(args[5]); return {}; }, profile, true, () => {});
+  for (const disabled of [false, true]) {
+    enqueue({ ...profile, settings: { ...profile.settings, realFps: 60 } });
+    clientSettings.gamescope_disable_framelimit = disabled;
+    t.mock.timers.tick(timing.live);
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(sent, [48, 0]);
+  clientSettings.gamescope_disable_framelimit = false;
+  clientSettings.gamescope_enable_app_target_framerate = false;
+  assert.equal(steamLimit(), null);
+});
+
+test("Live recalculation updates the display without replacing the FPS preference", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const display = [];
+  const saved = { ...profile, settings: { ...profile.settings, realFps: 60 } };
+  let outputLimit = 40;
+  const enqueue = liveQueue(
+    async () => ({ outputLimit, refresh: 90 }), saved, true, () => {},
+    (limit, refresh) => display.push(partitionRange({ ...saved.settings, refresh }, limit).value)
+  );
+  for (outputLimit of [40, null]) {
+    enqueue(saved);
+    t.mock.timers.tick(timing.live);
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(display, [39, 60]);
 });
 
 test("Rapid changes are serialized and a failure restores the last successful setting", async (t) => {

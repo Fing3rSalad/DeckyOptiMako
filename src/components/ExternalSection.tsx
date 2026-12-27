@@ -1,5 +1,6 @@
-import { ButtonItem, PanelSection, PanelSectionRow as Row, Router, ToggleField } from "@decky/ui";
-import { externalCleanup, game } from "../backend";
+import { t } from "../i18n.ts";
+import { ButtonItem, Focusable, PanelSection, PanelSectionRow as Row, Router, ToggleField } from "@decky/ui";
+import { cleanupStep, externalCleanup, game } from "../backend";
 import { confirmation } from "../dialogs";
 import { cleanExternalLaunch, readLaunchOptions } from "../launchOptions";
 import { connectionError, parts, type ExternalKind } from "../model";
@@ -16,42 +17,46 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
     wait(true);
     try {
       const current = await readLaunchOptions(Number(id));
-      if (current === null) return say("Impossible de lire les options Steam.");
-      const { token, files, launch, error: problem } = await externalCleanup(id, current, kind, "");
-      if (!token || !files || launch === undefined) return say(problem || "Nettoyage indisponible.");
+      if (current === null) return say(t("Impossible de lire les options Steam."));
+      const { token, files, launch, error: problem } = await externalCleanup(id, current, kind, "", "preview", "");
+      if (!token || !files || launch === undefined) return say(problem || t("Nettoyage indisponible."));
       const summary = files.length
         ? files.length === 1
-          ? "Un fichier sera sauvegardé hors du jeu puis retiré. "
-          : files.length + " fichiers seront sauvegardés hors du jeu puis retirés. "
+          ? t("Un fichier sera sauvegardé hors du jeu puis retiré. ")
+          : files.length + t(" fichiers seront sauvegardés hors du jeu puis retirés. ")
         : "";
       const options =
-        launch === current ? "Options Steam inchangées." : "Nouvelle ligne Steam · " + (launch || "(vide)");
+        launch === current ? t("Options Steam inchangées.") : t("Nouvelle ligne Steam · ") + (launch || t("(vide)"));
       confirmation(error)(
-        "Nettoyer " + title + " ?",
-        summary + options + " Le gestionnaire d’origine peut réactiver cette installation.",
-        "Nettoyer",
+        t("Nettoyer {0} ?", title),
+        <>
+          {summary}{options}{t(" Le gestionnaire d’origine peut réactiver cette installation.")}
+          {files.length > 0 && (
+            <Focusable flow-children="column" style={{ marginTop: 10, maxHeight: "29vh", overflowY: "auto", overflowWrap: "anywhere" }}>
+              {files.map((name) => <Focusable tabIndex={0} key={name}>{name}</Focusable>)}
+            </Focusable>
+          )}
+        </>,
+        t("Nettoyer"),
         async () => {
-          if (Router.MainRunningApp) return say("Ferme le jeu avant de continuer.");
+          if (Router.MainRunningApp) return say(t("Ferme le jeu avant de continuer."));
           wait(true);
           try {
-            const failure = await cleanExternalLaunch(id, current, launch, async () => {
-              if (Router.MainRunningApp) return "Jeu lancé. Nettoyage annulé.";
-              const result = await externalCleanup(id, current, kind, token);
-              return (
-                result.error ||
-                (result.launch === launch ? "" : "Nettoyage non confirmé. Vérifie les options Steam.")
-              );
-            });
+            const prepared = await externalCleanup(id, current, kind, token, "prepare", "");
+            if (!prepared.operation || prepared.launch !== launch)
+              return say(prepared.error || t("Préparation interrompue. Rouvre le panneau."));
+            const failure = await cleanExternalLaunch(id, current, launch, prepared.operation, cleanupStep,
+              () => !!Router.MainRunningApp);
             if (failure) return say(failure);
             games.clear();
             const updated = await game(id, false, launch);
             if ("error" in updated) return say(updated.error);
             reset({ ...updated, id });
             if (updated.external?.[kind])
-              return say("Des éléments non identifiés subsistent. Vérifie le dossier du jeu.");
-            success(title + " · Nettoyage terminé.");
+              return say(t("Des éléments non identifiés subsistent. Vérifie le dossier du jeu."));
+            success(title + t(" · Nettoyage terminé."));
           } catch {
-            say("Nettoyage non confirmé. Vérifie le dossier et les options Steam avant de relancer le jeu.");
+            say(t("Nettoyage non confirmé. Rouvre le panneau avant de relancer le jeu."));
           } finally {
             wait(false);
           }
@@ -67,10 +72,10 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
     <PanelSection>
       <Row>
         <ToggleField
-          label={"Activer " + title}
+          label={t("Activer {0}", title)}
           checked={false}
           disabled
-          description="Installation externe détectée. Désactive-la depuis son gestionnaire d’origine ou utilise le bouton « Nettoyer »."
+          description={t("Éléments externes détectés. Utilise leur gestionnaire d’origine ou sélectionne « Nettoyer » pour vérifier les éléments reconnus.")}
         />
       </Row>
       <Row>
@@ -78,9 +83,7 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
           layout="below"
           disabled={busy || saving || profile?.unconfirmed}
           onClick={() => void preview()}
-        >
-          Nettoyer
-        </ButtonItem>
+        >{t("Nettoyer")}</ButtonItem>
       </Row>
     </PanelSection>
   );

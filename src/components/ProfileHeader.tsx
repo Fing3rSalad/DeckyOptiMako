@@ -1,3 +1,4 @@
+import { t, message } from "../i18n.ts";
 import { Children, type ReactNode } from "react";
 import { PanelSection, PanelSectionRow as Row, Field, ButtonItem, ToggleField } from "@decky/ui";
 import type { SelectedGame } from "../steam";
@@ -17,7 +18,7 @@ function SummaryRows({ title, rows }: { title: string; rows: [string, ReactNode]
         <div style={{ fontWeight: 600, marginBottom: 6 }}>{title}</div>
         {rows.map(([name, value]) => (
           <div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, lineHeight: "24px" }}>
-            <span>{name}</span>
+            <span>{t(name)}</span>
             <span style={{ textAlign: "right", overflowWrap: "anywhere" }}>{value}</span>
           </div>
         ))}
@@ -63,10 +64,10 @@ export function ProfileHeader({
     msg ||
     (removalOnly
       ? active
-        ? "Jeu absent. Désactive les composants puis applique, ou réinitialise ce profil."
+        ? t("Jeu absent. Désactive les composants puis applique, ou réinitialise ce profil.")
         : profile?.unconfirmed
-          ? "Réapplique pour confirmer les options Steam."
-          : "Jeu absent. Aucun composant actif."
+          ? t("Réapplique pour confirmer les options Steam.")
+          : t("Jeu absent. Aucun composant actif.")
       : warning || profile?.note);
   const { indicators, makoIssue } = runtimeStatus(profile, running, page);
   const config = appliedConfig(baseline, running && !native && !removalOnly, page);
@@ -75,27 +76,25 @@ export function ProfileHeader({
   return (
     <ProfileRows>
       {indicators.length > 0 && (
-        <SummaryRows title="Indicateurs de fonctionnement" rows={indicators.map(([name, seen]) => [
+        <SummaryRows title={t("Indicateurs de fonctionnement")} rows={indicators.map(([name, seen]) => [
           name,
           seen ? (
-            <><span style={{ color: "#8de4ae" }}>✓</span> {name === "Rendu FSR" ? "Détecté" : "Chargé"}</>
-          ) : "Non détecté",
+            <><span style={{ color: "#8de4ae" }}>✓</span> {name === "Rendu FSR" ? t("Détecté") : t("Chargé")}</>
+          ) : t("Non détecté"),
         ])} />
       )}
-      {config.length > 0 && <SummaryRows title="Configuration appliquée" rows={config} />}
-      {config.length > 0 && <SummaryRows title="Raccourcis clavier" rows={menuShortcuts(baseline?.refMode)} />}
+      {config.length > 0 && <SummaryRows title={t("Configuration appliquée")} rows={config} />}
+      {config.length > 0 && <SummaryRows title={t("Raccourcis clavier")} rows={menuShortcuts(baseline?.refMode)} />}
       {!selected && (
         <Row>
           <ButtonItem layout="below" disabled={pending || listing} onClick={chooseGame}>
-            {listing ? "Chargement…" : "Choisir un jeu"}
+            {listing ? t("Chargement…") : t("Choisir un jeu")}
           </ButtonItem>
         </Row>
       )}
       {selected?.source === "picked" && (
         <Row>
-          <ButtonItem layout="below" disabled={pending} onClick={() => pick(null)}>
-            Fermer le profil
-          </ButtonItem>
+          <ButtonItem layout="below" disabled={pending} onClick={() => pick(null)}>{t("Fermer le profil")}</ButtonItem>
         </Row>
       )}
       {dirty && (
@@ -105,24 +104,24 @@ export function ProfileHeader({
             disabled={busy || saving || !!missing}
             description={
               missing
-                ? "Installe les éléments manquants dans le panneau Composants."
+                ? t("Installe les éléments manquants dans le panneau Composants.")
                 : profile?.opti
-                  ? "Jeux solo compatibles uniquement. Évite les jeux avec anti-triche."
+                  ? t("Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.")
                   : undefined
             }
             onClick={applyProfile}
           >
             {pending
-              ? "Patiente…"
+              ? t("Patiente…")
               : baseline?.repair && (profile?.opti || profile?.mako)
-                ? "Réparer le profil"
-                : "Appliquer au jeu"}
+                ? t("Réparer le profil")
+                : t("Appliquer au jeu")}
           </ButtonItem>
         </Row>
       )}
       {notice && (
         <Row>
-          <Field label={notice} />
+          <Field label={message(notice)} />
         </Row>
       )}
       {removalOnly && profile && baseline && active && (
@@ -130,10 +129,10 @@ export function ProfileHeader({
           <ToggleField
             label={
               baseline.opti && baseline.mako
-                ? "Activer OptiScaler et MAKO"
+                ? t("Activer OptiScaler et MAKO")
                 : baseline.opti
-                  ? "Activer OptiScaler"
-                  : "Activer MAKO"
+                  ? t("Activer OptiScaler")
+                  : t("Activer MAKO")
             }
             checked={profile.opti || profile.mako}
             disabled={busy}
@@ -144,8 +143,8 @@ export function ProfileHeader({
       {page === "Upscaling" && native && !running && !removalOnly && baseline?.opti && profile && (
         <Row>
           <ToggleField
-            label="Activer OptiScaler"
-            description="Version Linux détectée. Désactive OptiScaler pour retirer les fichiers Windows."
+            label={t("Activer OptiScaler")}
+            description={t("Version Linux détectée. Désactive OptiScaler pour retirer les fichiers Windows.")}
             checked={profile.opti}
             disabled={busy}
             onChange={(opti) => panel.edit({ opti })}
@@ -154,14 +153,14 @@ export function ProfileHeader({
       )}
       {profile && !removalOnly && page === "Framegen" && running && !showMako && (
         <Row>
-          <Field bottomSeparator="none" label={makoIssue ?? (profile.mako ? "MAKO n’est pas chargé pour ce jeu." : "Ferme le jeu pour activer MAKO.")} />
+          <Field bottomSeparator="none" label={(makoIssue && message(makoIssue)) || (profile.mako ? t("MAKO n’est pas chargé pour ce jeu.") : t("Ferme le jeu pour activer MAKO."))} />
         </Row>
       )}
       {profile && !removalOnly && page === "Upscaling" && showOptiHint && (
         <Row>
           <Field bottomSeparator="none" label={
-            native ? "OptiScaler nécessite la version Windows du jeu sous Proton."
-              : "Ferme le jeu pour activer OptiScaler."
+            native ? t("OptiScaler nécessite la version Windows du jeu sous Proton.")
+              : t("Ferme le jeu pour activer OptiScaler.")
           } />
         </Row>
       )}

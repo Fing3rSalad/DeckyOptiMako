@@ -1,12 +1,12 @@
 {
   "name": "decky-optimako",
-  "version": "0.1.108",
-  "description": "OptiScaler avec FSR 4.1.2 Lite et MAKO pour Decky Loader sous Linux",
+  "version": "1.0.0",
+  "description": "Manage MAKO frame generation and OptiScaler FSR 4.1.2 Lite upscaling per game with Decky Loader on Linux",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "watch": "rollup -c -w",
-    "package": "pnpm typecheck && pnpm test && pnpm build && python3 build.py",
+    "package": "pnpm typecheck && pnpm test && node scripts/build.mjs --package",
     "typecheck": "tsc --noEmit",
     "test": "python3 -m unittest discover -s tests -v && node --test tests/*.test.mjs"
   },

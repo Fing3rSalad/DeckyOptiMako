@@ -11,6 +11,8 @@ AUXILIARY = re.compile(
 
 
 class Target:
+    _checked = None
+
     def _normalized_path_string(self, value: str) -> str:
         normalized = value.lower().replace("\\", "/")
         normalized = normalized.replace("z:/", "/")
@@ -94,7 +96,11 @@ class Target:
 
     def _guess_patch_target(self, game_info: dict) -> tuple[Path, Path | None]:
         install_root = Path(game_info["install_path"])
-        candidates = self._candidate_executables(install_root)
+        checked,self._checked = self._checked,None
+        if checked and checked[0]==install_root:
+            candidates = checked[1]
+        else:
+            candidates = self._candidate_executables(install_root)
         if not candidates:
             return install_root, None
         if str(game_info.get("appid")) == "1086940":
@@ -108,4 +114,7 @@ class Target:
     def _is_game_running(self, game_info: dict) -> bool:
         install_root = Path(game_info["install_path"])
         candidates = self._candidate_executables(install_root)
+        # Only the following target selection can reuse this scan. Every running
+        # check, including the final one before commit, walks the tree afresh.
+        self._checked = (install_root,candidates)
         return self._best_running_executable(candidates) is not None

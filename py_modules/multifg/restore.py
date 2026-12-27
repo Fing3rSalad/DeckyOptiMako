@@ -28,7 +28,7 @@ def entries(text):
 
 
 def merge_ini(path, saved, locked):
-    """Only carry settings still present in the same section of the new template."""
+    """Keep template settings and the two menu fields written only at runtime."""
     if not saved or not path.is_file() or path.is_symlink():
         return
     values = {key:value for _,key,_,value in entries(saved)}
@@ -43,6 +43,18 @@ def merge_ini(path, saved, locked):
         if (key in values and name not in locked and not name.endswith("path")
                 and section not in ("[libraries]","[plugins]","[processfilter]")):
             lines[i] = prefix+values[key]
+    if path.name=="OptiScaler.ini" and not switching and cleanup.v10(text):
+        # Nightly may omit these keys until the user saves the in-game menu.
+        menus = [i for i,line in enumerate(lines) if line.strip().casefold()=="[menu]"]
+        keys = {key for _,key,_,_ in entries(text)}
+        if len(menus)==1:
+            extra = []
+            for label in ("CustomTabEnabled","CustomTabCards"):
+                key = ("[menu]",label.casefold())
+                value = values.get(key,"").strip()
+                if key not in keys and key[1] not in locked and value and value.casefold()!="auto":
+                    extra.append(label+"="+value)
+            lines[menus[0]+1:menus[0]+1] = extra
     updated = "\n".join(lines)+("\n" if text.endswith("\n") else "")
     if updated!=text:
         path.write_text(updated,encoding="utf-8")

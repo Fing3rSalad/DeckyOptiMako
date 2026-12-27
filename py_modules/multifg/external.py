@@ -1,6 +1,8 @@
 """Detect external integrations without loading DLLs or executing shell commands."""
+from functools import lru_cache
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -151,16 +153,51 @@ def detected(line,kind,hooks=()):
         return bool(re.search(r"(?i)mako[-_]" if kind=="mako" else r"(?i)optiscaler",line))
 
 
-def is_proxy(path):
-    if path.is_symlink() or not path.is_file():
-        return False
+PROXY_BLOCK = 128 * 1024
+_SIGNATURES = tuple(tuple(s.encode(enc) for enc in ("ascii","utf-16le"))
+                    for s in ("optiscaler.ini","optiscaler.dll","optiscaler.pdb"))
+_PREFIXES = (b"optiscaler.", "optiscaler.".encode("utf-16le"))
+_OVERLAP = max(len(sig) for pair in _SIGNATURES for sig in pair)-1
+
+
+def _proxy_signatures(path):
     with path.open("rb") as f:
         if f.read(2)!=b"MZ":
             return False
-        f.seek(max(0,path.stat().st_size-4*1024*1024))
-        data=f.read(4*1024*1024).lower()
-    return sum(any(s.encode(enc) in data for enc in ("ascii","utf-16le"))
-               for s in ("optiscaler.ini","optiscaler.dll","optiscaler.pdb"))>=2
+        f.seek(max(0,os.fstat(f.fileno()).st_size-4*1024*1024))
+        tail = b""
+        found = set()
+        remaining = 4*1024*1024
+        while remaining:
+            block = f.read(min(PROXY_BLOCK,remaining))
+            if not block:
+                break
+            remaining -= len(block)
+            data = (tail + block).lower()
+            tail = data[-_OVERLAP:]
+            for encoding,prefix in enumerate(_PREFIXES):
+                if prefix not in data:
+                    continue
+                for index,pair in enumerate(_SIGNATURES):
+                    if index not in found and pair[encoding] in data:
+                        found.add(index)
+                        if len(found)==2:
+                            return True
+    return False
+
+
+@lru_cache(maxsize=128)
+def _preview_proxy(path,identity):
+    return _proxy_signatures(path)
+
+
+def is_proxy(path, *, preview=False):
+    if path.is_symlink() or not path.is_file():
+        return False
+    if preview:
+        st = path.stat()
+        return _preview_proxy(path,(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns))
+    return _proxy_signatures(path)
 
 
 FSR_MANIFEST = ".fsr4lite/manifest.json"
@@ -178,6 +215,8 @@ UNSAFE_MANIFEST = "Manifeste FSR4Lite incomplet ou incompatible. Utilise le gest
 
 def support_file(path,relative):
     if relative in EXTRAS:
+        if relative.endswith((".dll",".asi")):
+            return path.is_file() and not path.is_symlink() and cleanup.header(path).startswith(b"MZ")
         return True
     if relative not in EXTRA_DLLS and relative!=SDK_README:
         return False
@@ -236,7 +275,7 @@ def manifest_inventory(folder):
     return True,{proxy.casefold()[:-4]},sorted(files)
 
 
-def inventory(folder,full=False,extra=()):
+def inventory(folder,full=False,extra=(),*,preview=False):
     marker=folder/".fsr4lite"
     if marker.is_symlink() or (folder/FSR_MANIFEST).is_symlink() or (folder/FSR_MANIFEST).exists():
         return manifest_inventory(folder) if full else (True,set(),[])
@@ -245,29 +284,33 @@ def inventory(folder,full=False,extra=()):
     found=False
     for path in folder.iterdir():
         name=path.name.casefold()
-        if (name in PROXIES or name in extra) and is_proxy(path):
+        if (name in PROXIES or name in extra) and is_proxy(path,preview=preview and not full):
             hooks.add(name[:-4])
             files.append(path.name)
             found=True
         elif name in ("optiscaler.ini","optiscaler.log","optiscaler.dll"):
             found |= name!="optiscaler.log"
-            files.append(path.name)
+            if name!="optiscaler.dll":
+                files.append(path.name)
         elif name=="optiscaler":
             found=True
             if full and (path.is_symlink() or not path.is_dir()):
                 raise ValueError("Dossier OptiScaler inattendu. Utilise le gestionnaire d’origine.")
             if full and path.is_dir() and not path.is_symlink():
                 for p in path.rglob("*"):
-                    if support_file(p,p.relative_to(path).as_posix().casefold()):
+                    relative=p.relative_to(path).as_posix().casefold()
+                    if support_file(p,relative) and (relative!="optiscaler.dll" or is_proxy(p)):
                         files.append(p.relative_to(folder).as_posix())
     if not found:
         return False,set(),[]
+    if full and not hooks:
+        raise ValueError("Éléments OptiScaler ambigus. Aucune DLL de chargement reconnue. Vérifie le dossier du jeu avec le gestionnaire d’origine.")
     if full and any(not cleanup.regular(folder,n) for n in files):
         raise ValueError("Lien ou fichier partagé détecté. Utilise le gestionnaire d’origine.")
     return True,hooks,sorted(files)
 
 
-def scan(game,line,full=False):
+def scan(game,line,full=False,*,preview=False):
     if not game or game.get("native") or not game.get("install_found"):
         return False,None,set(),[]
     root=Path(game["install_path"]).resolve()
@@ -291,7 +334,7 @@ def scan(game,line,full=False):
     for folder in folders:
         if not folder.is_dir() or folder.resolve()!=folder or not folder.is_relative_to(root):
             continue
-        found,hooks,files=inventory(folder,full,extra)
+        found,hooks,files=inventory(folder,full,extra,preview=preview)
         if found:
             if result and full:
                 raise ValueError("Plusieurs installations détectées. Utilise leur gestionnaire d’origine.")
@@ -318,7 +361,7 @@ def inspect(game,line,data):
     if not data.get("mako") and detected(line,"mako"):
         result["mako"]=True
     if not data.get("opti") and not game.get("native"):
-        found,_,hooks,_=scan(game,line)
+        found,_,hooks,_=scan(game,line,preview=True)
         if found or detected(line,"opti",hooks):
             result["opti"]=True
     return result
@@ -364,7 +407,30 @@ def plan(game,line,data,kind):
     return dict(token=token,launch=launch,original=original,folder=folder,files=files)
 
 
-def preserve(cache,app,folder,files,line,commit):
+def restore_file(backup,folder,name,digest):
+    source=backup/"files"/name
+    target=folder/name
+    if folder.is_symlink() or not cleanup.safe(folder,name) or not cleanup.regular(backup,"files/"+name):
+        raise ValueError("Chemin de récupération inattendu.")
+    if target.exists():
+        if cleanup.regular(folder,name) and amd.sha256_file(target)==digest:
+            return
+        raise ValueError("Fichier réapparu entre-temps.")
+    # Publish a verified copy on the game's filesystem without replacing a concurrent file.
+    with tempfile.TemporaryDirectory(dir=target.parent,prefix=".optimako-recover-") as tmp:
+        staged=Path(tmp)/"copy"
+        shutil.copy2(source,staged)
+        if amd.sha256_file(staged)!=digest or not cleanup.safe(folder,name):
+            raise ValueError("Copie de récupération non vérifiée.")
+        if os.name=="nt":
+            staged.rename(target)  # On Windows rename refuses an existing destination.
+        else:
+            os.link(staged,target)
+    if not cleanup.regular(folder,name) or amd.sha256_file(target)!=digest:
+        raise ValueError("Fichier restauré non vérifié.")
+
+
+def preserve(cache,app,folder,files,line,commit,record=None):
     """Store a verified recovery copy before removing individual recognized files."""
     base=cache/"external-backups"
     if base.is_symlink():
@@ -381,6 +447,8 @@ def preserve(cache,app,folder,files,line,commit):
         shutil.copy2(folder/n,dest)
         if amd.sha256_file(dest)!=sha:
             raise ValueError("Copie de récupération non vérifiée.")
+    if record:
+        record(backup.name)
     try:
         for n,sha in files.items():
             if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=sha:
@@ -388,10 +456,16 @@ def preserve(cache,app,folder,files,line,commit):
             (folder/n).unlink()
             removed.append(n)
         commit()
-    except Exception:
+    except Exception as cause:
+        failures=[]
         for n in removed:
-            if cleanup.safe(folder,n) and not (folder/n).exists():
-                shutil.copy2(backup/"files"/n,folder/n)
+            try:
+                restore_file(backup,folder,n,files[n])
+            except Exception as exc:
+                failures.append(f"{n} ({exc})")
+        if failures:
+            raise ValueError(f"Nettoyage interrompu ({cause}). Restauration incomplète. "
+                             f"Vérifie external-backups/{backup.name}/files/ · "+", ".join(failures)) from cause
         raise
     if files:
         dirs={p for n in files for p in Path(n).parents if p.parts}

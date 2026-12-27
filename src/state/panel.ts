@@ -1,13 +1,17 @@
+import { t } from "../i18n.ts";
 import { useSyncExternalStore } from "react";
-import { timing, type LiveProfile, type Profile, type Tuning } from "../model";
+import { Router } from "@decky/ui";
+import { timing, partitionNeedsUpdate, type LiveProfile, type Profile, type Tuning } from "../model";
 import { store } from "./store";
 import { liveQueue } from "./liveQueue";
-import { game, confirmLaunch, liveMako } from "../backend";
-import { readLaunchOptions } from "../launchOptions";
+import { steamLimit } from "./steamLimit";
+import { cleanupStep, game, confirmLaunch, liveMako, syncPartition } from "../backend";
+import { readLaunchOptions, recoverExternalLaunch } from "../launchOptions";
 type PanelState = {
   profile?: LiveProfile;
   baseline?: LiveProfile;
   saving: boolean;
+  saveFailure?: "retry" | "failed";
   pending: boolean;
   msg: string;
 };
@@ -28,18 +32,35 @@ function createPanel(key: string, id: string, running: boolean) {
     }, 0);
   }
   function reset(saved: LiveProfile) {
-    enqueue = liveQueue(liveMako, saved, running, (msg, restore) => {
+    enqueue = liveQueue(liveMako, saved, running, (msg, restore, retry) => {
       const profile = state.read().profile;
       if (profile && restore)
         patch({
           profile: { ...profile, factor: restore.factor, mode: restore.mode, settings: restore.settings },
         });
-      patch({ saving: false, msg });
+      patch({ saving: false, msg, saveFailure: restore ? (retry ? "retry" : "failed") : undefined });
       release();
+    }, (outputLimit, refresh, appliedReal, appliedMultiplier) => {
+      const profile = state.read().profile;
+      if (profile) patch({ profile: {
+        ...profile, outputLimit, appliedReal, appliedMultiplier,
+        ...(refresh ? { refreshEstimated: false, settings: { ...profile.settings, refresh } } : {}),
+      } });
     });
     patch({ profile: saved, baseline: saved });
   }
+  function syncLimit(limit: number) {
+    const { profile, saving, pending } = state.read();
+    if (!running || !profile?.mako || !profile.settings.realFps || profile.unconfirmed || pending || saving) return;
+    const next = { ...profile, outputLimit: limit };
+    patch({ profile: next });
+    if (profile.factor && enqueue && partitionNeedsUpdate(next)) {
+      patch({ saving: true });
+      enqueue(next);
+    }
+  }
   return {
+    syncLimit,
     read: state.read,
     subscribe(fn: () => void) {
       const detach = state.subscribe(fn);
@@ -47,7 +68,17 @@ function createPanel(key: string, id: string, running: boolean) {
         loaded = true;
         (running ? Promise.resolve(null) : readLaunchOptions(Number(id)))
           .then(async (line) => {
-            const p = await game(id, running, running ? null : (line ?? ""));
+            let p = await game(id, running, running ? null : (line ?? ""));
+            if (!running && !("error" in p) && p.cleanupOperation) {
+              const msg = await recoverExternalLaunch(id, p.cleanupOperation, cleanupStep, () => !!Router.MainRunningApp);
+              patch({ msg: msg || t("Nettoyage terminé et vérifié.") });
+              line = await readLaunchOptions(Number(id));
+              p = await game(id, false, line);
+              if (!("error" in p) && p.cleanupOperation) {
+                loaded = false;
+                return;
+              }
+            }
             if ("error" in p) {
               loaded = false;
               patch({ msg: p.error });
@@ -58,20 +89,22 @@ function createPanel(key: string, id: string, running: boolean) {
               if (current !== null && (await confirmLaunch(id, current))) p.unconfirmed = false;
               else
                 patch({
-                  msg: "Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé.",
+                  msg: t("Options Steam non confirmées. Vérifie les propriétés puis réapplique le profil, jeu fermé."),
                 });
             } else if (p.expected && !p.note && !running) {
               const current = line;
               if (current !== null && current !== p.expected) {
-                p.note = "Options Steam modifiées. Vérifie-les avant de réappliquer le profil.";
+                p.note = t("Options Steam modifiées. Vérifie-les avant de réappliquer le profil.");
                 p.repair = true;
               }
             }
             reset({ ...p, id });
+            const limit = running && p.mako ? steamLimit() : null;
+            if (limit !== null) syncLimit(limit);
           })
           .catch(() => {
             loaded = false;
-            patch({ msg: "Impossible de charger le profil." });
+            patch({ msg: t("Impossible de charger le profil.") });
           });
       }
       return () => {
@@ -104,6 +137,31 @@ function createPanel(key: string, id: string, running: boolean) {
   };
 }
 const panels = new Map<string, ReturnType<typeof createPanel>>();
+export async function syncRunningLimit(app: string, limit: number): ReturnType<typeof syncPartition> {
+  for (const native of [false, true]) {
+    const panel = panels.get(JSON.stringify([app, native, true]));
+    if (!panel?.read().profile) continue;
+    const busy = () => panel.read().saving || panel.read().pending;
+    const deferred = busy();
+    if (!deferred) panel.syncLimit(limit);
+    const waiting = busy();
+    if (waiting) await new Promise<void>(resolve => {
+      const detach = panel.subscribe(() => {
+        if (busy()) return;
+        detach();
+        resolve();
+      });
+    });
+    const failure = panel.read().saveFailure;
+    if (waiting && failure) return failure;
+    // Let the watcher re-read the current game and Steam value after a draft save.
+    if (deferred) return "retry";
+    const p = panel.read().profile;
+    if (!p?.mako || !p.factor || !p.settings.realFps || p.unconfirmed) return "skip";
+    return p.outputLimit === limit && !partitionNeedsUpdate(p) ? "ok" : "failed";
+  }
+  return syncPartition(app, limit);
+}
 export function usePanel(id: string, native: boolean, running: boolean) {
   const key = JSON.stringify([id, native, running]);
   let panel = panels.get(key);

@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, type ReactNode } from "react";
 import { DialogButton, DialogHeader, Focusable, ModalRoot, type SingleDropdownOption } from "@decky/ui";
 
@@ -32,7 +33,7 @@ export function PickerModal({
           overflowY: "auto",
         }}
       >
-        {!options.length && <div>Aucun jeu installé détecté.</div>}
+        {!options.length && <div>{t("Aucun jeu installé détecté.")}</div>}
         {options.map((o, i) => (
           <DialogButton
             key={i}

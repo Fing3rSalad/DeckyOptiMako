@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { callable, toaster } from "@decky/api";
 type PluginRelease =
   | { status: "current"; version: string }
@@ -6,7 +7,7 @@ type PluginRelease =
   | { status: "error"; message: string };
 export const pluginRelease = callable<[string], PluginRelease>("plugin_release");
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
-export const previousVersion = callable<[Part, string], string>("previous_version");
+export const previousVersion = callable<[Part, string, boolean], string>("previous_version");
 export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");
 export const disableProfile = callable<[string, string, string], { launch?: string; error?: string }>(
   "disable_profile"
@@ -27,8 +28,8 @@ export async function status(wait = false) {
       toaster.toast({
         title: "OptiMako",
         body:
-          (names.length === 1 ? "Mise à jour disponible pour " : "Mises à jour disponibles pour ") +
-          names.join(" et "),
+          (names.length === 1 ? t("Mise à jour disponible pour ") : t("Mises à jour disponibles pour ")) +
+          names.join(t(" et ")),
       });
   }
   return state;
@@ -36,14 +37,17 @@ export async function status(wait = false) {
 export const update = callable<[string], boolean>("update");
 export const cleanupShortcut = callable<[string, string], string>("cleanup_shortcut");
 export const externalCleanup = callable<
-  [string, string, string, string],
-  { token?: string; launch?: string; files?: string[]; error?: string }
+  [string, string, string, string, string, string],
+  { token?: string; launch?: string; files?: string[]; error?: string; operation?: string; phase?: string; current?: string; detail?: string }
 >("external_cleanup");
+export const cleanupStep = (id: string, operation: string, step: "commit" | "resolve" | "ack" | "discard") =>
+  externalCleanup(id, "", "", "", step, operation);
 export const game = callable<[string, boolean, string | null], Profile | { error: string }>("game");
+export const syncPartition = callable<[string, number], "skip" | "retry" | "ok" | "written" | "failed">("sync_partition");
 export const preflight = callable<[string, string, boolean, boolean, string], string>("preflight");
 export const liveMako = callable<
-  [string, number, string, Tuning, boolean],
-  { error?: string; message?: string }
+  [string, number, string, Tuning, boolean, number | null],
+  { error?: string; message?: string; refresh?: number; retry?: boolean } & Pick<Profile, "outputLimit" | "appliedReal" | "appliedMultiplier">
 >("live_mako");
 export const confirmLaunch = callable<[string, string], boolean>("confirm_launch");
 export const configure = callable<

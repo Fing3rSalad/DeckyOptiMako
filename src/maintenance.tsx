@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { RefObject } from "react";
 import { toaster } from "@decky/api";
 import { disableBatch } from "./disableAll";
@@ -27,9 +28,9 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
   function componentAction(kind: Part, checkOnly: boolean) {
     if (kind === "nightly" && !checkOnly)
       return confirm(
-        "Installer OptiScaler Nightly ?",
-        "Version expérimentale. Deux DLL AMD sont téléchargées si nécessaire depuis des miroirs tiers et vérifiées par empreinte. Seul le cache Nightly sera modifié.",
-        "Installer",
+        t("Installer OptiScaler Nightly ?"),
+        t("Version expérimentale. Deux DLL AMD sont téléchargées si nécessaire depuis des miroirs tiers et vérifiées par empreinte. Seul le cache Nightly sera modifié."),
+        t("Installer"),
         () => runAction(kind, false)
       );
     return runAction(kind, checkOnly);
@@ -39,27 +40,30 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
     say("");
     try {
       const started = await runComponentAction(kind, checkOnly);
-      if (!started) say("Action indisponible. Vérifie l’état des composants et réessaie.");
+      if (!started) say(t("Action indisponible. Vérifie l’état des composants et réessaie."));
     } catch {
       error();
     } finally {
       wait(false);
     }
   }
-  function restoreVersion(kind: Part, version: string) {
+  function restoreVersion(kind: Part, version: string, recover = false) {
     confirm(
-      "Revenir à " + parts[kind] + " " + version + " ?",
-      kind === "opti" || kind === "nightly"
-        ? "Le cache sera restauré. Réapplique ensuite les profils concernés, jeu fermé."
-        : "Le moteur MAKO partagé sera restauré. Les profils resteront inchangés.",
-      "Restaurer",
+      (recover ? t("Récupérer ") : t("Revenir à ")) + parts[kind] + " " + version + " ?",
+      recover
+        ? t("Mise à jour interrompue. Les fichiers MAKO connus seront rétablis. Les fichiers différents seront conservés dans mako-recovery-* dans les données OptiMako.")
+        : kind === "opti" || kind === "nightly"
+        ? t("Le cache sera restauré. Réapplique ensuite les profils concernés, jeu fermé.")
+        : t("Le moteur MAKO partagé sera restauré. Les profils resteront inchangés."),
+      t("Restaurer"),
       async () => {
         wait(true);
         try {
-          const problem = await previousVersion(kind, version);
+          if (Router.MainRunningApp) return say(t("Ferme le jeu avant de restaurer un composant."));
+          const problem = await previousVersion(kind, version, recover);
           await loadComponents();
           if (problem) say(problem);
-          else success("Version restaurée.");
+          else success(t("Version restaurée."));
         } catch {
           error();
         } finally {
@@ -72,31 +76,34 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
     wait(true);
     try {
       const eligible = await orphans.refresh();
+      if (Router.MainRunningApp) return say(t("Ferme le jeu avant de nettoyer les profils."));
       if (!eligible.some((p) => p.id === item.id && p.token === item.token))
-        return say("La liste a changé. Réessaie.");
+        return say(t("La liste a changé. Réessaie."));
       if (item.shortcutCleanup) {
         const problem = await cleanupShortcut(item.id, item.token);
         if (problem) return say(problem);
         games.clear();
         void activeProfiles.refresh().catch(() => {});
         void orphans.refresh().catch(() => {});
-        return success("Intégrations retirées. Profil conservé.");
+        return success(t("Intégrations retirées. Profil conservé."));
       }
       if (item.active && !isShortcut(Number(item.id))) {
         const current = await readLaunchOptions(Number(item.id));
+        if (Router.MainRunningApp) return say(t("Jeu lancé. Profil conservé."));
         if (current === item.written && current !== item.original) {
           if (!writeLaunchOptions(Number(item.id), item.original))
-            return say("Écriture Steam impossible. Profil conservé.");
+            return say(t("Écriture Steam impossible. Profil conservé."));
           await new Promise((resolve) => setTimeout(resolve, timing.orphanConfirm));
           if ((await readLaunchOptions(Number(item.id))) !== item.original)
-            return say("Options Steam non confirmées. Profil conservé.");
-        } else if (current !== item.original) return say("Options Steam à vérifier. Profil conservé.");
+            return say(t("Options Steam non confirmées. Profil conservé."));
+        } else if (current !== item.original) return say(t("Options Steam à vérifier. Profil conservé."));
       }
+      if (Router.MainRunningApp) return say(t("Jeu lancé. Profil conservé."));
       const problem = await forgetProfile(item.id, item.token);
       if (problem) say(problem);
       else {
         games.clear();
-        success("Profil supprimé.");
+        success(t("Profil supprimé."));
         void activeProfiles.refresh().catch(() => {});
         void orphans.refresh().catch(() => {});
       }
@@ -118,10 +125,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       onDialog(true);
       showModal(
         <PickerModal
-          title="Profils de jeux absents"
+          title={t("Profils de jeux absents")}
           onDialog={onDialog}
           options={items.map((item) => ({
-            label: item.name + (item.removalOnly || item.shortcutCleanup ? " · À nettoyer" : ""),
+            label: item.name + (item.removalOnly || item.shortcutCleanup ? t(" · À nettoyer") : ""),
             data: item.id,
           }))}
           onPick={(o) => {
@@ -129,10 +136,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
             if (item?.shortcutCleanup) {
               requestAnimationFrame(() =>
                 confirm(
-                  "Nettoyer ce raccourci supprimé ?",
+                  t("Nettoyer ce raccourci supprimé ?"),
                   item.name +
-                    " · Retire uniquement les fichiers gérés par OptiMako. Le profil sera conservé. Aucune option Steam ne sera écrite.",
-                  "Nettoyer",
+                    t(" · Retire uniquement les fichiers gérés par OptiMako. Le profil sera conservé. Aucune option Steam ne sera écrite."),
+                  t("Nettoyer"),
                   () => removeOrphan(item)
                 )
               );
@@ -142,10 +149,10 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
             if (item)
               requestAnimationFrame(() =>
                 confirm(
-                  "Supprimer ce profil ?",
+                  t("Supprimer ce profil ?"),
                   item.name +
-                    " · Vérifie que le jeu est désinstallé et que toutes les bibliothèques sont connectées. Les réglages OptiMako et MAKO de ce jeu seront supprimés. Les options Steam gérées seront rétablies si nécessaire. Les jeux et sauvegardes ne seront pas touchés.",
-                  "Supprimer",
+                    t(" · Vérifie que le jeu est désinstallé et que toutes les bibliothèques sont connectées. Les réglages OptiMako et MAKO de ce jeu seront supprimés. Les options Steam gérées seront rétablies si nécessaire. Les jeux et sauvegardes ne seront pas touchés."),
+                  t("Supprimer"),
                   () => removeOrphan(item)
                 )
               );
@@ -154,7 +161,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       );
     } catch {
       onDialog(false);
-      error();
+      say(t("Impossible de vérifier les jeux et raccourcis Steam. Réessaie après la synchronisation de Steam."));
     } finally {
       wait(false);
     }
@@ -174,13 +181,13 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       const names = items.map((item) => item.name).join(", ");
       const preview = names.length > 155 ? names.slice(0, 152) + "…" : names;
       confirm(
-        "Désactiver toutes les intégrations ?",
+        t("Désactiver toutes les intégrations ?"),
         items.length +
-          (items.length === 1 ? " jeu" : " jeux") +
+          (items.length === 1 ? t(" jeu") : t(" jeux")) +
           " · " +
           preview +
-          ". Retire OptiScaler et ses extensions, désactive MAKO et restaure les options Steam. Les profils et réglages sont conservés. Les jeux en conflit seront ignorés.",
-        "Tout désactiver",
+          t(". Retire OptiScaler et ses extensions, désactive MAKO et restaure les options Steam. Les profils et réglages sont conservés. Les jeux en conflit seront ignorés."),
+        t("Tout désactiver"),
         async () => {
           if (disabling.read()) return;
           disabling.write(true);
@@ -194,7 +201,7 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
               say
             );
             games.clear();
-            const summary = done + "/" + items.length + " profils désactivés et confirmés par Steam.";
+            const summary = done + "/" + items.length + t(" profils désactivés et confirmés par Steam.");
             if (failures.length) say([summary, ...failures].join(" · "));
             else success(summary);
             toaster.toast({ title: "OptiMako", body: summary + (failures.length ? " " + failures[0] : "") });

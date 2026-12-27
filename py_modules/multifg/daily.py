@@ -46,6 +46,7 @@ class Daily:
         self.notified = {}
         self.stamp = ""
         self.latest = {}
+        self.success = {}
         try:
             data = json.loads(path.read_text())
             stamp = datetime.fromisoformat(data["checked"])
@@ -56,14 +57,26 @@ class Daily:
             for values in (self.latest,self.notified):
                 if releases.is_nightly(values.get("opti")):
                     values.setdefault("nightly",values.pop("opti"))
+            for k,row in data.get("success",{}).items():
+                if k in releases.SOURCES and isinstance(row,dict) and number(row.get("version")):
+                    try:
+                        date = datetime.fromisoformat(row.get("date","")).date().isoformat()
+                        self.success[k] = dict(version=row["version"],date=date)
+                    except (TypeError,ValueError):
+                        pass
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            self.latest, self.notified, self.stamp = {}, {}, ""
+            self.latest, self.notified, self.stamp, self.success = {}, {}, "", {}
+
+    def record(self,key,version):
+        self.latest[key] = version
+        self.success[key] = dict(version=version,date=datetime.now().date().isoformat())
+        self.save()
 
     def save(self):
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(dict(checked=self.stamp,latest=self.latest,notified=self.notified)))
+            tmp.write_text(json.dumps(dict(checked=self.stamp,latest=self.latest,notified=self.notified,success=self.success)))
             tmp.replace(self.path)
         except OSError:
             log.exception("Enregistrement de la vérification quotidienne")
@@ -100,12 +113,13 @@ class Daily:
         self.task = asyncio.create_task(self.check())
 
     async def check(self):
+        slots = asyncio.Semaphore(2)
         async def fetch(key):
             try:
-                asset = await asyncio.to_thread(releases.latest,key)
+                async with slots:
+                    asset = await asyncio.to_thread(releases.latest,key)
                 if number(asset["version"]):
-                    self.latest[key] = asset["version"]
-                    self.save()
+                    self.record(key,asset["version"])
             except Exception:
                 log.exception("Vérification indisponible pour %s",key)
         await asyncio.gather(*(fetch(key) for key in self.keys))
@@ -116,7 +130,7 @@ class Daily:
         alerts = {k:self.latest[k] for k,a in actions.items()
                   if a == "update" and action(self.notified.get(k),self.latest[k],False)!="current"}
         return dict(latest=self.latest.copy(), checking=checking, checked=self.stamp,
-                    actions=actions, alerts=alerts)
+                    actions=actions, alerts=alerts, lastSuccess=self.success.copy())
 
     def claim(self, installed):
         alerts = self.status(installed)["alerts"]

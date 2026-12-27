@@ -7,6 +7,23 @@ timing.steamConfirm = 1;
 const items = ["45", "46", "47", "3885287337"].map((id) => ({ id, name: "Game " + id, token: "key" }));
 const noop = () => {};
 
+test("A game starting during the final Steam read prevents the batch write", async () => {
+  let reads = 0, writes = 0, confirmations = 0;
+  globalThis.SteamClient = { Apps: {
+    RegisterForAppDetails(id, cb) {
+      reads++;
+      cb({ strLaunchOptions: writes ? "original" : "managed" });
+    },
+    SetAppLaunchOptions() { writes++; },
+  }};
+  const result = await disableBatch(items, async () => ({ launch: "original" }),
+    async () => { confirmations++; return true; }, () => reads >= 2, noop);
+  assert.equal(writes, 0);
+  assert.equal(confirmations, 0);
+  assert.equal(result.done, 0);
+  assert.match(result.failures[0], /Jeu lancé/);
+});
+
 test("Batch skips conflicts and restores empty and complex Steam lines independently", async () => {
   const values = new Map(items.map((item) => [Number(item.id), "managed"]));
   const shortcut = 'env X=1 %command% "long title"';

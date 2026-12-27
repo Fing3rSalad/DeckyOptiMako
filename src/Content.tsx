@@ -1,3 +1,4 @@
+import { t, subscribeLanguage, language, followSteam } from "./i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Focusable, GamepadButton, showModal } from "@decky/ui";
 import { scroller, useTouchScroll } from "./touchScroll";
@@ -30,6 +31,7 @@ import { OptiSection } from "./components/OptiSection";
 import { ComponentsSection } from "./components/ComponentsSection";
 
 export function Content() {
+  useSyncExternalStore(subscribeLanguage, language);
   const ref = useRef<HTMLDivElement>(null);
   const settings = useTouchScroll<HTMLDivElement>();
   const [page, setPage] = useState<Page>("Framegen");
@@ -63,7 +65,10 @@ export function Content() {
   const info = useSyncExternalStore(components.subscribe, components.read);
   const bulk = useSyncExternalStore(disabling.subscribe, disabling.read);
   const busy = bulk || pending || !info || info.busy;
-  const error = () => say(connectionError);
+  useEffect(() => {
+    return visible ? followSteam(SteamClient.Settings) : undefined;
+  }, [visible]);
+  const error = () => say(t(connectionError));
   useEffect(() => {
     if (!app) {
       setRecord(undefined);
@@ -95,8 +100,8 @@ export function Content() {
       showModal(
         <PickerModal
           onDialog={onDialog}
-          title="Choisir un jeu"
-          options={games.map((g) => ({ data: g.id, label: g.name + (g.shortcut ? " · Hors Steam" : "") }))}
+          title={t("Choisir un jeu")}
+          options={games.map((g) => ({ data: g.id, label: g.name + (g.shortcut ? t(" · Hors Steam") : "") }))}
           onPick={(o) => {
             const chosen = games.find((g) => g.id === String(o.data));
             if (chosen) {
@@ -136,12 +141,12 @@ export function Content() {
     ((profile.opti && !info.installed[optiKey(profile.channel)]) || (profile.mako && !info.installed.mako));
   const { advanced, config, setConfig, setAdvanced } = useFolds(app);
   const { showMako, showOptiSection } = sections(profile, running, native);
-  const shortcuts = menuShortcuts(refMode).map(([name, key]) => key + " pour " + name).join(" · ");
+  const shortcuts = menuShortcuts(refMode).map(([name, key]) => key + t(" pour ") + name).join(" · ");
   const available = visibleParts(
     native,
     refMode,
     id,
-    info?.installed.ref,
+    info?.installed.ref || info?.repairRef,
     patcher,
     info?.installed.patcher,
     profile?.channel,
@@ -165,7 +170,7 @@ export function Content() {
       <PanelStyles />
       <PageBar
         page={page}
-        profileName={selected ? gameName || "Jeu Steam " + selected.appid : undefined}
+        profileName={selected ? gameName || t("Jeu Steam ") + selected.appid : undefined}
         onFocusBar={scrollToStart}
         currentPage={currentPage}
         navigate={navigate}
@@ -188,7 +193,7 @@ export function Content() {
           busy={busy}
           missing={missing}
           applyProfile={applyProfile}
-          warning={unavailable ? "Jeu non installé ou bibliothèque inaccessible." : warning}
+          warning={unavailable ? t("Jeu non installé ou bibliothèque inaccessible.") : warning}
           running={running}
           native={native}
           showMako={showMako}

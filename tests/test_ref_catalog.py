@@ -64,6 +64,52 @@ class RefCatalogTests(unittest.TestCase):
             self.assertEqual(ref.plan("2246340",cache=self.cache),"standard")
             self.assertEqual(len(list(self.cache.glob("*.dll"))),1)
 
+    def test_repair_same_revision_preserves_divergent_dll_and_caches_digest(self):
+        self.install(1500,ROWS)
+        dll=next(self.cache.glob("*.dll"))
+        with patch.object(ref.amd,"sha256_file",wraps=ref.amd.sha256_file) as digest:
+            self.assertEqual(ref.installed(self.cache),"r1500")
+            self.assertEqual(ref.installed(self.cache),"r1500")
+            self.assertEqual(digest.call_count,1)
+            dll.write_bytes(b"x"*1_000_000)
+            self.assertEqual(ref.installed(self.cache),"")
+            self.assertEqual(digest.call_count,2)
+        self.assertEqual(ref.damaged_version(self.cache),"r1500")
+        self.install(1500,ROWS)
+        self.assertEqual(ref.installed(self.cache),"r1500")
+        self.assertEqual(next(self.cache.glob("recovery-*/*.dll")).read_bytes(),b"x"*1_000_000)
+        self.assertEqual(ref.download(self.cache),dll)
+
+    def test_missing_dll_can_be_repaired_and_upgrade_keeps_unknown_bytes(self):
+        self.install(1500,ROWS)
+        dll=next(self.cache.glob("*.dll"))
+        dll.unlink()
+        self.assertEqual(ref.installed(self.cache),"")
+        self.assertEqual(ref.damaged_version(self.cache),"r1500")
+        self.install(1500,ROWS)
+        self.assertEqual(ref.installed(self.cache),"r1500")
+        dll.write_bytes(b"personal")
+        self.install(1501,ROWS)
+        self.assertEqual(dll.read_bytes(),b"personal")
+        self.assertEqual(ref.installed(self.cache),"r1501")
+
+    def test_repair_manifest_failure_restores_divergent_dll(self):
+        self.install(1500,ROWS)
+        next(self.cache.glob("*.dll")).write_bytes(b"personal")
+        before=self.snapshot()
+        with patch.object(Path,"replace",side_effect=OSError("disk full")),self.assertRaises(OSError):
+            self.install(1500,ROWS)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_repair_rejects_mismatched_known_digest(self):
+        self.install(1500,ROWS)
+        meta=self.cache/"current.json"
+        meta.write_text(json.dumps(dict(ref.metadata(self.cache),sha="0"*64)))
+        before=self.snapshot()
+        with self.assertRaisesRegex(ValueError,"Conflit"):
+            self.install(1500,ROWS)
+        self.assertEqual(self.snapshot(),before)
+
     def test_invalid_catalogs_leave_previous_installation_intact(self):
         self.install(1481,ROWS)
         before=self.snapshot()

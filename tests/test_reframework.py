@@ -28,6 +28,7 @@ class RefTests(unittest.TestCase):
         (self.bundle/"dxgi.dll").write_bytes(b"proxy")
         (self.bundle/"OptiScaler.ini").write_text("Dxgi=auto\nRestoreComputeSignature=auto\nLoadReshade=auto\nDx12Upscaler=fsr31\n")
         (self.bundle/"OptiScaler"/ref.amd.UPSCALER).write_bytes(b"fixture")
+        games.opti_cache.seal(self.bundle)
         self.dll=base/"dinput8.dll"
         self.dll.write_bytes(b"fixture")
         for mock in (patch.object(games.Target,"_is_game_running",return_value=False),
@@ -145,6 +146,8 @@ class RefTests(unittest.TestCase):
     def test_modified_ini_kept_without_dll(self):
         ini=self.bundle/"OptiScaler/fakenvapi.ini"
         ini.write_text("default")
+        (self.bundle/games.opti_cache.MANIFEST).unlink()
+        games.opti_cache.seal(self.bundle)
         old=self.deploy()
         (self.root/"OptiScaler/fakenvapi.ini").write_text("custom")
         self.deploy(old,False)
@@ -257,6 +260,8 @@ class RefTests(unittest.TestCase):
         template=self.bundle/"OptiScaler.ini"
         required="Dx11Upscaler=fsr31_12\nUpscalerIndex=0\nOptiDllPath=OptiScaler\nFsr4Update=true\nFsr4ForceEnableInt8=3\nFGOutput=nofg\n"
         template.write_text(template.read_text()+required+"[DLSS]\nPreset=auto\n[DLSSD]\nPreset=auto\n")
+        (self.bundle/games.opti_cache.MANIFEST).unlink()
+        games.opti_cache.seal(self.bundle)
         old=self.deploy()
         self.runtime()
         (self.root/ref.CONFIG).write_text("REFrameworkConfig_MenuOpen=true\nREFrameworkConfig_MenuKey_V2=46\nGraphics_UltrawideFix=false\nGraphics_Ultrawide16x10Mode=true\nCamera_FOV=94\n")
@@ -266,6 +271,8 @@ class RefTests(unittest.TestCase):
         (self.root/"OptiScaler.ini").write_text(saved)
         self.deploy(old,False)
         template.write_text(template.read_text()+"NewSetting=new\n")
+        (self.bundle/games.opti_cache.MANIFEST).unlink()
+        games.opti_cache.seal(self.bundle)
         for _ in range(2):
             old=self.deploy()
             ini=(self.root/"OptiScaler.ini").read_text()
@@ -307,6 +314,8 @@ class RefTests(unittest.TestCase):
     def test_changed_again_after_restore(self):
         ini=self.bundle/"OptiScaler/fakenvapi.ini"
         ini.write_text("[fakenvapi]\nQuality=default\n")
+        (self.bundle/games.opti_cache.MANIFEST).unlink()
+        games.opti_cache.seal(self.bundle)
         for value in ("one","two"):
             old=self.deploy()
             (self.root/"OptiScaler/fakenvapi.ini").write_text("[fakenvapi]\nQuality="+value+"\n")
@@ -356,6 +365,23 @@ class RefTests(unittest.TestCase):
         self.assertIn(b"MenuKey_V2=121\r\n",cfg)
         self.assertNotIn(b"\n",cfg.replace(b"\r\n",b""))
 
+    def test_unfinished_backup_is_never_a_restore_source(self):
+        cache=self.bundle.parent
+        ini=self.root/"OptiScaler.ini"
+        ini.write_text("; OptiScaler\nScale=1.2")
+        with games.cleanup.archive(self.root,[ini.name],cache,ref.RISE) as previous:
+            pass
+        ini.write_text("; OptiScaler\nScale=1.4")
+        copy=games.cleanup.shutil.copy2
+        def interrupted(src,dst):
+            copy(src,dst)
+            self.assertEqual(games.cleanup.archives(cache,ref.RISE),[previous])
+            raise OSError("interruption")
+        with patch.object(games.cleanup.shutil,"copy2",interrupted),self.assertRaises(OSError):
+            with games.cleanup.archive(self.root,[ini.name],cache,ref.RISE):
+                self.fail("incomplete")
+        self.assertEqual(games.cleanup.archives(cache,ref.RISE),[previous])
+
     def test_partial_backup_preserves_other_preferences(self):
         self.runtime_files = {"OptiScaler.ini":"sharpness","ref_ui.ini":"layout",
                               ref.CONFIG:"settings","OptiScaler/fakenvapi.ini":"aux"}
@@ -391,6 +417,8 @@ class RefTests(unittest.TestCase):
     def test_shortcuts_after_reactivation(self):
         template=self.bundle/"OptiScaler.ini"
         template.write_text(template.read_text()+"ShortcutKey=auto\n")
+        (self.bundle/games.opti_cache.MANIFEST).unlink()
+        games.opti_cache.seal(self.bundle)
         old=self.deploy()
         self.assertIn("MenuKey_V2=121",(self.root/ref.CONFIG).read_text())
         self.runtime()

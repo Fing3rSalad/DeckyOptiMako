@@ -98,6 +98,7 @@ class OptiMakoTests(unittest.TestCase):
             self.addCleanup(sha.stop)
             for name in ("dxgi.dll","version","OptiScaler.ini"):
                 (bundle/name).write_text("v1")
+            games.opti_cache.seal(bundle)
             old=games.deploy(game,bundle,None,True)
             old.pop("hook")
             (root/"WINMM.dll").write_text("original")
@@ -146,6 +147,7 @@ class OptiMakoTests(unittest.TestCase):
             self.addCleanup(sha.stop)
             for n in ("dxgi.dll","version","OptiScaler.ini"):
                 (bundle/n).write_text("v1")
+            games.opti_cache.seal(bundle)
             proxy=root/"dxgi.dll"
             proxy.write_text("original")
             with self.assertRaises(ValueError):
@@ -167,6 +169,8 @@ class OptiMakoTests(unittest.TestCase):
             extra.parent.rmdir()
             info=games.deploy(game,bundle,None,True)
             (bundle/"dxgi.dll").write_text("v2")
+            (bundle/games.opti_cache.MANIFEST).unlink()
+            games.opti_cache.seal(bundle)
             info=games.deploy(game,bundle,info,True)
             self.assertEqual(proxy.read_text(),"v2")
             games.deploy(game,bundle,info,False)

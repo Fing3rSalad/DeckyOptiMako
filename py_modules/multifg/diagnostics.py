@@ -12,7 +12,8 @@ def health(cache, patch):
     meta = patch.get("reframework")
     if meta:
         required[ref.filename(meta["mode"])] = meta["sha"]
-    required.update(games.support_files(cache/("nightly" if releases.is_nightly(patch.get("version")) else "opti"),patch))
+    bundle = cache/("nightly" if releases.is_nightly(patch.get("version")) else "opti")
+    required.update(games.support_files(bundle,patch))
     missing = []
     for name,expected in required.items():
         path = folder/name
@@ -27,7 +28,7 @@ def health(cache, patch):
         return "Dossier OptiScaler non reconnu. Vérifie son origine avant de continuer.",False
     if missing:
         return f"{missing[0]} absent. Réapplique le profil, jeu fermé.",True
-    if patch.get("patcher") and not op.enabled(folder/"OptiScaler.ini"):
+    if patch.get("patcher") and not op.enabled(folder/"OptiScaler.ini",patch,bundle):
         return "Chargement OptiPatcher désactivé. Réapplique le profil, jeu fermé.",True
     return "",False
 
@@ -89,14 +90,31 @@ def rendering(folder):
 
 def mako_health(home, app, written):
     # Check only known paths, never execute or follow arbitrary arguments from Steam.
+    try:
+        args = shlex.split(written)
+    except ValueError:
+        return "Options MAKO illisibles. Vérifie les propriétés Steam."
     for name in ("mako-launch", "mako-run"):
         binary = home/".local/bin"/name
-        if shlex.quote(str(binary))+" %command%" in written and not binary.is_file():
+        if str(binary) in args and not binary.is_file():
             return "Lanceur MAKO absent. Réinstalle MAKO ou désactive-le avant de lancer le jeu."
     for prefix in ("optimako", "legion"):
         config = home/".config/mako-render"/f"{prefix}-{app}.conf"
-        if "MAKO_LAUNCH_CONFIG="+shlex.quote(str(config))+" " in written and not config.is_file():
+        if "MAKO_LAUNCH_CONFIG="+str(config) in args and not config.is_file():
             return "Configuration de lancement MAKO absente. Réapplique le profil."
+    expected = f"legion-{app}" if f"MAKO_PROFILE=legion-{app}" in args else f"optimako-{app}"
+    try:
+        conf = home/".config/mako-render/conf.toml"
+        doc = games.mako_document(conf.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "Configuration MAKO absente (conf.toml). Réapplique le profil."
+    except (OSError,ValueError):
+        return "Configuration MAKO illisible. Vérifie conf.toml."
+    count = sum(p["name"] == expected for p in doc.get("profile",[]))
+    if not count:
+        return "Profil MAKO absent de conf.toml. Réapplique le profil."
+    if count > 1:
+        return "Profil MAKO en double dans conf.toml. Réapplique le profil."
     return ""
 
 
@@ -144,6 +162,7 @@ def inspect(home, cache, app, data, running):
             note = " ".join(filter(None,(note,problem)))
             repair = True
     session = {}
+    applied = {}
     if running and data.get("mako"):
         session = games.live_session(home,app)
         applied = session.get("applied",{})
@@ -165,6 +184,7 @@ def inspect(home, cache, app, data, running):
         status.append(label)
     return dict(note=note,repair=repair,loaded=loaded,issues=issues,indicators=indicators,live=" · ".join(status),
                 displayHz=session.get("display_refresh_hz"), outputLimit=session.get("partitioned_output_limit_fps"),
+                appliedReal=applied.get("partitioned_real_fps"), appliedMultiplier=applied.get("multiplier"),
                 expected=data.get("written") if not running and (patch or data.get("mako")) else None)
 
 
@@ -190,6 +210,7 @@ def preflight(home, app, current, data, opti, mako, hook, records):
         folder,exe = games.Target()._guess_patch_target(game)
         if not exe or not folder.resolve().is_relative_to(root):
             return "Exécutable Windows introuvable."
+    cleanup.check_pending(folder)
     mode = game.get("ref_mode","")
     if mode:
         ref.check(folder,old,mode)
@@ -225,6 +246,7 @@ def preserve_replaced(game,cache,app,patch,confirmed):
             not game.get("settled",True) or games.Target()._is_game_running(game)
             or replacements(cache,patch)!=confirmed):
         raise ValueError("Le dossier a changé. Rouvre le profil avant la réparation.")
+    cleanup.check_pending(folder)
     dest=cache/"preserved"
     if dest.is_symlink():
         raise ValueError("Dossier de conservation inattendu.")

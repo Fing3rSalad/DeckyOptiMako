@@ -1,4 +1,6 @@
 """Profils MAKO et déploiement réversible d’OptiScaler."""
+import hashlib
+import os
 import re
 import shlex
 from contextlib import contextmanager
@@ -6,8 +8,12 @@ import json
 import shutil
 import subprocess
 import tempfile
+try:
+    import tomllib
+except ImportError:  # Python 3.10 in older Decky installations
+    tomllib = None
 from pathlib import Path
-from . import optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore
+from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore
 from .target import Target
 from .releases import enable_dx11, is_nightly, DRIVERS
 
@@ -118,14 +124,32 @@ def original_options(app, current, old, home):
     """Strip only the wrappers previously written for this game."""
     if not old:
         return current
-    if current == old["written"] or current == old.get("pending_from"):
+    if current in (old["original"],old["written"],old.get("pending_from")):
         return old["original"]
     # Steam users often prepend environment variables. Only peel off a complete
     # generated prefix copied verbatim from the saved launch command.
     patch = old.get("opti")
+    if not (patch or old.get("mako")):
+        return current
+    conflict = "Options Steam modifiées. Vérifie les paramètres OptiScaler ou MAKO avant le retrait."
+    def check_remainder(text):
+        before = text.partition("%command%")[0]
+        if patch and old["written"].startswith("WINEDLLOVERRIDES=") and old["written"].split()[0] in before:
+            raise ValueError(conflict)
+        if old.get("mako") and (RUN.search(text) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=|\bmako-(?:run|launch)\b",before)):
+            raise ValueError(conflict)
+
+    if current.count("%command%")>1:
+        raise ValueError(conflict)
+    if "%command%" not in current:
+        # A replacement consisting solely of game arguments is valid. Without
+        # the placeholder there is no reliable boundary for a partial wrapper.
+        check_remainder(current)
+        if not old.get("mako"):
+            return current
     line = current
     head = ""
-    if (patch or old.get("mako")) and "%command%" in old["written"]:
+    if "%command%" in old["written"]:
         generated = old["written"].split("%command%",1)[0] + "%command%"
         offset = current.find(generated)
         if offset>0 and current[offset-1].isspace() and current.count("%command%")==1:
@@ -156,27 +180,26 @@ def original_options(app, current, old, home):
         for binary in ("mako-launch", "mako-run"):
             wrapper = shlex.quote(str(home/".local/bin"/binary))+" %command%"
             if wrapper.replace("%command%",exported+"%command%") in old["written"]:
-                line = line.replace(wrapper, "%command%", 1)
+                line = re.sub(r"(?<!\S)"+re.escape(wrapper), "%command%", line, count=1)
     # Keep manual additions while removing only the API option we supplied.
     if (patch and app==op.PALWORLD and not API_OPTION.search(old["original"])
             and "%command% -dx12" in old["written"]):
         line = re.sub(r"%command% -dx12(?=\s|$)","%command%",line,count=1)
     # If an edit split a generated block, do not report success and discard
     # the only record of the wrapper still in Steam.
-    if "%command%" in line:
-        before = line.split("%command%",1)[0]
-        if ((patch and old["written"].startswith("WINEDLLOVERRIDES=") and old["written"].split()[0] in before)
-                or (old.get("mako") and (RUN.search(line) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=",before)))):
-            raise ValueError("Options Steam modifiées. Vérifie les paramètres OptiScaler ou MAKO avant le retrait.")
-    return head+line
+    line = head+line
+    check_remainder(line)
+    return line
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, *, expected=...):
     path.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
     try:
         tmp.write_bytes(data)
+        if expected is not ... and _identity(path)!=expected:
+            raise ValueError("Le profil a changé. Rouvre le panneau.")
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -265,6 +288,16 @@ def effective_smooth(opts):
     return opts["smooth"] and not opts["realFps"] and not effective_cap(opts)
 
 
+def partition_settings(opts, limit=None):
+    """Derive renderer values without changing the saved preference."""
+    if not opts["realFps"]:
+        return opts
+    output = opts["refresh"]
+    if type(limit) in (int, float) and 1 < limit < output and int(limit) == limit:
+        output = int(limit)
+    return dict(opts, refresh=output, realFps=min(opts["realFps"], output-1))
+
+
 def multiplier(factor, opts):
     if not opts["realFps"]:
         return factor or 2
@@ -287,47 +320,85 @@ def matches(applied, factor, opts):
     return all(applied.get(k) == v for k,v in expected.items())
 
 
-def process_matches(folder,ticks):
+def process_ticks(folder):
     try:
         stat = (folder/"stat").read_text().rsplit(")",1)[1].split()
-        return stat[0] != "Z" and int(stat[19]) == ticks
+        if stat[0] != "Z":
+            return int(stat[19])
     except (OSError,ValueError,IndexError):
-        return False
+        pass
+    return None
 
 
-def flatpak_process(proc,pid,ticks):
-    # Flatpak reports the PID inside its namespace. Start ticks are shared.
-    for folder in proc.glob("[0-9]*"):
-        if not process_matches(folder,ticks):
-            continue
-        try:
-            ids = next(line.split()[1:] for line in (folder/"status").read_text().splitlines()
-                       if line.startswith("NSpid:"))
-            if len(ids)>1 and ids[-1]==str(pid):
-                info = (folder/"root/.flatpak-info").read_text()
-                if any(FLATPAK_ID.fullmatch(v[5:]) for v in info.splitlines() if v.startswith("name=")):
-                    return True
-        except (OSError,StopIteration,UnicodeError):
-            continue
+def flatpak_matches(folder,pid):
+    try:
+        ids = next(line.split()[1:] for line in (folder/"status").read_text().splitlines()
+                   if line.startswith("NSpid:"))
+        if len(ids)>1 and ids[-1]==str(pid):
+            info = (folder/"root/.flatpak-info").read_text()
+            return any(FLATPAK_ID.fullmatch(v[5:]) for v in info.splitlines() if v.startswith("name="))
+    except (OSError,StopIteration,UnicodeError):
+        pass
     return False
 
 
-def live_session(home, app, proc=Path("/proc")):
+def live_session(home, app, proc=Path("/proc"), *, hint=None):
     folder = home / ".config/mako-render/runtime-state"
+    # A hint belongs to one confirmation only. Never reuse a previous JSON or PID check.
+    def read(path):
+        state = json.loads(path.read_text())
+        pid = int(state["pid"])
+        ticks = state["process_start_ticks"]
+        if pid <= 0 or type(ticks) is not int or (app is not None and
+                state["applied"]["name"] not in (f"legion-{app}",f"optimako-{app}")):
+            raise ValueError
+        return state,pid,ticks
+
+    errors = (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError)
+    if hint:
+        path,host = hint["path"],hint["host"]
+        try:
+            state,pid,ticks = read(path)
+            if process_ticks(host)==ticks and (host==proc/str(pid) or (
+                    (home/".var/app").is_dir() and flatpak_matches(host,pid))):
+                return state
+        except errors:
+            pass
+        hint.clear()
+
+    hosts = None
     for path in folder.glob("*-frame-generation-*.json"):
         try:
-            state = json.loads(path.read_text())
-            pid = int(state["pid"])
-            if pid <= 0 or state["applied"]["name"] not in (f"legion-{app}",f"optimako-{app}"):
-                continue
-            ticks = state["process_start_ticks"]
-            if process_matches(proc/str(pid),ticks) or (
-                (home/".var/app").is_dir() and flatpak_process(proc,pid,ticks)
-            ):
-                return state
-        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            state,pid,ticks = read(path)
+            host = proc/str(pid)
+            if process_ticks(host)!=ticks:
+                if not (home/".var/app").is_dir():
+                    continue
+                # Several stale states can refer to the same game. Index /proc once.
+                if hosts is None:
+                    hosts = {}
+                    with os.scandir(proc) as entries:
+                        for candidate in entries:
+                            if candidate.name.isdigit():
+                                started = process_ticks(proc/candidate.name)
+                                if started is not None:
+                                    hosts.setdefault(started,[]).append(candidate.name)
+                matches = (proc/name for name in hosts.get(ticks,()))
+                host = next((p for p in matches if flatpak_matches(p,pid)
+                             and process_ticks(p)==ticks),None)
+                if host is None:
+                    continue
+            if hint is not None:
+                hint.update(path=path,host=host)
+            return state
+        except errors:
             continue
     return {}
+
+
+def require_idle_mako(home):
+    if live_session(home,None):
+        raise ValueError("Session MAKO active. Ferme le jeu avant de modifier le moteur.")
 
 
 def validate_mako(factor, mode):
@@ -335,9 +406,15 @@ def validate_mako(factor, mode):
         raise ValueError("Profil MAKO invalide.")
 
 
-def profile(home, app, factor, mode, settings=None, *, legacy=False):
+# Only remember a fingerprint and the start of our generated final table.
+# No profile text or parsed TOML survives the call.
+_last_profile = None
+
+
+def profile(home, app, factor, mode, settings=None, *, legacy=False, output_limit=None, reload=False):
+    global _last_profile
     validate_mako(factor,mode)
-    opts = tuning(settings)
+    opts = partition_settings(tuning(settings), output_limit)
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     name = f"legion-{app}" if legacy else f"optimako-{app}"
@@ -363,19 +440,91 @@ adaptive_target_refresh_rate = false
 base_fps_cap = {effective_cap(opts)}
 gpu_headroom_percent = {opts["reserve"]}
 '''
-    content = without_profile(before,name).rstrip()+"\n\n"+section
-    validate_and_write(home,path,before,content,existed)
+    previous = _last_profile
+    if (previous and previous[:2]==(path,name) and existed and
+            hashlib.sha256(before.encode()).digest()==previous[2]):
+        prefix = before[:previous[3]]
+    else:
+        prefix = without_profile(before,name).rstrip()+"\n\n"
+    content = prefix+section
+    # Even identical files may need a reload when the renderer is out of sync.
+    validate_and_write(home,path,before,content,existed,reload=reload)
+    _last_profile = (path,name,hashlib.sha256(content.encode()).digest(),len(prefix))
+
+
+TABLE = re.compile(r"(?m)^[ \t]*(\[\[?)[ \t]*([\w.-]+)[ \t]*\]\]?[ \t]*(?:#.*)?$")
+
+
+def mako_document(text):
+    if tomllib:
+        try:
+            doc = tomllib.loads(text)
+        except (ValueError,RecursionError) as exc:
+            raise ValueError("Configuration TOML MAKO invalide. Vérifie conf.toml.") from exc
+    else:
+        # Without a TOML parser only accept the flat format generated by MAKO.
+        doc = {}
+        section = None
+        at_root = True
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            header = TABLE.fullmatch(line)
+            if header:
+                at_root = False
+            if header and header[2] == "profile" and header[1] == "[[":
+                section = {}
+                doc.setdefault("profile",[]).append(section)
+            elif header and header[2] != "profile" and "." not in header[2]:
+                section = None
+            elif at_root and re.match(r"\s*current_profile\s*=",line):
+                current=re.fullmatch(r"""\s*current_profile\s*=\s*(['"])([^'"\\]*)\1\s*(?:#.*)?""",line)
+                if not current or "current_profile" in doc:
+                    raise ValueError("Profil global MAKO non vérifiable.")
+                doc["current_profile"]=current[2]
+            elif match := re.fullmatch(r"""\s*name\s*=\s*(['"])([^'"]*)\1\s*(?:#.*)?""",line):
+                if section is not None:
+                    section["name"] = match[2]
+            elif not re.fullmatch(r"""\s*[\w-]+\s*=\s*(?:"[^"]*"|'[^']*'|[\w.+-]+)\s*(?:#.*)?""",line):
+                raise ValueError("Structure TOML non vérifiable avec cette version de Python.")
+    profiles = doc.get("profile",[])
+    if not isinstance(profiles,list) or any(not isinstance(p,dict) or not isinstance(p.get("name"),str) for p in profiles):
+        raise ValueError("Profils MAKO illisibles. Vérifie conf.toml.")
+    return doc
 
 
 def without_profile(before,name):
-    parts = re.split(r"(?m)(?=^[ \t]*\[)", before)
-    parts = [s for s in parts if not (
-        re.match(r"[ \t]*\[\[\s*profile\s*\]\]",s) and
-        re.search(rf'(?m)^[ \t]*name\s*=\s*(?:"{name}"|\'{name}\')[ \t]*(?:#.*)?$',s))]
-    return "".join(parts)
+    doc = mako_document(before)
+    profiles = doc.get("profile",[])
+    indices = [i for i,p in enumerate(profiles) if p["name"] == name]
+    if not indices:
+        return before
+    # Keep unrelated text verbatim. A child table follows its most recent
+    # [[profile]], even if a different top-level table intervenes.
+    headers = list(TABLE.finditer(before))
+    remove = False
+    index = -1
+    kept = [before[:headers[0].start()]] if headers else [before]
+    for i,header in enumerate(headers):
+        table = header[2]
+        if table == "profile" and header[1] == "[[":
+            index += 1
+            remove = index in indices
+        if not (remove and (table == "profile" or table.startswith("profile."))):
+            end = headers[i+1].start() if i+1 < len(headers) else len(before)
+            kept.append(before[header.start():end])
+    after = "".join(kept)
+    remaining = [p for p in profiles if p["name"] != name]
+    if remaining:
+        doc["profile"] = remaining
+    else:
+        del doc["profile"]
+    if index+1 != len(profiles) or mako_document(after) != doc:
+        raise ValueError("Impossible de préserver les autres profils MAKO. Configuration inchangée.")
+    return after
 
 
-def validate_and_write(home,path,before,content,existed):
+def validate_and_write(home,path,before,content,existed,*,reload=False):
     cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
     if not cli:
         raise ValueError("Réinstalle MAKO pour valider les profils.")
@@ -383,10 +532,12 @@ def validate_and_write(home,path,before,content,existed):
         f.write(content)
     tmp = Path(f.name)
     try:
-        if subprocess.run([str(cli),"validate","-c",str(tmp)], env=amd._env(), capture_output=True, timeout=15).returncode:
+        if subprocess.run([str(cli),"validate","-c",str(tmp)], env=amd._env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode:
             raise ValueError("MAKO a refusé le profil. Configuration inchangée.")
         if path.is_symlink() or path.exists()!=existed or (existed and before!=path.read_text()):
             raise ValueError("Le profil a changé. Réessaie.")
+        if existed and not reload and before==content:
+            return
         if existed:
             atomic_write(path.with_suffix(".toml.optimako.bak"),path.read_bytes())
         tmp.replace(path)
@@ -440,6 +591,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     bg3 = str(game.get("appid")) == "1086940"
     if not game["install_found"] or not root.is_dir() or target._is_game_running(game):
         raise ValueError("Ferme le jeu et vérifie son dossier.")
+    inventory = opti_cache.verified(bundle) if enable else None
     if patcher:
         candidate = Path(patcher)
         if (not op.matches(game,candidate,bundle.parent) or not candidate.is_file() or candidate.is_symlink()
@@ -451,6 +603,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             raise ValueError("La cible OptiPatcher a changé de dossier. Vérifie le profil.")
         if not folder.is_relative_to(root) or not folder.is_dir():
             raise ValueError("Le jeu a changé de dossier.")
+        cleanup.check_pending(folder)
         originals = {n:_identity(folder/n) for n in old_files}
         if old.get("reframework"):
             name = ref.filename(old["reframework"]["mode"])
@@ -478,7 +631,7 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         previous_op = old.get("patcher","")
         same_op = (bool(patcher)==bool(previous_op) and (not patcher or
                    (previous_op==op.active(bundle.parent)[0] and op.REL in old["files"]
-                    and (folder/"OptiScaler.ini").is_file() and op.enabled(folder/"OptiScaler.ini"))))
+                    and (folder/"OptiScaler.ini").is_file() and op.enabled(folder/"OptiScaler.ini",old,bundle))))
         if (enable and same_op and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
@@ -512,6 +665,9 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         commit(old)
                 except Exception:
                     if hook != previous:
+                        if (proxy.exists() or proxy.is_symlink() or not cleanup.regular(folder,hook)
+                                or amd.sha256_file(folder/hook)!=old["proxy"]):
+                            raise ValueError(f"Retour arrière impossible. Vérifie {previous} et {hook} dans {folder}.")
                         (folder/hook).rename(proxy)
                     raise
             return old
@@ -577,32 +733,25 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         folder = folder.resolve()
         if patcher and (not exe or candidate.resolve()!=exe.resolve()):
             raise ValueError("Exécutable OptiPatcher ambigu. Vérifie la cible.")
-        if not exe or not folder.is_relative_to(root):
+        if not exe or exe.is_symlink() or not exe.is_file() or not folder.is_relative_to(root):
             raise ValueError("Exécutable Windows introuvable.")
+        selected_exe = _identity(exe)
+        cleanup.check_pending(folder)
         managed = ref.check(folder,None,mode) if mode else ()
         names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
         if any(p.name.casefold() in names for p in folder.iterdir()) or external.inventory(folder)[0]:
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
-    with tempfile.TemporaryDirectory(dir=folder,prefix=".optimako-") as work:
-        work = Path(work)
-        staged = work/"new"
+    with cleanup.FileSwap(folder,folder,"deploy") as swap:
+        staged = swap.work/"new"
         staged.mkdir()
         if enable:
-            source = bundle/"OptiScaler"
-            if (source.is_symlink() or not source.is_dir()
-                    or not all(cleanup.regular(bundle,n) for n in ("dxgi.dll","version","OptiScaler.ini"))
-                    or any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in source.rglob("*"))):
-                raise ValueError("Cache OptiScaler inattendu. Vérifie le composant.")
-            shutil.copytree(source,staged/"OptiScaler")
-            amd.verify_lite(staged/"OptiScaler")
+            opti_cache.stage(bundle,staged,hook,inventory)
             if is_nightly((bundle/"version").read_text().strip()):
                 for name,digest in DRIVERS.items():
                     path = staged/"OptiScaler"/name
                     if not path.is_file() or amd.digest(path)!=digest:
                         raise ValueError(f"{name} absent ou incorrect. Réinstalle la nightly.")
             (staged/"OptiScaler/.optimako-owned").touch()
-            shutil.copy2(bundle/"dxgi.dll",staged/hook)
-            shutil.copy2(bundle/"OptiScaler.ini",staged/"OptiScaler.ini")
             enable_dx11(staged, bg3)
             patcher_version = op.stage(bundle.parent,staged,game,candidate) if patcher else ""
             ref_info = None
@@ -617,7 +766,10 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         version=(bundle/"version").read_text().strip())
             if patcher_version:
                 info["patcher"] = patcher_version
-            info["hashes"] = {n:amd.sha256_file(staged/"OptiScaler"/n) for n in info["files"]}
+                info["asiAuto"] = op.auto_enabled((bundle/"OptiScaler.ini").read_bytes())
+            info["hashes"] = {n:amd.digest(staged/"OptiScaler"/n) for n in info["files"]}
+            if info["hashes"].get(amd.UPSCALER)!=amd.SHA412:
+                raise ValueError("La copie FSR Lite a changé.")
             if old:
                 if "preexisting" in old:
                     info["preexisting"] = old["preexisting"]
@@ -654,6 +806,12 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             # Downloads and copying can take long enough for Steam to start the game.
             if target._is_game_running(game):
                 raise ValueError("Le jeu a démarré. Installation annulée.")
+            if not old:
+                # The final running check refreshed the list. Reject a changed target.
+                _,current_exe = target._guess_patch_target(game)
+                if (current_exe!=exe or exe.is_symlink() or _identity(exe)!=selected_exe
+                        or exe.parent.resolve()!=folder):
+                    raise ValueError("La cible du jeu a changé. Rouvre le profil.")
             if backup:
                 for n in archive:
                     if not cleanup.regular(folder,n) or amd.sha256_file(folder/n)!=amd.sha256_file(backup/n):
@@ -666,27 +824,21 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                     raise ValueError(f"{name} a changé. Réessaie une fois le jeu fermé.")
             if old:
                 _check_unchanged(folder, originals)
-            moved, created = [], []
+            swap.begin()
             try:
                 for n in old_files:
                     if (folder/n).exists():
-                        (work/n).parent.mkdir(parents=True,exist_ok=True)
-                        (folder/n).rename(work/n)
-                        moved.append(n)
+                        swap.save(n)
                 if enable:
                     occupied = {p.name.casefold() for p in folder.iterdir()}
                     for n in new_files:
                         if n.casefold() in occupied or (folder/n).exists() or (folder/n).is_symlink():
                             raise ValueError(f"{n} existe déjà. Installation annulée.")
-                        (staged/n).rename(folder/n)
-                        created.append(n)
+                        swap.publish(n)
                 if commit:
                     commit(info if enable else None)
             except Exception:
-                for n in created:
-                    (folder/n).rename(staged/n)
-                for n in moved:
-                    (work/n).rename(folder/n)
+                swap.undo()
                 raise
     cleanup.prune(folder,dirs)
     return info if enable else None

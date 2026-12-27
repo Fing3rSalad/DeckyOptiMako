@@ -1,7 +1,9 @@
+import { t } from "./i18n.ts";
 import { showModal, ConfirmModal } from "@decky/ui";
+import type { ReactNode } from "react";
 import { onDialog } from "./state/session";
 export function confirmation(error: () => void) {
-  function confirm(title: string, description: string, action: string, run: () => Promise<void>) {
+  function confirm(title: string, description: ReactNode, action: string, run: () => Promise<void>) {
     onDialog(true);
     try {
       showModal(
@@ -9,7 +11,7 @@ export function confirmation(error: () => void) {
           strTitle={title}
           strDescription={description}
           strOKButtonText={action}
-          strCancelButtonText="Annuler"
+          strCancelButtonText={t("Annuler")}
           onOK={() => {
             onDialog(false);
             void run();

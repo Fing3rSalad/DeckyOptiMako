@@ -3,6 +3,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
@@ -20,6 +21,7 @@ MODULES = [
     "fsr4lite.py",
     "games.py",
     "maintenance.py",
+    "opti_cache.py",
     "optipatcher.json",
     "optipatcher.py",
     "plugin_update.py",
@@ -49,7 +51,7 @@ NOTICES = [
 ]
 
 
-def package():
+def package(bundle=None):
     version = json.loads(Path("package.json").read_text(encoding="utf8"))["version"]
     if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
         raise ValueError("Version de paquet invalide.")
@@ -63,9 +65,10 @@ def package():
         with ZipFile(staged, "w") as archive:
             for name in sorted(files):
                 path = Path(name)
-                if not path.is_file() or any(p.is_symlink() for p in (path, *path.parents)):
+                generated = name == "dist/index.js" and bundle is not None
+                if (not generated and not path.is_file()) or any(p.is_symlink() for p in (path, *path.parents)):
                     raise ValueError(f"Fichier manquant ou lien inattendu ({name}).")
-                data = path.read_bytes()
+                data = bundle if generated else path.read_bytes()
                 if path.suffix == ".py":
                     ast.parse(data, filename=name, feature_version=(3, 10))
                 elif path.suffix == ".json":
@@ -79,9 +82,28 @@ def package():
         with ZipFile(staged) as archive:
             if archive.testzip() is not None or len(set(archive.namelist())) != len(files):
                 raise ValueError("Archive invalide.")
-        staged.replace(out)
+        if bundle is None:
+            staged.replace(out)
+        else:
+            target = Path("dist/index.js")
+            target.parent.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target.parent) as work:
+                new = Path(work)/"index.js"
+                old = Path(work)/"previous.js"
+                new.write_bytes(bundle)
+                if target.exists():
+                    old.write_bytes(target.read_bytes())
+                new.replace(target)
+                try:
+                    staged.replace(out)
+                except OSError:
+                    if old.exists():
+                        old.replace(target)
+                    else:
+                        target.unlink()
+                    raise
     return out
 
 
 if __name__ == "__main__":
-    print(package())
+    print(package(sys.stdin.buffer.read() if sys.argv[1:] == ["--stdin"] else None))

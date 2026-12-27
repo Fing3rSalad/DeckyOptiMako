@@ -1,15 +1,37 @@
 import json
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"py_modules"))
+sys.modules.setdefault("decky",types.SimpleNamespace())
 from multifg import games
 
 
 class LiveTests(unittest.TestCase):
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_profile_children_stay_with_owner(self):
+        first = '[[profile]]\nname="mako"\n# [[profile]]\nvalues=[\n  [1],\n  [2]\n]\n'
+        target = '[[profile]]\nname="optimako-42"\n[profile.extra]\nflag=true\n'
+        other = '[[profile]]\nname="other"\n[profile.extra]\nflag=false\n'
+        self.assertEqual(games.without_profile(first+target+other,"optimako-42"),first+other)
+        self.assertEqual(games.without_profile(first+target.replace("profile.extra","profile . extra")+other,"optimako-42"),first+other)
+        with self.assertRaises(ValueError):
+            games.without_profile(first+target+'["unrelated"]\nflag=true\n'+other,"optimako-42")
+        with self.assertRaises(ValueError):
+            games.without_profile(first+'text="""\n[[profile]]\n"""\n'+target,"optimako-42")
+
+    def test_flat_legacy_toml_refuses_ambiguous_children(self):
+        first = '[[profile]]\nname="mako"\n'
+        target = '[[profile]]\nname="optimako-42"\n'
+        with patch.object(games,"tomllib",None):
+            self.assertEqual(games.without_profile(first+target,"optimako-42"),first)
+            with self.assertRaises(ValueError):
+                games.without_profile(first+target+'[profile.extra]\nflag=true\n',"optimako-42")
+
     def test_active_profile_and_pid_reuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

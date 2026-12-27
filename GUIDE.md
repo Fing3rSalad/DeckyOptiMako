@@ -6,9 +6,13 @@
 
 Le panneau donne la priorité au jeu lancé, puis à la fiche Steam ouverte. Depuis l’accueil, **Choisir un jeu** liste les jeux installés et les raccourcis hors Steam. Quitter la fenêtre sans choisir ramène au panneau. La sélection manuelle est temporaire. Fermer le panneau ou quitter la fiche ne supprime aucun réglage.
 
+Si tu modifies les options de lancement Steam à la main, conserve le bloc ajouté par OptiMako et un seul `%command%`. En cas de commande ambiguë, le plugin bloque le retrait. Sauvegarde ta ligne actuelle avant de la corriger. Si tu as déjà rétabli la ligne d’origine à l’identique, tu peux désactiver le composant puis appliquer le profil, y compris pour un raccourci Flatpak.
+
 L’analyse se fait à la sélection. Elle utilise le choix de compatibilité Steam, les exécutables et les bibliothèques graphiques. Les dossiers de lanceurs multiples, les émulateurs et les raccourcis complexes peuvent rendre le résultat incertain. Vérifie la cible avant d’appliquer. Quand le profil est ouvert depuis Decky et Quick Tab, les deux vues partagent les mêmes réglages.
 
 ## Installation externe
+
+Si Decky se déconnecte pendant le nettoyage, garde le jeu fermé et rouvre son profil. OptiMako vérifie le journal de l’opération avant de rétablir les options Steam. Une modification manuelle est conservée. Si les fichiers ou le profil ont changé, vérifie le dossier du jeu et les propriétés Steam avant de relancer. Le journal de conflit reste dans les réglages OptiMako sous le nom `external-APPID-conflict-….json`. Il peut contenir des options personnelles.
 
 Jeu fermé, OptiMako recherche les intégrations à l’ouverture du profil. Un interrupteur grisé accompagné de **Nettoyer** signale une installation externe. Utilise de préférence son gestionnaire d’origine. Pour retirer l’intégration détectée avec OptiMako, sélectionne **Nettoyer**, vérifie la ligne Steam proposée puis confirme. Si les deux composants sont externes, traite chacun séparément. La désactivation collective concerne uniquement les profils d’OptiMako.
 
@@ -16,7 +20,9 @@ Le contrôle porte sur les emplacements habituels des exécutables, les marqueur
 
 Pour une installation FSR4Lite, OptiMako vérifie le manifeste local, la DLL de chargement, l’exécutable et les fichiers déclarés avant de proposer le retrait. Il conserve les fichiers non répertoriés, sauf le journal identifié d’OptiScaler. Si le manifeste est illisible, mentionne ReShade, prévoit des sauvegardes à restaurer ou contient une entrée inconnue, utilise le gestionnaire d’origine. Lorsque la ligne d’origine est connue, OptiMako la rétablit à l’identique si la seule différence est le marqueur de commande ajouté par le lanceur. Il conserve les autres modifications manuelles.
 
-Le nettoyage conserve les fichiers retirés et la commande précédente dans `external-backups/APPID-…/` sous les données OptiMako. Pour une restauration manuelle, jeu fermé, consulte `restore.json` et recopie les fichiers de `files/` aux chemins relatifs indiqués, sans écraser un mod ou une mise à jour. Rétablis la ligne Steam seulement si elle est toujours adaptée. Garde ces copies privées. Elles peuvent contenir des options personnelles. Le moteur MAKO partagé et les réglages de l’autre gestionnaire sont conservés. Celui-ci peut réactiver son intégration.
+Avant de confirmer le nettoyage, vérifie la liste des fichiers et la ligne Steam proposées. Sans manifeste FSR4Lite, le nettoyage des fichiers nécessite une DLL de chargement reconnue. Si seuls des éléments ambigus subsistent, vérifie-les avec le gestionnaire d’origine.
+
+Le nettoyage conserve les fichiers retirés et la commande précédente dans `external-backups/APPID-…/` sous les données OptiMako. Si une restauration échoue, OptiMako poursuit les autres copies et indique les fichiers à vérifier. Pour une restauration manuelle, jeu fermé, consulte `restore.json` et recopie les fichiers de `files/` aux chemins relatifs indiqués, sans écraser un mod ou une mise à jour. Rétablis la ligne Steam seulement si elle est toujours adaptée. Garde ces copies privées. Elles peuvent contenir des options personnelles. Le moteur MAKO partagé et les réglages de l’autre gestionnaire sont conservés. Celui-ci peut réactiver son intégration.
 
 Pour un raccourci hors Steam déjà supprimé, ouvre **Composants → Profils orphelins → À nettoyer**. Le retrait vérifie le dossier et l’inventaire d’origine avant de toucher aux fichiers gérés. En cas de disque inaccessible ou de dossier partagé, vérifie les autres profils et reconnecte les supports. Le nettoyage ne recrée pas le raccourci. Il conserve le profil, que tu peux ensuite supprimer séparément.
 
@@ -32,13 +38,16 @@ L’application reçoit un accès en lecture aux fichiers Vulkan, au moteur et �
 
 Dans **Framegen**, utilise MAKO Renderer 5.8.0 ou plus récent pour profiter de tous ces réglages.
 
+Pour changer le type de génération, le mode MAKO, le lissage, la caméra ou le déplacement, sélectionne le curseur et utilise gauche ou droite. Le choix s’affiche à côté du nom du réglage. En jeu, si tu t’arrêtes sur une valeur intermédiaire, le plugin peut déjà l’appliquer.
+
 | Commande | Effet |
 | --- | --- |
 | 1X | Suspend la génération, le moteur reste chargé. Sélectionne 2X, 3X ou 4X pour reprendre. |
 | Fixe | MAKO applique le multiplicateur choisi à chaque image réelle. |
 | Adaptatif | Le multiplicateur devient un plafond. La cible désigne les FPS après génération. |
-| Partitionné | Choisis les FPS réels. MAKO complète jusqu’à la fréquence de l’écran ou la limite Steam, dans la limite de 5×. À 90 Hz, commence par 45 FPS réels. Le dernier cran suspend la génération. |
+| Partitionné | Choisis les FPS réels. OptiMako conserve ta préférence pendant la pause et ajuste la cible si la limite Steam l’impose. Le rapport visé compare la sortie à la cible réelle. Il ne mesure ni les images produites ni la latence. Pour une sortie de 90 FPS, 72 FPS réels donnent ×1,25. Si les commandes semblent moins réactives, essaie 45 FPS réels (×2) ou désactive la limite Steam. OptiMako laisse tes réglages Steam inchangés. |
 | Cible FPS | Pour un nouveau profil, le plugin essaie de lire la fréquence active avec `xrandr`. La valeur de repli est 144 FPS, dans une plage de 30 à 240. |
+| Fréquence estimée | En mode partitionné, ce curseur apparaît uniquement si la fréquence est inconnue. Indique la fréquence de l’écran en Hz pour corriger le calcul sans changer le mode d’affichage. La détection automatique reprend la priorité dès qu’une mesure est disponible. |
 | FPS réels max. | En mode fixe, choisis un plafond de 30 à 144 FPS avant génération ou désactive-le avec Off. En modes adaptatif et partitionné, le curseur disparaît et le plafond manuel reste en mémoire pour le retour au mode fixe. Une limite plus basse fixée dans le jeu reste déterminante. |
 
 ### Réglages avancés
@@ -54,11 +63,13 @@ Dans **Framegen**, utilise MAKO Renderer 5.8.0 ou plus récent pour profiter de 
 
 En jeu, seuls les réglages à chaud restent accessibles. Les réglages de génération sont enregistrés automatiquement si MAKO est déjà activé. Une hausse du multiplicateur peut interrompre brièvement le rendu ou nécessiter une relance. La mise à l’échelle MAKO est désactivée. OptiMako désactive la génération d’images interne d’OptiScaler pour éviter de cumuler les deux moteurs.
 
+En mode partitionné, OptiMako réagit aux notifications de Steam sans surveillance périodique. Si la limite change pendant une sauvegarde, la dernière valeur est relue après celle-ci. Si le service reste occupé après trois nouvelles tentatives, rouvre le panneau une fois la sauvegarde terminée pour resynchroniser la cible.
+
 Le panneau Steam peut suspendre temporairement MAKO. L’indication du plugin reflète l’état lu à l’ouverture. Pour évaluer le résultat, referme le panneau, laisse le mode adaptatif se stabiliser puis compare la fréquence de base et la sortie.
 
 ## Régler OptiScaler
 
-Jeu fermé, active OptiScaler dans le profil puis ouvre **OptiScaler → Configuration → Canal**. **Stable** est le choix initial des nouveaux profils. **Nightly** suit les [préversions v10](https://github.com/optiscaler/OptiScaler-nightly/releases). Si le canal manque, installe-le dans **Composants**, puis sélectionne **Appliquer au jeu**. Le changement concerne uniquement ce profil. Désactiver OptiScaler conserve le choix. Réinitialiser le profil rétablit Stable.
+Jeu fermé, active OptiScaler dans le profil puis ouvre **OptiScaler → Configuration**. Laisse **Utiliser Nightly** désactivé pour garder **Stable**, le choix initial des nouveaux profils. Active cet interrupteur pour suivre les [préversions v10](https://github.com/optiscaler/OptiScaler-nightly/releases). Si le canal manque, installe-le dans **Composants**, puis sélectionne **Appliquer au jeu**. Le changement concerne uniquement ce profil. Désactiver OptiScaler conserve le choix. Réinitialiser le profil rétablit Stable.
 
 À l’accueil, **Composants** permet de gérer Stable et la Nightly installée séparément. Dans un profil, seul le canal choisi apparaît. Les deux caches disposent de leurs propres vérifications, notifications et versions de secours. La vérification quotidienne commune inclut la Nightly si elle est installée. Une mise à jour du cache laisse les jeux intacts jusqu’à la prochaine application des profils concernés.
 
@@ -83,6 +94,8 @@ Dans Steam Input, tu peux associer **Inser** à un bouton pour contrôler le mod
 La détection reste locale et les catalogues sont actualisés pendant l’installation ou la mise à jour des composants. Une source illisible, une révision invalide ou la disparition de plus de 10 % des identifiants de référence bloque la mise à jour. Le catalogue intégré sert de secours. Une évolution du format en amont peut nécessiter une nouvelle version d’OptiMako.
 
 ### REFramework
+
+Si la DLL du cache manque ou ne correspond plus à son empreinte, ferme le jeu puis choisis **Composants → Réparer REFramework**. OptiMako télécharge la dernière publication vérifiée, même si sa version est identique. Lors d’une réparation à révision identique, la DLL divergente reste dans `reframework/recovery-*` dans les données du plugin. Lors d’un changement de révision, elle reste sous son ancien nom. Les fichiers du jeu restent inchangés jusqu’à la prochaine application du profil.
 
 La version universelle non-VR provient des [publications de praydog](https://github.com/praydog/REFramework-nightly/releases). La première installation automatique utilise le cache ou la version de référence r1480. Chaque mise à jour associe la DLL à la liste [games.json](https://github.com/praydog/REFramework/blob/d8f215acbb7c69edfe959a8c60730f6910b12e52/tests/run/games.json) de la révision correspondante. Des contrôles supplémentaires protègent les identifiants déjà connus.
 
@@ -138,7 +151,21 @@ Les emplacements suivants correspondent à une installation Decky classique. Les
 | `preserved/` dans les données | Copies de fichiers remplacés lors d’une réparation confirmée. |
 | `~/.config/mako-render/` | Configuration partagée, profils `optimako-APPID`, copie précédente de `conf.toml` et réglages HDR par jeu. |
 
-À la réactivation, les préférences compatibles d’OptiScaler et de fakenvapi sont fusionnées avec le modèle courant. Les chemins, les plugins et les paramètres imposés par OptiMako restent contrôlés par ce modèle. Les préférences et la disposition de REFramework sont restaurées si les fichiers correspondants sont absents. Les paramètres graphiques internes du jeu ne sont pas sauvegardés par OptiMako.
+Si une opération est interrompue, OptiMako indique le chemin du dossier caché `.optimako-deploy-…` dans le jeu ou `.optimako-restore-…` lors du retour à une version précédente. Ferme le jeu et conserve ce dossier en entier. `old/` contient les originaux déplacés qui n’ont pas encore été remis en place. `new/` peut contenir des fichiers préparés. Le marqueur `pending` bloque une nouvelle opération sur cette cible. Compare les fichiers avec le profil de jeu ou l’inventaire du composant avant toute restauration manuelle. Ne supprime pas le marqueur pour forcer une réinstallation.
+
+Lors d’une mise à jour interrompue, conserve aussi le dossier `.optimako-snapshot-…` dans les données OptiMako. Son sous-dossier `old/` peut contenir la sauvegarde précédente du composant. Dans `recovery/`, les dossiers `.partial-…` correspondent à des copies inachevées qu’OptiMako ignore à la restauration.
+
+Depuis la 0.1.128, si une mise à jour du moteur MAKO a été interrompue après la préparation du journal, ferme les jeux et ouvre **Composants → Récupérer MAKO**. Cette action rétablit uniquement les fichiers de la sauvegarde vérifiée. Les fichiers divergents sont copiés sous `mako-recovery-*/journal/divergences-*/` dans les données OptiMako. Les nouveaux fichiers étrangers à la sauvegarde restent en place. Après un arrêt brutal, le plugin ne peut pas dater les modifications manuelles. Vérifie tes modifications avant de confirmer. Une première installation sans version précédente ne dispose pas de cette récupération.
+
+Si le retrait d’un profil orphelin échoue, conserve le dossier `.optimako-forget-…` indiqué dans `~/.config/mako-render/`. Compare les lanceurs de `old/` avec les fichiers en place avant de rétablir un original. Vérifie également `conf.toml` et sa copie `conf.toml.optimako.bak`. Un profil encore sélectionné comme profil global dans MAKO doit être désélectionné avant son retrait.
+
+Avant de remplacer ou de restaurer une sauvegarde `previous-opti`, `previous-nightly` ou `previous-mako`, OptiMako vérifie les fichiers et leurs empreintes. En cas de blocage, conserve une copie du dossier complet hors des données OptiMako. Déplace les ajouts personnels hors de la sauvegarde. Si un fichier d’origine manque ou a changé, ne modifie pas `snapshot.json` pour contourner le contrôle.
+
+Depuis la 0.1.127, chaque nouveau téléchargement OptiScaler vérifié produit un inventaire `.optimako-cache.json` dans le cache du canal. Le plugin vérifie les fichiers avant le déploiement, la mise à jour et la restauration. Les modèles et DLL du cache doivent rester intacts. Conserve les préférences dans le jeu. La désactivation du profil reste possible si le cache est endommagé.
+
+Les anciennes installations sans inventaire sont reconnues hors ligne si leur contenu correspond exactement aux références de migration Stable 0.9.5 ou Nightly du 25 ou 26 décembre 2026. Pour un cache non reconnu, ferme les jeux et attends la fin des opérations. Dans `~/homebrew/data/OptiMako/`, déplace uniquement le dossier concerné (`opti` ou `nightly`) vers un emplacement de sauvegarde hors du plugin, puis réinstalle le canal depuis **Composants**. Le téléchargement peut fournir une version plus récente. Si le message concerne une ancienne sauvegarde non reconnue, conserve aussi son dossier `previous-opti` ou `previous-nightly` à part. Ne modifie pas les inventaires et ne déplace pas les fichiers du jeu.
+
+À la réactivation, les préférences compatibles d’OptiScaler et de fakenvapi sont fusionnées avec le modèle courant. Sur Nightly v10, cela inclut les préférences de l’onglet personnalisé enregistrées en jeu. Les chemins, les plugins et les paramètres imposés par OptiMako restent contrôlés par ce modèle. Les préférences et la disposition de REFramework sont restaurées si les fichiers correspondants sont absents. Les paramètres graphiques internes du jeu ne sont pas sauvegardés par OptiMako.
 
 La détection peut lire les raccourcis de plusieurs comptes Steam locaux. Les profils sont indexés par AppID et partagés dans l’installation Decky. Sur une machine partagée, contrôle les options de lancement de chaque compte avant de modifier un profil.
 

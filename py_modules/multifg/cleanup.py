@@ -45,6 +45,86 @@ def regular(folder, name):
     return path.is_file() and path.stat().st_nlink==1
 
 
+def check_pending(parent, operation="deploy"):
+    for path in parent.glob(f".optimako-{operation}-*"):
+        if not path.is_symlink() and regular(path,"pending"):
+            raise ValueError(f"Opération interrompue. Vérifie les fichiers avant de continuer. Récupération dans {path}")
+
+
+def tree_stamp(path):
+    def identity(item):
+        st=item.lstat()
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+    result={"":identity(path)}
+    if path.is_dir() and not path.is_symlink():
+        result.update((p.relative_to(path),identity(p)) for p in path.rglob("*"))
+    return result
+
+
+class FileSwap:
+    """Keep the original files on the same volume until commit or complete undo."""
+    def __init__(self,root,parent,operation):
+        check_pending(parent,operation)
+        self.root=root
+        self.work=Path(tempfile.mkdtemp(dir=parent,prefix=f".optimako-{operation}-"))
+        self.pending=self.work/"pending"
+        self.moved=[]
+        self.created={}
+        self.active=False
+
+    def __enter__(self):
+        return self
+
+    def begin(self):
+        self.pending.write_text(str(self.root),encoding="utf-8")
+        self.active=True
+
+    def save(self,name):
+        dest=self.work/"old"/name
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        (self.root/name).rename(dest)
+        self.moved.append(name)
+
+    def publish(self,name):
+        dest=self.root/name
+        if not safe(self.root,name) or dest.exists():
+            raise ValueError(f"{name} existe déjà. Installation annulée.")
+        (self.work/"new"/name).rename(dest)
+        self.created[name]=None
+        self.created[name]=tree_stamp(dest)
+
+    def undo(self):
+        conflicts=[]
+        for name,stamp in self.created.items():
+            path=self.root/name
+            try:
+                if not safe(self.root,name) or tree_stamp(path)!=stamp:
+                    conflicts.append(name)
+                    continue
+                path.rename(self.work/"new"/name)
+            except OSError:
+                conflicts.append(name)
+        for name in self.moved:
+            path=self.root/name
+            try:
+                if not safe(self.root,name) or path.exists():
+                    conflicts.append(name)
+                    continue
+                (self.work/"old"/name).rename(path)
+            except OSError:
+                conflicts.append(name)
+        if conflicts:
+            raise ValueError(f"Retour arrière incomplet ({conflicts[0]}). Récupération dans {self.work}")
+        self.active=False
+
+    def __exit__(self,exc_type,exc,tb):
+        # A forced interruption can land between a rename and its bookkeeping.
+        # Never garbage-collect the only originals in this case.
+        if self.active and exc_type is not None:
+            return
+        _discard(self.work)
+
+
 def snapshot(folder, hooks):
     names = [*TEXT,*OPTI,*DIRS]
     names.extend("_storage_/"+n for n in (*hooks,"dinput8.dll","ReShade64.dll",*NATIVE))
@@ -176,7 +256,9 @@ def archive(folder, names, cache, app, *, inherit=True):
     base.mkdir(parents=True,exist_ok=True)
     tag = str(app) if re.fullmatch(r"[0-9]{1,10}",str(app)) else None
     previous = archives(cache,app)
-    dest = Path(tempfile.mkdtemp(prefix=(tag or "game")+"-",dir=base))
+    # Legacy archives can be recognized by their contents alone. Keep partial
+    # copies outside that namespace even if the process dies during copy2.
+    dest = Path(tempfile.mkdtemp(prefix=".partial-"+(tag or "game")+"-",dir=base))
     try:
         for name in names:
             if not regular(folder,name):
@@ -197,6 +279,8 @@ def archive(folder, names, cache, app, *, inherit=True):
                     if (regular(prior,candidate) and (prior/candidate).stat().st_size<=1024*1024
                             and v10(header(prior/candidate).decode("utf-8-sig","ignore"))!=current):
                         shutil.copy2(prior/candidate,dest/ALTERNATE)
+                        if amd.sha256_file(dest/ALTERNATE)!=amd.sha256_file(prior/candidate):
+                            raise ValueError(f"Sauvegarde incomplète ({candidate}).")
                         break
             for name in (primary,ALTERNATE,"OptiScaler/fakenvapi.ini",ref.CONFIG,"ref_ui.ini"):
                 if name==ALTERNATE and primary in names:
@@ -210,6 +294,10 @@ def archive(folder, names, cache, app, *, inherit=True):
                     raise ValueError(f"Sauvegarde incomplète ({name}).")
         if tag:
             (dest/MARKER).write_text(tag)
+        published = base/dest.name.removeprefix(".partial-")
+        if published.exists() or published.is_symlink():
+            raise ValueError("Nom de sauvegarde déjà utilisé.")
+        dest = dest.rename(published)
         yield dest
     except BaseException:
         _discard(dest)

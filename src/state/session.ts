@@ -1,4 +1,5 @@
 import { useSyncExternalStore, useEffect } from "react";
+import { Router } from "@decky/ui";
 import { store, requestCache, panelVisibility } from "./store";
 import { listStatus } from "./listStatus";
 import { integrations, orphanProfiles, library, status, checkComponent, update } from "../backend";
@@ -36,6 +37,7 @@ export function loadComponents() {
 
 export async function runComponentAction(kind: Part, checkOnly: boolean) {
   if (reading) await reading;
+  if (!checkOnly && kind === "mako" && Router.MainRunningApp) return false;
   const started = await (checkOnly ? checkComponent(kind) : update(kind));
   await loadComponents();
   return started;

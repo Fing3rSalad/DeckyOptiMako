@@ -1,6 +1,7 @@
 """REFramework non-VR pour les profils RE Engine pris en charge."""
 import re
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -157,15 +158,44 @@ def bootstrap(cache):
 
 
 def installed(cache):
-    build,_ = active(cache)
+    if cache.is_symlink():
+        return ""
+    build,sha = active(cache)
     dll = cache/(build+".dll")
-    return version(build) if dll.is_file() and not dll.is_symlink() and dll.stat().st_size>=1_000_000 else ""
+    try:
+        if (not dll.is_symlink() and dll.is_file() and 1_000_000 <= dll.stat().st_size <= 96*1024*1024
+                and amd.digest(dll)==sha):
+            return version(build)
+    except OSError:
+        pass
+    return ""
+
+
+def damaged_version(cache):
+    """Called only when no usable installation was found."""
+    if cache.is_symlink():
+        return ""
+    meta = metadata(cache)
+    if meta:
+        return version(meta["build"])
+    return version(BUILD) if (cache/(BUILD+".dll")).is_file() else ""
+
+
+def publish_new(source,dest):
+    # Windows rename refuses an existing target. POSIX rename would overwrite it.
+    if os.name=="nt":
+        source.rename(dest)
+    else:
+        os.link(source,dest)
+        source.unlink()
 
 
 def install(archive, cache, asset, *, pinned=False):
     build = asset["build"]
     if not version(build) or version(build)!=asset["version"] or amd.sha256_file(archive)!=asset["sha"]:
         raise ValueError("Archive REFramework invalide.")
+    if cache.is_symlink() or (cache/"current.json").is_symlink():
+        raise ValueError("Cache REFramework redirigé. Installation annulée.")
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         out = Path(tmp)/"dinput8.dll"
@@ -188,27 +218,44 @@ def install(archive, cache, asset, *, pinned=False):
         write_metadata(meta,build,sha,games)
         previous,old_sha = active(cache)
         dest = cache/(build+".dll")
-        if (dest.is_symlink() or (dest.exists() and amd.sha256_file(dest)!=sha)
+        if (dest.is_symlink() or (dest.exists() and not dest.is_file())
                 or (previous==build and sha!=old_sha)):
             raise ValueError("Conflit de version REFramework. Installation annulée.")
-        # DLLs are immutable per build. One atomic manifest change publishes both.
-        created = not dest.exists()
-        if created:
-            out.replace(dest)
+        # Only repair the active build when the verified archive matches its manifest.
+        backup = None
+        if dest.exists() and amd.sha256_file(dest)!=sha:
+            if previous!=build:
+                raise ValueError("Conflit de version REFramework. Installation annulée.")
+            backup = Path(tempfile.mkdtemp(prefix="recovery-",dir=cache))/dest.name
+            dest.rename(backup)
+        created = None
         try:
+            if backup or not dest.exists():
+                identity = out.stat()
+                publish_new(out,dest)
+                created = identity
+            if dest.is_symlink() or amd.sha256_file(dest)!=sha:
+                raise ValueError("DLL REFramework modifiée pendant l’installation.")
             meta.replace(cache/"current.json")
-        except OSError:
-            if created:
+        except (OSError,ValueError):
+            if created and not dest.is_symlink() and dest.is_file() and os.path.samestat(created,dest.stat()) and amd.sha256_file(dest)==sha:
                 dest.unlink(missing_ok=True)
+            if backup and not dest.exists() and not dest.is_symlink():
+                publish_new(backup,dest)
+                backup.parent.rmdir()
             raise
         if previous!=build:
             try:
-                (cache/(previous+".dll")).unlink(missing_ok=True)
+                old = cache/(previous+".dll")
+                if not old.is_symlink() and old.is_file() and amd.sha256_file(old)==old_sha:
+                    old.unlink()
             except OSError:
                 pass
 
 
 def download(cache):
+    if cache.is_symlink():
+        raise ValueError("Cache REFramework redirigé.")
     cache.mkdir(parents=True,exist_ok=True)
     build,sha = active(cache)
     dll = cache/(build+".dll")
