@@ -94,4 +94,6 @@ This checks types, runs the Python and JavaScript tests, builds the interface an
 
 ## Credits and license
 
-Adapted from [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen). OptiMako is distributed under [GPL-3.0-or-later](LICENSE). See [credits and notices](CREDITS.md). Graphics components are downloaded separately and retain their own licenses.
+**OpenAI Codex**, an AI coding agent, wrote all the new code and modifications for OptiMako. **Fing3rSalad** guided development and tested the plugin on his Lenovo Legion Go 2.
+
+OptiMako builds on [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen) and is distributed under [GPL-3.0-or-later](LICENSE). See [credits and notices](CREDITS.md) for the original authors and third-party contributions. Graphics components are downloaded separately and retain their own licenses.

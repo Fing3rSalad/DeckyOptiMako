@@ -1,6 +1,10 @@
 # Crédits et notices
 
-OptiMako est une adaptation de [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen) par Fing3rSalad, issue des travaux d’ItszFinn, de MWGIH et des contributeurs du projet. Les modifications portent notamment sur l’interface française, la gestion des profils et des sauvegardes, les catalogues et l’intégration des composants. Le code du plugin est distribué sous [GPL-3.0-or-later](LICENSE).
+## Développement d’OptiMako
+
+**Codex d’OpenAI**, un agent de programmation fondé sur un grand modèle de langage (LLM), a écrit l’intégralité du nouveau code et des modifications apportées au code existant pour OptiMako. **Fing3rSalad** a guidé le développement et testé le plugin sur sa Lenovo Legion Go 2.
+
+OptiMako est une adaptation de [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen), issu des travaux d’ItszFinn, de MWGIH et des contributeurs du projet. Le code du plugin est distribué sous [GPL-3.0-or-later](LICENSE).
 
 ## Code, données et interface
 
