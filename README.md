@@ -2,6 +2,8 @@
 
 [![Downloads on GitHub (latest release)](https://img.shields.io/github/downloads/Fing3rSalad/DeckyOptiMako/latest/total?label=Downloads%20%28latest%20release%29&logo=github)](https://github.com/Fing3rSalad/DeckyOptiMako/releases/latest)
 
+[Français](README.fr.md)
+
 **Set up frame generation and upscaling once per game, then press Play in Steam.**
 
 OptiMako is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for Linux. It downloads [MAKO](https://github.com/eugeniosegala/MAKO) and [OptiScaler](https://github.com/optiscaler/OptiScaler), sets up the files each game needs and writes its Steam launch options. You can use either tool on its own or run both from the same profile.
