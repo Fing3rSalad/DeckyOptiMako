@@ -92,6 +92,12 @@ OptiMako removes managed files and restores the original launch options when saf
 
 Game selection and profiles stay local. Downloads and update checks contact GitHub and related services. [Report an issue](https://github.com/Fing3rSalad/DeckyOptiMako/issues) with your plugin version, Linux distribution, GPU, game, graphics API, Proton version, active components and steps to reproduce. Launch options can contain private paths or credentials. Redact logs and avoid posting complete profiles or DLLs.
 
+### Possible DeckyHub audit warnings
+
+**Changes system startup** — When removing an existing MAKO or OptiScaler integration, OptiMako [checks `LD_PRELOAD`](py_modules/multifg/external.py) in the game's Steam launch options. It removes only the library entries it recognizes as belonging to that integration. It leaves other libraries in place and does not change system startup files.
+
+**Reads private data** — OptiMako [copies the process environment](py_modules/multifg/fsr4lite.py) with `os.environ.copy()` so tools such as `curl` can use the system libraries. In the copy passed to these tools, it restores `LD_LIBRARY_PATH` from `LD_LIBRARY_PATH_ORIG` or clears it if the original value is unavailable. This step does not search for credentials or upload the environment.
+
 <details>
 <summary>Build from source</summary>
 

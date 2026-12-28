@@ -92,6 +92,12 @@ OptiMako supprime les fichiers qu’il gère et restaure les options de lancemen
 
 La sélection des jeux et les profils restent sur votre appareil. Les téléchargements et les recherches de mises à jour sollicitent GitHub et les services associés. Pour [signaler un problème](https://github.com/Fing3rSalad/DeckyOptiMako/issues), indiquez la version du plugin, votre distribution Linux, votre GPU, le jeu, l’API graphique, la version de Proton, les composants actifs et les étapes pour reproduire le problème. Les options de lancement peuvent contenir des chemins privés ou des identifiants. Masquez les données sensibles dans les journaux et évitez de publier des profils complets ou des DLL.
 
+### Avertissements possibles de l’audit DeckyHub
+
+**Changes system startup** — Lors du retrait d’une intégration existante de MAKO ou d’OptiScaler, OptiMako [examine `LD_PRELOAD`](py_modules/multifg/external.py) dans les options de lancement Steam du jeu. Il retire uniquement les entrées qu’il reconnaît comme des bibliothèques de cette intégration. Il conserve les autres bibliothèques et ne modifie aucun fichier de démarrage du système.
+
+**Reads private data** — OptiMako [copie les variables d’environnement du processus](py_modules/multifg/fsr4lite.py) avec `os.environ.copy()` pour que des outils comme `curl` puissent utiliser les bibliothèques du système. Dans la copie transmise à ces outils, il rétablit `LD_LIBRARY_PATH` à partir de `LD_LIBRARY_PATH_ORIG` ou vide la variable si la valeur d’origine est indisponible. Cette étape ne recherche aucun identifiant et n’envoie pas le contenu de l’environnement sur le réseau.
+
 <details>
 <summary>Compiler à partir du code source</summary>
 
