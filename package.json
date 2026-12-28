@@ -1,6 +1,6 @@
 {
   "name": "decky-optimako",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Manage MAKO frame generation and OptiScaler FSR 4.1.2 Lite upscaling per game with Decky Loader on Linux",
   "type": "module",
   "scripts": {

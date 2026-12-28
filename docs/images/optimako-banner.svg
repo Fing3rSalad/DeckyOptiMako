@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="472" viewBox="0 0 2000 472" role="img" aria-labelledby="title">
+  <title id="title">OptiMako — Frame generation and upscaling for Decky Loader</title>
+  <defs>
+    <linearGradient id="background">
+      <stop stop-color="#162332"/>
+      <stop offset=".65" stop-color="#121c28"/>
+      <stop offset="1" stop-color="#122733"/>
+    </linearGradient>
+    <g id="frame" stroke-width="6" stroke-linejoin="round">
+      <rect width="248" height="152" rx="16" fill="#152938"/>
+      <path d="M25 121 88 55 133 101 162 73 222 121Z" fill="currentColor" stroke="none"/>
+      <circle cx="181" cy="43" r="15" fill="currentColor" stroke="none"/>
+    </g>
+  </defs>
+  <rect x="1" y="1" width="1998" height="470" rx="23" fill="url(#background)" stroke="#293e52" stroke-width="2"/>
+  <rect x="91" y="66" width="78" height="78" rx="15" fill="#20394b" stroke="#34556e" stroke-width="2"/>
+  <g transform="translate(100 76.25) scale(2.5)" fill="none" stroke="#d4edf9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 7v14h15 M6 2h16v15H6Z M14 5.5h4.5V10 M9.5 9v4.5H14 M10 13l8-7"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="90" y="281" font-size="110" font-weight="700" letter-spacing="-4" fill="#f0f6ff">OptiMako</text>
+    <text x="90" y="355" font-size="46" fill="#b3c8db">Frame generation and upscaling for Decky Loader</text>
+  </g>
+  <path d="M1431 154v164" stroke="#2b485b" stroke-width="2"/>
+  <use href="#frame" x="1508" y="116" color="#365468" stroke="#365468"/>
+  <use href="#frame" x="1575" y="160" color="#298aaa" stroke="#298aaa"/>
+  <use href="#frame" x="1642" y="204" color="#44d4ed" stroke="#8beaff"/>
+</svg>

@@ -48,6 +48,10 @@ class PluginUpdateTests(unittest.TestCase):
             self.assertEqual(update.run(self.home, "0.1.83"), saved)
             curl.assert_called_once()
 
+    def test_installed_beta_can_upgrade_to_stable(self):
+        self.assertEqual(update.run(self.home, "0.1.100beta1")["status"], "available")
+        self.assertEqual(update.run(self.home, "1.0.0beta1")["status"], "current")
+
     def test_no_downgrade(self):
         for current in ("0.1.100", "0.2.0"):
             self.assertEqual(update.run(self.home, current)["status"], "current")

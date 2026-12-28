@@ -62,11 +62,12 @@ def verify(path, version, digest):
 def run(home, current, confirmed=""):
     tag, assets = latest()
     match = TAG.fullmatch(tag)
-    installed = TAG.fullmatch(current)
+    installed = re.fullmatch(TAG.pattern + r"(beta[1-9][0-9]*)?", current)
     if not match or not installed:
         raise ValueError("Numéro de version OptiMako invalide.")
     version = match[1]
-    if tuple(map(int, version.split("."))) <= tuple(map(int, installed[1].split("."))):
+    if (tuple(map(int, version.split("."))) < tuple(map(int, installed[1].split(".")))
+            or (version == installed[1] and not installed[2])):
         return {"status": "current", "version": version}
     name = f"OptiMako-{version}.zip"
     url = f"https://github.com/{REPO}/releases/download/{tag}/{name}"

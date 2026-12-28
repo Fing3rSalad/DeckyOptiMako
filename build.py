@@ -53,7 +53,7 @@ NOTICES = [
 
 def package(bundle=None):
     version = json.loads(Path("package.json").read_text(encoding="utf8"))["version"]
-    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:beta[1-9][0-9]*)?", version):
         raise ValueError("Version de paquet invalide.")
     out = Path("out") / f"OptiMako-{version}.zip"
     out.parent.mkdir(exist_ok=True)

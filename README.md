@@ -1,4 +1,6 @@
-# OptiMako
+![OptiMako — Frame generation and upscaling for Decky Loader](docs/images/optimako-banner.svg)
+
+[![Downloads on GitHub (latest release)](https://img.shields.io/github/downloads/Fing3rSalad/DeckyOptiMako/latest/total?label=Downloads%20%28latest%20release%29&logo=github)](https://github.com/Fing3rSalad/DeckyOptiMako/releases/latest)
 
 **Set up frame generation and upscaling once per game, then press Play in Steam.**
 
@@ -18,7 +20,9 @@ OptiMako is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 
 
 **OptiScaler** lets a compatible game render at a lower resolution and reconstruct the image using **FSR 4.1.2 INT8 Lite**. **MAKO** generates intermediate frames to make motion look smoother. For instance, if a game renders a steady 45 FPS, MAKO at 2X targets 90 displayed FPS. The game still processes input at its underlying rate.
 
-OptiMako focuses on one tool for each job so it can automate the whole setup, from choosing game-specific files to restoring the original launch options. Supporting **Lossless Scaling** or **HelixSR** would mean maintaining additional installation, configuration and removal paths. The choice is about keeping that workflow predictable. If you already like a game's built-in upscaler, you can keep it and enable MAKO alone.
+**Why I chose MAKO over Lossless Scaling.** On my Legion Go 2, Lossless Scaling uses more GPU resources. To my eyes, its image quality is at best on par with MAKO's, and input lag feels the same or worse. From what I've seen, development also moves more slowly on Lossless Scaling. MAKO is free, while Lossless Scaling is a paid app.
+
+Focusing on one tool for each job lets OptiMako automate the whole setup, from choosing game-specific files to restoring the original launch options. Supporting other tools such as **HelixSR** would mean maintaining additional installation, configuration and removal paths. If you already like a game's built-in upscaler, you can keep it and enable MAKO alone.
 
 ### Will my game work?
 
