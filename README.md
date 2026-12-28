@@ -8,6 +8,8 @@
 
 OptiMako is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for Linux. It downloads [MAKO](https://github.com/eugeniosegala/MAKO) and [OptiScaler](https://github.com/optiscaler/OptiScaler), sets up the files each game needs and writes its Steam launch options. You can use either tool on its own or run both from the same profile.
 
+**OptiMako sets up OptiScaler with FSR 4.1.2 Lite (INT8) by default.** It downloads and verifies the library for both Stable and Nightly. No separate FSR installation is needed.
+
 [Download the latest release](https://github.com/Fing3rSalad/DeckyOptiMako/releases/latest) · [First setup](#first-setup) · [Everyday use](#everyday-use) · [Removal](#removal)
 
 <p align="center">
@@ -20,7 +22,7 @@ OptiMako is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 
 
 ## Why MAKO and OptiScaler?
 
-**OptiScaler** lets a compatible game render at a lower resolution and reconstruct the image using **FSR 4.1.2 INT8 Lite**. **MAKO** generates intermediate frames to make motion look smoother. For instance, if a game renders a steady 45 FPS, MAKO at 2X targets 90 displayed FPS. The game still processes input at its underlying rate.
+**OptiScaler** lets a compatible game render at a lower resolution. By default, **FSR 4.1.2 Lite (INT8)** reconstructs the image at the target resolution. **MAKO** generates intermediate frames to make motion look smoother. For instance, if a game renders a steady 45 FPS, MAKO at 2X targets 90 displayed FPS. The game still processes input at its underlying rate.
 
 **Why I chose MAKO over Lossless Scaling.** On my Legion Go 2, Lossless Scaling uses more GPU resources. To my eyes, its image quality is at best on par with MAKO's, and input lag feels the same or worse. From what I've seen, development also moves more slowly on Lossless Scaling. MAKO is free, while Lossless Scaling is a paid app.
 
@@ -43,7 +45,13 @@ Tested on a **Legion Go 2 running Bazzite with a Radeon 890M**. OptiMako uses th
 3. Open **Frame generation & upscaling** in Decky. Press **L1 / R1** or tap the side icons to switch tabs. Under **Components**, install **MAKO**, **OptiScaler Stable** or both. MAKO uses its official installer and may share its engine with other tools.
 4. Open the game's Steam library page, then reopen the panel. Check **Active profile**. Under **Framegen**, enable MAKO and start with **Fixed → 2X → Balanced**. Under **Upscaling**, enable OptiScaler if you want it. Leave **Use Nightly** off for Stable. The screenshot above shows the optional experimental channel.
 5. Switch between tabs as needed, then select **Apply to game** near the top and wait for confirmation. For recognized titles, OptiMako also sets up REFramework or OptiPatcher with OptiScaler. MAKO alone skips these extras.
-6. Launch from Steam. For OptiScaler, select a supported upscaler in the game's graphics settings. Follow the hint in **Upscaling** if one appears. For example, the Monster Hunter Rise profile above asks for DLSS. Press **Insert** to check for **FSR 4.1.2** and **INT8 Lite** in the OptiScaler overlay.
+6. Launch from Steam. If you enabled OptiScaler, follow the hint in **Upscaling** to choose a supported input in the game's graphics settings. For example, Monster Hunter Rise uses **DLSS** as the input. OptiScaler can still use **FSR 4.1.2 Lite** for the output. Press **Insert** to check for **FSR 4.1.2** and **INT8 Lite** in the OptiScaler overlay.
+
+### Can I switch upscalers in the OptiScaler overlay?
+
+Yes, if OptiScaler offers another compatible output for your game and GPU. OptiMako sets the default when it installs the game files. It does not enforce FSR during gameplay.
+
+If you save your choice to `OptiScaler.ini`, simply relaunching the game or reapplying an unchanged profile normally leaves it in place. **Reinstalling OptiScaler for the game, switching between Stable and Nightly, or deploying an updated build can reset the output to FSR 4.1.2 Lite.** Check the overlay again after those changes.
 
 ### What changes in Steam?
 
