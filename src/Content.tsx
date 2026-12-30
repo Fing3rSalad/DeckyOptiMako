@@ -20,7 +20,7 @@ import {
   viewed,
 } from "./state/session";
 import { PageBar } from "./components/PageBar";
-import { adjacentPage, type Page, optiKey, connectionError, menuShortcuts, panelGame, sections, visibleParts, type Game } from "./model";
+import { adjacentPage, type Page, optiKey, connectionError, menuShortcuts, panelGame, sections, visibleParts, unityHint, type Game } from "./model";
 import { maintenanceActions } from "./maintenance";
 import { PickerModal } from "./components/PickerModal";
 import { PanelStyles, PanelDivider, Footer } from "./components/Layout";
@@ -183,6 +183,7 @@ export function Content() {
         data-compact-profile={selected?.source === "picked" || undefined}
       >
         <ProfileHeader
+          bridgeHint={page === "Upscaling" && profile?.opti ? unityHint(selectedRecord) : ""}
           page={page}
           panel={panel}
           selected={selected}

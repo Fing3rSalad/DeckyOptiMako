@@ -30,9 +30,13 @@ MODULES = [
     "restore.py",
     "shortcuts.py",
     "steam_library.py",
-    "target.py"
+    "target.py",
+    "unity_bridge.py",
+    "unity_bridge.json"
 ]
 NOTICES = [
+    "bridge/UnityUpscalerBridge.asi",
+    "bridge/source.zip",
     "licenses/Decky-Framegen (BSD-3-Clause).txt",
     "licenses/Decky-LGPL-2.1.txt",
     "licenses/DeckyHelixSRManager (Unlicense).txt",

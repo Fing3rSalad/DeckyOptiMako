@@ -28,3 +28,7 @@ Le ZIP du plugin ne contient aucun binaire graphique. [OptiScaler](https://githu
 Des notices historiques provenant de DeckyMultiFrameGen sont conservées dans [licenses](licenses/), notamment celles de HelixSR, FSR4 Injector et des adaptations de Cyboman. OptiMako ne télécharge pas ces composants, ANR FG ou l’installateur de pilotes AMD.
 
 Le projet est indépendant des éditeurs de jeux, de Valve, de Decky Loader, d’AMD, de NVIDIA et des projets cités.
+
+## UnityUpscalerBridge
+
+[UnityUpscalerBridge 0.5.2](https://github.com/cdozdil/UnityUpscalerBridge/releases/tag/v0.5.2) de cdozdil (GPL-3.0) est téléchargé séparément pour les neuf profils sans réglage URP. Pour les dix autres, OptiMako 1.0.4 fournit une variante avec suivi de l’échelle de rendu dans main.cpp et optimako_scale.h. Le code source complet modifié, les licences et le script de compilation build.bat sont inclus dans bridge/source.zip. [Code source et licence](https://github.com/cdozdil/UnityUpscalerBridge/tree/v0.5.2).

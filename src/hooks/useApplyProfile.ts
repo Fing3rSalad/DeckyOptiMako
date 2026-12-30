@@ -54,7 +54,8 @@ export function useApplyProfile(
         defaults,
         confirmedFiles ?? null,
         profile.channel,
-        profile.zink
+        profile.zink,
+        profile.urpScale ?? null
       );
       if (r.launch === undefined) return say(r.error || t("Échec de la configuration."));
       const { launch } = r;

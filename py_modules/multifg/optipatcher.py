@@ -209,10 +209,14 @@ def stage(cache, staged, game, exe):
     shutil.copyfile(cache/"patcher"/FILE,dest)
     if amd.sha256_file(dest)!=sha:
         raise ValueError("Empreinte OptiPatcher incorrecte. Vérifie le cache.")
+    enable_asi(staged, "OptiPatcher")
+    return version
+
+
+def enable_asi(staged, component):
     ini = staged/"OptiScaler.ini"
     text = ini.read_text(encoding="utf-8-sig")
     text,count = re.subn(r"(?mi)^LoadAsiPlugins[ \t]*=.*$", "LoadAsiPlugins=true",text)
     if count!=1:
-        raise ValueError("Modèle OptiScaler incompatible avec OptiPatcher.")
+        raise ValueError(f"Modèle OptiScaler incompatible avec {component}.")
     ini.write_text(text,encoding="utf-8")
-    return version

@@ -4,10 +4,14 @@ import { Router } from "@decky/ui";
 import { timing, partitionNeedsUpdate, type LiveProfile, type Profile, type Tuning } from "../model";
 import { store } from "./store";
 import { liveQueue } from "./liveQueue";
+import { scaleQueue } from "./scaleQueue";
+import { liveScale } from "../backend";
 import { steamLimit } from "./steamLimit";
 import { cleanupStep, game, confirmLaunch, liveMako, syncPartition } from "../backend";
 import { readLaunchOptions, recoverExternalLaunch } from "../launchOptions";
 type PanelState = {
+  scalePending?: boolean;
+  scaleStatus?: string;
   profile?: LiveProfile;
   baseline?: LiveProfile;
   saving: boolean;
@@ -25,12 +29,27 @@ function createPanel(key: string, id: string, running: boolean) {
     // Allow a handoff between tabs and finish any queued writes before discarding the draft.
     setTimeout(() => {
       const { pending, saving } = state.read();
-      if (!pending && !saving && !state.used() && panels.get(key)?.read === state.read) {
+      if (!pending && !saving && !state.read().scalePending && !state.used() && panels.get(key)?.read === state.read) {
         clearTimeout(successTimer);
         panels.delete(key);
       }
     }, 0);
   }
+  const queueScale = scaleQueue(id, liveScale, (value, result, done) => {
+    const { baseline, profile } = state.read();
+    if (!baseline || !profile) return;
+    const saved = result.error ? baseline : { ...baseline, urpScale: value };
+    patch({ baseline: saved });
+    if (!done) return;
+    patch({
+      profile: { ...profile, urpScale: saved.urpScale },
+      scalePending: false,
+      scaleStatus: result.error || (result.confirmed
+        ? t("Réglage reçu par le bridge.")
+        : t("Enregistré. Le bridge n’a pas confirmé le changement en jeu.")),
+    });
+    release();
+  });
   function reset(saved: LiveProfile) {
     enqueue = liveQueue(liveMako, saved, running, (msg, restore, retry) => {
       const profile = state.read().profile;
@@ -61,6 +80,13 @@ function createPanel(key: string, id: string, running: boolean) {
   }
   return {
     syncLimit,
+    changeScale(value: number) {
+      const { profile, pending } = state.read();
+      if (!profile?.opti || profile.urpScale === undefined || pending ||
+          (running && !profile.urpLive)) return;
+      patch({ profile: { ...profile, urpScale: value }, scalePending: running, scaleStatus: "" });
+      if (running) queueScale(value);
+    },
     read: state.read,
     subscribe(fn: () => void) {
       const detach = state.subscribe(fn);

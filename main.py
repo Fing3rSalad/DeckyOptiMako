@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import re
 import secrets
@@ -6,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path, PureWindowsPath
 import decky
-from multifg import plugin_update
+from multifg import plugin_update, unity_bridge
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import external, optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
@@ -186,7 +187,7 @@ def disable_integration(app,current,token):
                  expected_identity=identity)
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, zink=False, expected_identity=None):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, zink=False, expected_identity=None, urp_scale=None):
     if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,zink,reset)):
         raise ValueError("Options de profil invalides.")
     if reset:
@@ -220,6 +221,10 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
                 or not saved.is_relative_to(Path(game["install_path"]).resolve())):
             raise ValueError("Ancien dossier Windows introuvable. Vérifie le jeu avant le retrait.")
     mode_ref = game.get("ref_mode","") if opti else ""
+    scale = None
+    if not reset and unity_bridge.scalable(app) and unity_bridge.matches(game):
+        scale = unity_bridge.valid_scale(old.get("urpScale",75) if urp_scale is None or not opti else urp_scale)
+        game = dict(game,urpScale=scale)
     if (opti or old.get("opti")) and not game.get("settled",True):
         raise ValueError("Attends la fin de l’installation ou de la vérification Steam.")
     if mode_ref and ref.incompatible_branch(app,game.get("branch","")):
@@ -240,11 +245,17 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     base = games.original_options(app,current,old,HOME)
     folder = HOME/".config/mako-render"
     config = folder/f"optimako-{app}.conf" if binary and binary.name=="mako-launch" else None
-    if mako and zink and (not config or b"enable_zink" not in binary.read_bytes()):
+    exe = game.get("_shortcut_exe","")
+    # Decky's generated mako-run has no launcher.conf parser. Pass Zink to
+    # the sandbox only when we can identify and wrap the Flatpak launch.
+    flatpak_zink = bool(mako and zink and binary.name=="mako-run" and games.shared_renderer(HOME)
+                        and ((exe in games.FLATPAK_BIN and games.flatpak_run(base))
+                             or games.flatpak_export(exe,HOME)))
+    if mako and zink and not flatpak_zink and (not config or b"enable_zink" not in binary.read_bytes()):
         raise ValueError("Mets à jour MAKO Renderer pour utiliser Zink avec OpenGL.")
     if mako and hdr and not config:
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    prepared,wrapper = games.flatpak_options(base,HOME,game.get("_shortcut_exe","")) if mako else (base,"")
+    prepared,wrapper = games.flatpak_options(base,HOME,exe,zink=flatpak_zink) if mako else (base,"")
     launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref)
     if wrapper:
         launch = launch.replace("%command%",wrapper+"%command%",1)
@@ -259,6 +270,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,zink=zink,settings=settings,
                     hook=hook,channel=channel,original=base,written=launch)
+        if scale is not None:
+            data["urpScale"] = scale
         if wrapper:
             data["flatpak_wrapper"] = wrapper
         if reset:
@@ -283,6 +296,37 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     else:
         commit(None)
     return {"launch":launch}
+
+
+def write_live_scale(app, percent):
+    unity_bridge.valid_scale(percent)
+    file,data,expected = profile_snapshot(app)
+    patch = data.get("opti") or {}
+    if not unity_bridge.scalable(app) or not unity_bridge.live_ready(patch):
+        raise ValueError("Ferme le jeu et réapplique le profil OptiScaler.")
+    game = records(app).get(app,{})
+    folder = Path(patch["folder"])
+    root = folder/"OptiScaler"
+    ini = root/unity_bridge.INI
+    if (not unity_bridge.matches(game) or not game.get("install_found") or not game.get("settled",True)
+            or folder.resolve()!=folder or not folder.is_relative_to(Path(game["install_path"]).resolve())
+            or not all(games.cleanup.regular(folder,"OptiScaler/"+n)
+                       for n in (".optimako-owned",unity_bridge.INI,unity_bridge.ASI))
+            or games.amd.digest(root/unity_bridge.ASI)!=unity_bridge.LIVE_SHA):
+        raise ValueError("Ferme le jeu et réapplique le profil OptiScaler.")
+    games.cleanup.check_pending(folder)
+    identity = games._identity(ini)
+    if not identity or identity[2]>65536 or games.amd.sha256_file(ini)!=patch["hashes"].get(unity_bridge.INI):
+        raise ValueError("Configuration UnityUpscalerBridge modifiée. Vérifie le profil.")
+    content,token = unity_bridge.change_scale(ini.read_bytes(),percent)
+    patch["urpScale"] = data["urpScale"] = percent
+    patch["hashes"][unity_bridge.INI] = hashlib.sha256(content).hexdigest()
+    # Commit the preference before publishing the command read by the bridge.
+    with games.rollback_files(file) as mark:
+        games.atomic_write(file,json.dumps(data).encode(),expected=expected)
+        mark(file)
+        games.atomic_write(ini,content,expected=identity)
+    return root, token
 
 
 def external_journal(app):
@@ -554,6 +598,8 @@ class Plugin:
             return {"error":str(exc) if isinstance(exc,ValueError) else "Lecture du profil impossible."}
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
+        if unity_bridge.scalable(app):
+            check.update(urpScale=data.get("urpScale",75),urpLive=unity_bridge.live_ready(data.get("opti") or {}))
         if operation:
             check["cleanupOperation"] = operation
         settings=games.tuning(data.get("settings"))
@@ -714,13 +760,21 @@ class Plugin:
             decky.logger.exception("Confirmation MAKO")
             return unconfirmed
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False):
+    async def live_scale(self, app:str, percent:int):
+        try:
+            async with LOCK:
+                root,token = await asyncio.to_thread(write_live_scale,app,percent)
+            return {"confirmed":await asyncio.to_thread(unity_bridge.confirmed,root,token,percent)}
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            return {"error":str(exc) if isinstance(exc,ValueError) else "Échelle de rendu non enregistrée."}
+
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False,urp_scale=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
                 first_patcher = opti and not op.active(CACHE)[0]
-                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel,zink=zink)
+                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel,zink=zink,urp_scale=urp_scale)
                 if first_patcher and (version:=op.active(CACHE)[0]):
                     DAILY.latest["patcher"] = version
                     DAILY.save()

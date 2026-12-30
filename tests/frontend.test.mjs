@@ -6,6 +6,7 @@ import { liveQueue } from "../src/state/liveQueue.ts";
 import { steamLimit, watchSteamLimit } from "../src/state/steamLimit.ts";
 import {
   adjacentPage,
+  unityHint,
   panelGame,
   sections,
   runtimeStatus,
@@ -583,4 +584,46 @@ test("Newly supported games only need reapplication when OptiScaler is active an
   assert.equal(profileChanged(true, profile, profile, "standard", installed), false);
   assert.equal(profileChanged(false, off, off, "standard", installed), false);
   assert.equal(profileChanged(false, applied, applied, "standard", installed), false);
+});
+
+test("Unity bridge instructions cover the Steam catalogue and exclude shortcuts", async () => {
+  const {default: profiles} = await import("../py_modules/multifg/unity_bridge.json", {with:{type:"json"}});
+  const {default: messages} = await import("../src/translations.json", {with:{type:"json"}});
+  assert.equal(Object.keys(profiles).length,19);
+  for (const [id, profile] of Object.entries(profiles)) {
+    assert.ok(messages[profile.hint],profile.name);
+    assert.ok(unityHint({id}));
+    for (const flag of ["native","shortcut","removalOnly","unavailable"])
+      assert.equal(unityHint({id,[flag]:true}),"");
+  }
+  assert.match(unityHint({id:"1062520"}),/Force TAA/);
+  assert.match(unityHint({id:"2564520"}),/75/);
+  assert.equal(unityHint({id:"42"}),"");
+});
+
+test("Live URP scale coalesces changes while waiting for an acknowledgement", async t => {
+  const { scaleQueue } = await import("../src/state/scaleQueue.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [], reports = [];
+  let release;
+  const enqueue = scaleQueue("1062520", (id, value) => {
+    calls.push([id,value]);
+    return new Promise(resolve => { release = resolve; });
+  }, (...args) => reports.push(args));
+  enqueue(65);
+  enqueue(70);
+  t.mock.timers.tick(timing.live);
+  enqueue(75);
+  enqueue(80);
+  t.mock.timers.tick(timing.live);
+  assert.deepEqual(calls, [["1062520",70]]);
+  release({confirmed:true});
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [["1062520",70],["1062520",80]]);
+  release({confirmed:false});
+  await new Promise(setImmediate);
+  assert.deepEqual(reports, [[70,{confirmed:true},false],[80,{confirmed:false},true]]);
+  const p = {id:"1062520",opti:true,urpScale:75,refMode:""};
+  assert.ok(profileChanged(false,p,{...p,urpScale:60},""));
+  assert.equal(profileChanged(true,p,{...p,urpScale:60},""),false);
 });

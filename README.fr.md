@@ -47,6 +47,12 @@ Les essais ont été réalisés sur une **Legion Go 2 sous Bazzite équipée d�
 5. Ajustez les réglages dans les deux onglets selon vos besoins, puis sélectionnez **Appliquer au jeu** en haut du panneau et attendez la confirmation. Pour les jeux reconnus, OptiMako configure également REFramework ou OptiPatcher avec OptiScaler. Si vous activez uniquement MAKO, ces outils ne sont pas ajoutés.
 6. Lancez le jeu depuis Steam. Si vous avez activé OptiScaler, choisissez une entrée compatible dans les paramètres graphiques du jeu en suivant les indications de l’onglet **Upscaling**. Par exemple, dans Monster Hunter Rise, sélectionnez **DLSS** en entrée. OptiScaler peut alors utiliser **FSR 4.1.2 Lite** en sortie. Appuyez sur **Inser** pour vérifier que **FSR 4.1.2** et **INT8 Lite** apparaissent dans l’overlay d’OptiScaler.
 
+### Minecraft Java avec Prism Launcher (Flatpak)
+
+Fermez Minecraft et quittez complètement Prism Launcher. Dans le profil du raccourci Steam de Prism, activez **MAKO ×2** et **Réglages avancés → Compatibilité OpenGL (Zink)**. Appliquez le profil puis relancez le jeu depuis Steam. Zink traduit les appels OpenGL en Vulkan pour MAKO. OptiScaler est inutile pour cette configuration.
+
+Sur Steam Deck à 70 Hz, avec une limite de 35 FPS dans MAKO, **F3** dans Minecraft indiquait 35 FPS et Steam affichait 70 FPS avec les images générées. Comparez les compteurs en jeu, menu d’accès rapide fermé. Consultez le [guide du raccourci Prism](GUIDE.md#minecraft-java-avec-prism-launcher) pour reproduire ce test.
+
 ### Puis-je changer d’upscaler dans l’overlay d’OptiScaler ?
 
 Oui, si OptiScaler propose une autre méthode de mise à l’échelle compatible avec votre jeu et votre GPU. OptiMako configure la sortie par défaut lors de l’installation des fichiers du jeu. Il n’impose pas FSR pendant la partie.
@@ -117,3 +123,9 @@ Ces commandes installent les dépendances, vérifient les types, exécutent les 
 **OpenAI Codex**, un agent de programmation assisté par IA, a écrit tout le nouveau code et effectué toutes les modifications de code d’OptiMako. **Fing3rSalad** a guidé le développement et testé le plugin sur sa Lenovo Legion Go 2.
 
 OptiMako s’appuie sur [DeckyMultiFrameGen](https://github.com/ItszFinn/DeckyMultiFrameGen) et est distribué sous licence [GPL-3.0-or-later](LICENSE). Consultez les [crédits et mentions](CREDITS.md) pour connaître les auteurs d’origine et les contributions de tiers. Les composants graphiques sont téléchargés séparément et conservent leurs licences respectives.
+
+## UnityUpscalerBridge
+
+Sur les [19 jeux Steam sélectionnés](py_modules/multifg/unity_bridge.json), activez OptiScaler et appliquez le profil, jeu fermé. Dix profils URP utilisent une variante incluse avec ses sources dans bridge/source.zip. Après la mise à jour depuis la 1.0.3, réappliquez une fois le profil, jeu fermé, puis utilisez le curseur de 50 à 100 % en jeu dans Upscaling. Pour les neuf autres jeux, OptiMako télécharge, vérifie et met en cache [UnityUpscalerBridge 0.5.2](https://github.com/cdozdil/UnityUpscalerBridge/releases/tag/v0.5.2). L’onglet Upscaling indique les réglages à choisir dans le jeu. MAKO seul ne déclenche aucun téléchargement du bridge. Désactiver OptiScaler retire le bridge du jeu.
+
+House Flipper 2 a été testé sur Steam Deck. Les 18 autres profils sont expérimentaux sous Proton. Vérifiez la résolution interne et le modèle actif dans l’overlay OptiScaler.

@@ -13,7 +13,7 @@ try:
 except ImportError:  # Python 3.10 in older Decky installations
     tomllib = None
 from pathlib import Path
-from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore
+from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore, unity_bridge
 from .target import Target
 from .releases import enable_dx11, is_nightly, DRIVERS
 
@@ -92,21 +92,36 @@ def flatpak_export(exe,home):
     return match[1] if match and len(body)<=2048 else ""
 
 
-def flatpak_flags(home,with32=True):
+def shared_renderer(home):
+    root = home/".local/share/mako-render"
+    return (root/"lib/libmako-render.so").is_file() and (root/"vulkan/implicit_layer.d/VkLayer_MAKO_render.json").is_file()
+
+
+FLATPAK_ZINK = ("--env=MESA_LOADER_DRIVER_OVERRIDE=zink --env=GALLIUM_DRIVER=zink "
+                "--env=RADV_DEBUG=nodisplaydcc --env=MAKO_GAMESCOPE_COMPOSITE_FORCE=1")
+
+
+def flatpak_flags(home,with32=True,*,shared=None,zink=False):
     # Scope access to this launch. Only the live state directory needs writes.
+    if shared is None:
+        shared = shared_renderer(home)
+    lib = "~/.local/share/mako-render" if shared else "~/.local"
     return " ".join((
         "--filesystem=~/.local/share/mako-render/vulkan:ro",
-        "--filesystem=~/.local/lib/libmako-render.so:ro",
-        *(("--filesystem=~/.local/lib32/libmako-render.so:ro",) if with32 else ()),
-        "--filesystem=~/.local/lib/mako-fg:ro",
+        f"--filesystem={lib}/lib/libmako-render.so:ro",
+        *((f"--filesystem={lib}/lib32/libmako-render.so:ro",) if with32 else ()),
+        f"--filesystem={lib}/lib/mako-fg:ro",
         "--filesystem=~/.config/mako-render:ro",
         "--filesystem=~/.config/mako-render/runtime-state:create",
         "--env=MAKO_CONFIG="+shlex.quote(str(home/".config/mako-render/conf.toml")),
+        # mako-run prepends the extension path even without a Flatpak extension.
+        *(("--env=VK_IMPLICIT_LAYER_PATH="+shlex.quote(str(home/".local/share/mako-render/vulkan/implicit_layer.d")),) if shared else ()),
+        *((FLATPAK_ZINK,) if zink else ()),
     ))
 
 
-def flatpak_options(line,home,exe):
-    flags = flatpak_flags(home)
+def flatpak_options(line,home,exe,*,zink=False):
+    flags = flatpak_flags(home,zink=zink)
     if exe in FLATPAK_BIN:
         line = line.strip()
         match = flatpak_run(line)
@@ -170,8 +185,9 @@ def original_options(app, current, old, home):
                 raise ValueError("Commande Flatpak modifiée. Vérifie les options Steam.")
             line = line.replace(exported+"%command%","%command%",1)
         else:
-            for with32 in (True,False):  # Also undo the 0.1.62 Prism options.
-                flags = " "+flatpak_flags(home,with32)
+            # Match the saved layout even after an engine update or removal.
+            for shared,with32,zink in ((True,True,True),(True,True,False),(False,True,False),(False,False,False)):
+                flags = " "+flatpak_flags(home,with32,shared=shared,zink=zink)
                 if flags in old["written"] and flags not in old["original"]:
                     if flags not in line:
                         raise ValueError("Options Flatpak modifiées. Vérifie les options Steam.")
@@ -580,6 +596,8 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     if mode=="rise" and hook!=RISE_HOOK:
         raise ValueError("Rise avec REFramework nécessite d3d12.dll.")
     patcher = game.get("patcher") if enable else None
+    bridge = enable and unity_bridge.matches(game)
+    scale = game.get("urpScale",75) if bridge and unity_bridge.scalable(game["appid"]) else None
     previous = old.get("hook",DEFAULT_HOOK) if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
@@ -632,7 +650,14 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         same_op = (bool(patcher)==bool(previous_op) and (not patcher or
                    (previous_op==op.active(bundle.parent)[0] and op.REL in old["files"]
                     and (folder/"OptiScaler.ini").is_file() and op.enabled(folder/"OptiScaler.ini",old,bundle))))
-        if (enable and same_op and same_ref and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
+        same_bridge = not old.get("unityBridge")
+        if bridge:
+            same_bridge = (old.get("unityBridge")==unity_bridge.VERSION
+                           and (scale is None or (unity_bridge.live_ready(old) and old.get("urpScale")==scale))
+                           and {unity_bridge.ASI,unity_bridge.INI}.issubset(old["files"])
+                           and cleanup.regular(folder,"OptiScaler.ini")
+                           and op.enabled(folder/"OptiScaler.ini",old,bundle))
+        if (enable and same_op and same_ref and same_bridge and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all(cleanup.regular(support,n) for n in old["files"])):
@@ -686,6 +711,9 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                 subdirs.append(name)
                 continue
             log = rel.lower() in ("fakenvapi.log","optiscaler.log")
+            if old.get("unityBridge") and rel==unity_bridge.LOG and cleanup.regular(folder,name):
+                with path.open("rb") as stream:
+                    log = b"UnityUpscalerBridge" in stream.read(4096)
             if not cleanup.regular(folder,name) or not (known or log):
                 if enable:
                     raise ValueError("Fichier ajouté dans OptiScaler. Déplace-le avant de continuer.")
@@ -754,6 +782,8 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             (staged/"OptiScaler/.optimako-owned").touch()
             enable_dx11(staged, bg3)
             patcher_version = op.stage(bundle.parent,staged,game,candidate) if patcher else ""
+            if bridge:
+                unity_bridge.stage(bundle.parent, staged, game["appid"], scale)
             ref_info = None
             if mode:
                 ref_info = ref.stage(bundle.parent/"reframework",folder,staged,mode,managed)
@@ -766,6 +796,11 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         version=(bundle/"version").read_text().strip())
             if patcher_version:
                 info["patcher"] = patcher_version
+            if bridge:
+                info["unityBridge"] = unity_bridge.VERSION
+                if scale is not None:
+                    info["urpScale"] = scale
+            if bridge or patcher_version:
                 info["asiAuto"] = op.auto_enabled((bundle/"OptiScaler.ini").read_bytes())
             info["hashes"] = {n:amd.digest(staged/"OptiScaler"/n) for n in info["files"]}
             if info["hashes"].get(amd.UPSCALER)!=amd.SHA412:

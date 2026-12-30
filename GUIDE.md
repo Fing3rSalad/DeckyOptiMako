@@ -34,6 +34,18 @@ OptiMako reconnaît les raccourcis qui ciblent directement `flatpak` avec la com
 
 L’application reçoit un accès en lecture aux fichiers Vulkan, au moteur et à la configuration de MAKO pour ce lancement. Seul le dossier d’état `runtime-state` reçoit un accès en écriture. Les permissions permanentes de Flatpak restent inchangées.
 
+### Minecraft Java avec Prism Launcher
+
+Configuration testée sous SteamOS avec Prism Launcher en Flatpak et MAKO Renderer 5.9.0 installé par le plugin Decky MAKO. Depuis OptiMako 1.0.5, ce profil peut utiliser Zink avec le lanceur partagé `mako-run`.
+
+1. Quitte Minecraft et ferme complètement Prism, y compris dans la zone de notification.
+2. Conserve ton raccourci Steam s’il lance déjà directement l’instance via Flatpak. Pour en créer un, indique `flatpak` comme cible et `run org.prismlauncher.PrismLauncher --launch "Demo"` comme options de lancement. Remplace `Demo` par l’identifiant de ton instance Prism.
+3. Dans OptiMako, ouvre le profil de ce raccourci. Active **MAKO ×2**, puis **Réglages avancés → Compatibilité OpenGL (Zink)**. Laisse OptiScaler désactivé.
+4. Pour reproduire le test à 70 Hz, règle la limite de base de MAKO sur **35 FPS**. Applique le profil et lance Minecraft depuis Steam.
+5. Entre dans un monde et ferme le menu d’accès rapide. Ouvre **F3** avec un clavier ou associe cette touche à un bouton via Steam Input. Sur le Deck testé, Minecraft affichait **35 FPS** et le compteur Steam **70 FPS**. Le compteur Steam seul ne suffit pas à vérifier le doublement.
+
+Pour vérifier Zink, cherche `zink` dans la ligne `OpenGL Renderer` du fichier `logs/latest.log` de l’instance. Si le jeu se bloque, quitte aussi Prism, désactive Zink et réapplique le profil avant de relancer.
+
 ## Régler MAKO
 
 Dans **Framegen**, utilise MAKO Renderer 5.8.0 ou plus récent pour profiter de tous ces réglages.
@@ -170,3 +182,37 @@ Les anciennes installations sans inventaire sont reconnues hors ligne si leur co
 La détection peut lire les raccourcis de plusieurs comptes Steam locaux. Les profils sont indexés par AppID et partagés dans l’installation Decky. Sur une machine partagée, contrôle les options de lancement de chaque compte avant de modifier un profil.
 
 Pour migrer depuis Legion FrameGen, sauvegarde ses dossiers de réglages et de données. Copie les fichiers correspondants dans les dossiers OptiMako sans écraser un profil plus récent. Si nécessaire, remplace le raccourci Quick Tab. Les profils historiques enregistrés restent reconnus. Sans manifeste, le plugin laisse les anciennes options de lancement en place.
+
+## Échelle de rendu URP
+
+En passant de 1.0.3 à 1.0.4, fermez le jeu et réappliquez le profil OptiScaler une fois. Le bouton « Réparer le profil » installe la variante du bridge qui accepte les changements en jeu.
+
+Dans Upscaling, choisissez de 50 à 100 % par pas de 5 %. Jeu fermé, appliquez le profil. En jeu, relâchez le curseur pour enregistrer la valeur sans relancer. Le message de confirmation indique que le bridge a reçu la consigne. Vérifiez le résultat dans l’overlay OptiScaler, car la résolution affichée par Decky est une estimation. À 100 %, le bridge laisse le jeu contrôler la résolution. Un changement effectué directement dans le menu OptiScaler ne synchronise pas le curseur Decky.
+
+Ce curseur concerne Dinkum, Timberborn, The Planet Crafter, Shape of Dreams, Nuclear Option, Soulstone Survivors, SWORN, Castlevania: Belmont’s Curse, Egging On et Touhou Dystopian. Le réglage agit sur le chemin TAA d’URP lorsque celui-ci est disponible.
+
+## UnityUpscalerBridge 0.5.2
+
+Appliquez le profil OptiScaler, jeu fermé. Pour les jeux ci-dessous, OptiMako installe automatiquement le bridge. Les réglages des menus du jeu restent manuels. Sur les profils utilisant le TAA d’URP, OptiMako propose une échelle initiale de 75 % quand le bridge contrôle la résolution. Ajustez-la dans Upscaling. Vérifiez dans l’overlay que la résolution interne est inférieure à la résolution de sortie et que le modèle actif est INT8 Lite.
+
+| Jeu Steam | AppID | Réglage |
+|---|---|---|
+| Castlevania: Belmont's Curse | 4231820 | OptiMako active Force TAA automatiquement. |
+| Cities: Skylines II | 949230 | Choisis DLSS en jeu. |
+| Dinkum | 1062520 | Force TAA automatique. Teste en DirectX 11 après le vol du dirigeable pour éviter les artefacts de l’intro. |
+| Egging On | 2897610 | Choisis TAA en jeu. |
+| House Flipper 2 | 1190970 | Choisis DLSS ou TAA en jeu. |
+| Into the Dead: Our Darkest Days | 2239710 | Choisis DLSS en jeu. |
+| LEGO Builder's Journey | 1544360 | Utilise DirectX 12 et choisis DLSS ou TAA. Évite le FSR 1 du jeu. |
+| Lost in Random: The Eternal Die | 2564520 | Active TAA et règle l’échelle de rendu du jeu à 75 %. |
+| Nuclear Option | 2168680 | OptiMako active Force TAA automatiquement. |
+| PEAK | 3527290 | Choisis STP en jeu. |
+| POOLS | 2663530 | Choisis DLSS, FSR ou TAA en jeu. |
+| SWORN | 1763250 | Choisis TAA en jeu. |
+| Shape of Dreams | 2444750 | Désactive la résolution dynamique en jeu pour conserver le TAA. |
+| Sons of the Forest | 1326470 | Choisis DLSS ou TAA. Le bridge ne prend pas en charge le FSR 3 du jeu. |
+| Soulstone Survivors | 2066020 | Choisis TAA en jeu. |
+| The Planet Crafter | 1284190 | OptiMako active Force TAA automatiquement. |
+| Timberborn | 1062090 | Utilise DirectX 11. OptiMako active Force TAA automatiquement. |
+| Touhou Dystopian | 3265060 | Le bridge active le TAA automatiquement. |
+| Warhammer 40,000: Rogue Trader | 2186680 | Active TAA et FSR en jeu. La qualité FSR règle la résolution interne. |

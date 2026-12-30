@@ -3,7 +3,7 @@ from pathlib import Path
 from .defaults import DEFAULT_HOOK
 from contextlib import contextmanager
 import re, shlex, shutil, tempfile, time
-from . import releases, optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd
+from . import releases, optipatcher as op, games, cleanup, reframework as ref, fsr4lite as amd, unity_bridge
 
 
 def health(cache, patch):
@@ -28,6 +28,8 @@ def health(cache, patch):
         return "Dossier OptiScaler non reconnu. Vérifie son origine avant de continuer.",False
     if missing:
         return f"{missing[0]} absent. Réapplique le profil, jeu fermé.",True
+    if patch.get("unityBridge") and not op.enabled(folder/"OptiScaler.ini",patch,bundle):
+        return "Chargement UnityUpscalerBridge désactivé. Réapplique le profil, jeu fermé.",True
     if patch.get("patcher") and not op.enabled(folder/"OptiScaler.ini",patch,bundle):
         return "Chargement OptiPatcher désactivé. Réapplique le profil, jeu fermé.",True
     return "",False
@@ -129,6 +131,8 @@ def inspect(home, cache, app, data, running):
                 hook = patch.get("hook",DEFAULT_HOOK)
                 meta = patch.get("reframework")
                 names = {"OptiScaler":hook}
+                if patch.get("unityBridge"):
+                    names["UnityUpscalerBridge"] = "OptiScaler/"+unity_bridge.ASI
                 if patch.get("patcher"):
                     names["OptiPatcher"] = "OptiScaler/"+op.REL
                 if meta:
@@ -146,7 +150,7 @@ def inspect(home, cache, app, data, running):
                             indicators["Rendu FSR"] = True
                     else:
                         loaded.append("OptiScaler")
-                for component in ("REFramework","OptiPatcher"):
+                for component in ("REFramework","OptiPatcher","UnityUpscalerBridge"):
                     if names.get(component) in seen:
                         loaded.append(component)
                 issues.extend(label+" non détecté" for label,name in names.items() if name not in seen)
@@ -154,6 +158,9 @@ def inspect(home, cache, app, data, running):
                               for label,name in names.items())
             else:
                 note,repair = health(cache,patch)
+                if not note and str(app) in unity_bridge.PROFILES and (patch.get("unityBridge")!=unity_bridge.VERSION
+                        or (unity_bridge.scalable(app) and not unity_bridge.live_ready(patch))):
+                    note,repair = "Réapplique le profil pour installer UnityUpscalerBridge.",True
         except (OSError,ValueError,KeyError,RuntimeError):
             note = "Installation non vérifiable. Vérifie le dossier du jeu."
     if not running and data.get("mako"):

@@ -1,5 +1,13 @@
 import { language, t } from "./i18n.ts";
 import defaults from "../py_modules/multifg/defaults.json" with { type: "json" };
+import unityProfiles from "../py_modules/multifg/unity_bridge.json" with { type: "json" };
+
+export function unityHint(game?: Game): string {
+  if (!game || game.shortcut || game.native || game.removalOnly || game.unavailable) return "";
+  const profiles: Record<string, { hint: string }> = unityProfiles;
+  const hint = profiles[game.id]?.hint;
+  return hint ? t(hint) : "";
+}
 export type Channel = "stable" | "nightly";
 export const optiKey = (channel?: Channel) => (channel === "nightly" ? "nightly" : "opti");
 export type Part = "opti" | "nightly" | "mako" | "ref" | "patcher";
@@ -30,6 +38,8 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
 export type Tuning = typeof defaults.tuning;
 export type ExternalKind = "opti" | "mako";
 export type Profile = {
+  urpScale?: number;
+  urpLive?: boolean;
   cleanupOperation?: string;
   refreshEstimated?: boolean;
   outputLimit?: number | null;
@@ -182,6 +192,7 @@ export function needsApply(saved: Profile, draft: Profile, version?: string) {
     (draft.mako && (saved.hdr !== draft.hdr || saved.zink !== draft.zink)) ||
     (draft.opti &&
       (saved.channel !== draft.channel ||
+        saved.urpScale !== draft.urpScale ||
         saved.hook !== draft.hook ||
         !!(version && saved.version && saved.version !== version)))
   );

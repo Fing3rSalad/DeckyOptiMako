@@ -63,6 +63,149 @@ class Reliability(unittest.TestCase):
             real(path,data,**kwargs)
         return patch.object(games,"atomic_write",side_effect=write)
 
+    def test_unity_catalogue_and_per_game_settings(self):
+        from multifg import unity_bridge as bridge
+        expected = set("1190970 1326470 949230 2186680 1284190 3527290 1544360 2239710 2663530 1062090 1062520 2444750 2564520 2168680 2066020 1763250 4231820 2897610 3265060".split())
+        self.assertEqual(set(bridge.PROFILES),expected)
+        template=b"ForceTaa=auto\r\nUrpRenderScale=auto\r\n"
+        for app,profile in bridge.PROFILES.items():
+            with self.subTest(app=app):
+                self.assertTrue(bridge.matches({"appid":int(app)}))
+                self.assertFalse(bridge.matches({"appid":app,"native":True}))
+                self.assertFalse(bridge.matches({"appid":app,"non_steam":True}))
+                cfg=bridge.configure(template,profile)
+                self.assertEqual(b"ForceTaa=true" in cfg,app in {"1062520","1062090","1284190","2168680","4231820"})
+                if app=="1190970":
+                    self.assertEqual(template,cfg)
+        with self.assertRaises(ValueError):
+            bridge.configure(b"",bridge.PROFILES["1062520"])
+
+    def test_unity_dinkum_lego_and_house_flipper_share_cache(self):
+        from zipfile import ZipFile
+        from multifg import unity_bridge as bridge, diagnostics
+        template=b"ForceTaa=auto\r\nUrpRenderScale=auto\r\n"
+        archive=self.home/bridge.ARCHIVE
+        with ZipFile(archive,"w") as z:
+            z.writestr("UnityUpscalerBridge.asi",b"bridge")
+            z.writestr("UnityUpscalerBridge.ini",template)
+        patcher=self.setup_patcher()
+        (self.folder/"ES2-Win64-Shipping.exe").unlink()
+        self.game.pop("patcher")
+        exe=self.folder/"Game.exe"
+        with patch.object(bridge,"SHA",games.amd.sha256_file(archive)):
+            for app,name in [("1062520","Dinkum"),("1544360","Builder's Journey"),("1190970","HouseFlipper2")]:
+                exe=exe.rename(self.folder/(name+".exe"))
+                self.game.update(appid=app,name=name)
+                self.game["patcher"]=games.op.detect(self.game,[exe],self.home)
+                profile=games.deploy(self.game,self.bundle,None,True)
+                self.assertEqual(diagnostics.health(self.home,profile),("",False))
+                self.assertEqual(patcher.exists(),app=="1544360")
+                cfg=(self.folder/"OptiScaler"/bridge.INI).read_bytes()
+                if app=="1062520":
+                    self.assertIn(b"ForceTaa=true",cfg.splitlines())
+                    self.assertIn(b"UrpRenderScale=0.75",cfg.splitlines())
+                    self.assertTrue(bridge.live_ready(profile))
+                else:
+                    self.assertEqual(cfg,template)
+                self.assertEqual(games.deploy(self.game,self.bundle,profile,True),profile)
+                games.deploy(self.game,self.bundle,profile,False)
+                self.assertFalse((self.folder/"OptiScaler"/bridge.ASI).exists())
+                self.assertFalse(patcher.exists())
+
+    def test_dinkum_live_scale_and_upgrade(self):
+        from multifg import unity_bridge as bridge
+        app="1062520"
+        self.game.update(appid=app,name="Dinkum")
+        (self.bundle/"OptiScaler.ini").write_text("[Plugins]\nLoadAsiPlugins=auto\n")
+        seal_fixture(self.bundle)
+        with patch.object(main,"records",return_value={app:self.game}):
+            def apply(line="",scale=None):
+                return main.apply(app,line,True,False,2,"balanced",urp_scale=scale)["launch"]
+            line=apply()
+            folder=self.folder/"OptiScaler"
+            path=folder/bridge.INI
+            log=folder/bridge.LOG
+            log.write_text("UnityUpscalerBridge 0.5.2 loaded\n")
+            file,data=main.state(app)
+            data["opti"].pop("urpScale")
+            # Reproduce a managed 1.0.3 binary and the log left by the running game.
+            (folder/bridge.ASI).write_bytes(b"old")
+            data["opti"]["hashes"][bridge.ASI]=games.amd.sha256_file(folder/bridge.ASI)
+            main.games.atomic_write(file,main.json.dumps(data).encode())
+            with self.assertRaises(ValueError):
+                main.write_live_scale(app,60)
+            apply(line,65)
+            self.assertIn(b"UrpRenderScale=0.65",path.read_bytes())
+            for value in (50,100,75,60):
+                root,token=main.write_live_scale(app,value)
+                self.assertEqual(root,folder)
+                log.write_text(f"OptiMako scale {token} {value}\n")
+                self.assertTrue(bridge.confirmed(root,token,value))
+                self.assertEqual(main.state(app)[1]["urpScale"],value)
+                self.assertEqual(path.read_bytes().count(b"; OptiMako "),1)
+                self.assertIn(f"UrpRenderScale={value/100:.2f}",path.read_text())
+            before=path.read_bytes()
+            for bad in (49,52,105,True,"75",75.0):
+                with self.assertRaises(ValueError):
+                    main.write_live_scale(app,bad)
+            apply(line)
+            self.assertEqual(before,path.read_bytes())
+            path.write_bytes(before+b"; custom")
+            with self.assertRaises(ValueError):
+                main.write_live_scale(app,80)
+            self.assertEqual(main.state(app)[1]["urpScale"],60)
+
+    def test_house_flipper_mako_only(self):
+        self.game["appid"]="1190970"
+        with patch.object(games.unity_bridge,"stage") as stage:
+            games.deploy(self.game,self.bundle,None,False)
+            stage.assert_not_called()
+
+    def test_house_flipper_bridge(self):
+        from zipfile import ZipFile
+        from multifg import unity_bridge as bridge, diagnostics
+        (self.folder/"Game.exe").rename(self.folder/"HouseFlipper2.exe")
+        (self.bundle/"OptiScaler.ini").write_text("[Plugins]\nLoadAsiPlugins=auto\n")
+        seal_fixture(self.bundle)
+        def deploy(old, enable=True):
+            return games.deploy(self.game,self.bundle,old,enable)
+        with patch.object(bridge.subprocess,"run") as download:
+            old=deploy(None)
+            self.assertNotIn("unityBridge",old)
+            self.game.update(appid="1190970",non_steam=True)
+            self.assertFalse(bridge.matches(self.game))
+            self.game["non_steam"]=False
+            download.assert_not_called()
+            with self.assertRaisesRegex(ValueError,"Empreinte"):
+                deploy(old)
+            self.assertEqual(diagnostics.health(self.home,old),("",False))
+            fixture=self.home/"fixture.zip"
+            with ZipFile(fixture,"w") as archive:
+                archive.writestr("UnityUpscalerBridge.asi",b"plugin")
+                archive.writestr("UnityUpscalerBridge.ini",b"settings")
+                archive.writestr("LICENSE",b"ignored")
+            download.side_effect=lambda args,**kwargs: Path(args[-2]).write_bytes(fixture.read_bytes())
+            with patch.object(bridge,"SHA",games.amd.sha256_file(fixture)):
+                current=deploy(old)
+                support=self.folder/"OptiScaler"
+                self.assertEqual(current["unityBridge"],bridge.VERSION)
+                self.assertEqual((support/bridge.ASI).read_bytes(),b"plugin")
+                self.assertFalse((support/"plugins/LICENSE").exists())
+                ini=self.folder/"OptiScaler.ini"
+                self.assertIn("LoadAsiPlugins=true",ini.read_text())
+                self.assertEqual(deploy(current),current)
+                ini.write_text("[Plugins]\nLoadAsiPlugins=false\n")
+                self.assertTrue(diagnostics.health(self.home,current)[1])
+                current=deploy(current)
+                self.assertIn("LoadAsiPlugins=true",ini.read_text())
+                (support/bridge.INI).unlink()
+                current=deploy(current)
+                self.assertTrue((support/bridge.INI).is_file())
+                deploy(current,False)
+                self.assertFalse((support/bridge.ASI).exists())
+                self.assertFalse((support/bridge.INI).exists())
+                self.assertEqual(download.call_count,2)
+
     def setup_patcher(self):
         from multifg import optipatcher as op
         exe=self.folder/"ES2-Win64-Shipping.exe"
@@ -807,6 +950,33 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         old=main.state("45")[1]
         self.assertEqual(games.original_options("45",line,old,main.HOME),base)
         self.assertEqual(games.original_options("45",line+" --extra",old,main.HOME),"%command% "+base+" --extra")
+
+    def test_decky_mako_run_prism_zink(self):
+        self.runner.rename(self.runner.with_name("mako-run"))
+        self.game.update(native=True,_shortcut_exe="flatpak")
+        base='"run" "org.prismlauncher.PrismLauncher" "--launch" "Demo"'
+        with self.assertRaisesRegex(ValueError,"Zink"):
+            main.apply("45",base,False,True,2,"balanced",zink=True)
+        root=main.HOME/".local/share/mako-render"
+        for path in (root/"lib/libmako-render.so",root/"vulkan/implicit_layer.d/VkLayer_MAKO_render.json"):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.touch()
+        with self.assertRaisesRegex(ValueError,"Zink"):
+            main.apply("45","install org.example.Game",False,True,2,"balanced",zink=True)
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+            line=main.apply("45",base,False,True,2,"balanced",zink=True)["launch"]
+            self.assertIn('mako-run',line)
+            self.assertIn('%command% "run" --filesystem=',line)
+            self.assertIn("--filesystem=~/.local/share/mako-render/lib/libmako-render.so:ro",line)
+            self.assertIn("--env=VK_IMPLICIT_LAYER_PATH=",line)
+            self.assertIn(games.FLATPAK_ZINK+' "org.prismlauncher.PrismLauncher"',line)
+            self.assertNotIn("MAKO_LAUNCH_CONFIG",line)
+            old=main.state("45")[1]
+            self.assertEqual(games.original_options("45",line+" --extra",old,main.HOME),"%command% "+base+" --extra")
+            self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+            off=main.apply("45",line,False,True,2,"balanced",zink=False)["launch"]
+            self.assertNotIn("zink",off)
+            self.assertEqual(games.original_options("45",off,main.state("45")[1],main.HOME),base)
 
     def test_zink_requires_support_and_roundtrips(self):
         plugin=main.Plugin()

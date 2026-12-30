@@ -50,6 +50,7 @@ export const liveMako = callable<
   { error?: string; message?: string; refresh?: number; retry?: boolean } & Pick<Profile, "outputLimit" | "appliedReal" | "appliedMultiplier">
 >("live_mako");
 export const confirmLaunch = callable<[string, string], boolean>("confirm_launch");
+export const liveScale = callable<[string, number], { error?: string; confirmed?: boolean }>("live_scale");
 export const configure = callable<
   [
     string,
@@ -65,6 +66,7 @@ export const configure = callable<
     Record<string, string> | null,
     Profile["channel"],
     boolean,
+    number | null,
   ],
   { launch?: string; error?: string }
 >("configure");
