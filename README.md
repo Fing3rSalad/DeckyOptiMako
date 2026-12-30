@@ -38,6 +38,8 @@ Focusing on one tool for each job lets OptiMako automate the whole setup, from c
 
 Tested on a **Legion Go 2 running Bazzite with a Radeon 890M**. OptiMako uses the same FSR Lite model on other GPUs. Results depend on the game, driver and hardware. Check the [OptiScaler compatibility list](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) for game-specific requirements.
 
+Open **Upscaling → OptiScaler compatibility** to check the community wiki before enabling OptiScaler. OptiMako matches the game title locally and refreshes the cached list on demand after 24 hours. You can still read the last copy offline. A missing entry can mean the game is listed under a different name.
+
 ## First setup
 
 1. Install Decky Loader. Make sure Bash, `curl` and `7z` are available, the game folder is writable and you have an internet connection. Launch the unmodified game once, then quit.
@@ -46,6 +48,18 @@ Tested on a **Legion Go 2 running Bazzite with a Radeon 890M**. OptiMako uses th
 4. Open the game's Steam library page, then reopen the panel. Check **Active profile**. Under **Framegen**, enable MAKO and start with **Fixed → 2X → Balanced**. Under **Upscaling**, enable OptiScaler if you want it. Leave **Use Nightly** off for Stable. The screenshot above shows the optional experimental channel.
 5. Switch between tabs as needed, then select **Apply to game** near the top and wait for confirmation. For recognized titles, OptiMako also sets up REFramework or OptiPatcher with OptiScaler. MAKO alone skips these extras.
 6. Launch from Steam. If you enabled OptiScaler, follow the hint in **Upscaling** to choose a supported input in the game's graphics settings. For example, Monster Hunter Rise uses **DLSS** as the input. OptiScaler can still use **FSR 4.1.2 Lite** for the output. Press **Insert** to check for **FSR 4.1.2** and **INT8 Lite** in the OptiScaler overlay.
+
+### Elden Ring on Steam
+
+**Offline play only.** This profile is for Elden Ring (Steam app 1245620). It launches a temporary copy of the game and leaves the original protected launcher intact. Before playing online, disable the profile, apply the change and check that Steam has restored your original launch options.
+
+1. Run the unmodified game once to the main menu, then quit. The setup tested on Legion Go 2 uses **OptiScaler Nightly**, **ERSS-FG 4.14.1** and **FSR 4.1.2 Lite**.
+2. Enable OptiScaler under **Upscaling** and select **Create ERSS-FG Patreon shortcut**. In Desktop Mode, open `ERSS-FG Patreon.desktop` in Downloads and sign in with a free Patreon account.
+3. In [huutaiii’s collection](https://www.patreon.com/collection/170306?view=expanded), open the latest ERSS post and download the **ERSS-FG** attachment (`ERSS-FG-v*-Release.7z` or `ERSS-FG-v*-Releases.7z`). Leave it unopened in Downloads. OptiMako checks the SHA-256 hash for 4.14.1. Newer archives with the same layout can be imported, but their origin cannot be verified by the plugin.
+4. Return to Gaming Mode, turn off the 16:10 fix for a 16:9 display and apply the profile. The first setup imports the newest compatible archive. To update ERSS-FG later, select the new version on this game's page and reapply.
+5. Launch from Steam. OptiMako checks the Proton prefix and installs or repairs Visual C++ x64 from Steamworks Shared if needed. FSR starts in **Quality** mode. Press **F1** for ERSS-FG or **Insert** for OptiScaler.
+
+Resetting the profile removes managed files, settings and installation logs. Your saves, Proton prefix, Visual C++ runtime and downloaded archive stay in place.
 
 ### Minecraft Java with Prism Launcher (Flatpak)
 
@@ -83,7 +97,7 @@ Once configured, **launch the game as usual**. You only need the panel to check 
 
 ## Updates
 
-**Plugin** — Select the **OptiMako version button** at the bottom of the panel and press **A** to check GitHub immediately. Automatic checks are cached for 30 minutes. Confirm the download, then install the verified ZIP from your Downloads folder through **Decky Settings → Developer**. The plugin checks the SHA-256 digest and archive contents. Installation remains manual.
+**Plugin** — Select the **OptiMako version button** at the bottom of the panel and press **A** to check GitHub immediately. Automatic checks are cached for 30 minutes. When an update is available, use the arrows to scroll through the English release notes. Confirm the download, then install the verified ZIP from your Downloads folder through **Decky Settings → Developer**. The plugin checks the SHA-256 digest and archive contents. Installation remains manual.
 
 **Components** — The first panel opening each day checks for component updates. Close affected games before updating. Reapply existing profiles to deploy updated game files. MAKO engine updates can also affect other tools that share it.
 

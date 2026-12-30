@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path, PureWindowsPath
 import decky
-from multifg import plugin_update, unity_bridge
+from multifg import plugin_update, unity_bridge, opti_wiki, elden, patreon
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import external, optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
@@ -105,6 +105,11 @@ def state(app):
                     or not all(isinstance(patch.get(k),str) for k in ("version","ini","proxy"))):
                 raise ValueError
             games.override(patch.get("hook",DEFAULT_HOOK))
+            if "erss" in patch and (app!=elden.APP or not isinstance(patch["erss"],dict)
+                    or not isinstance(patch["erss"].get("hashes"),dict)
+                    or not all(valid_relative_name(n) for n in patch["erss"]["hashes"])
+                    or not elden.RELEASE.fullmatch(str(patch["erss"].get("archive","")))):
+                raise ValueError
             meta = patch.get("reframework")
             if meta and (not isinstance(meta,dict) or meta.get("mode") not in ("rise","standard")
                          or not isinstance(meta.get("sha"),str)):
@@ -187,7 +192,7 @@ def disable_integration(app,current,token):
                  expected_identity=identity)
 
 
-def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, zink=False, expected_identity=None, urp_scale=None):
+def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook=DEFAULT_HOOK, reset=False, confirmed=None, channel=None, *, zink=False, expected_identity=None, urp_scale=None, erss=None, wide=None):
     if not isinstance(current,str) or not all(type(v) is bool for v in (opti,mako,hdr,zink,reset)):
         raise ValueError("Options de profil invalides.")
     if reset:
@@ -220,6 +225,26 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         if (not game.get("install_path") or not saved.is_dir() or saved.resolve()!=saved
                 or not saved.is_relative_to(Path(game["install_path"]).resolve())):
             raise ValueError("Ancien dossier Windows introuvable. Vérifie le jeu avant le retrait.")
+    if app==elden.APP and not removing:
+        game = dict(game,erssHome=HOME)
+    if app==elden.APP and opti:
+        hook = "dxgi.dll"
+        prior = (old.get("opti") or {}).get("erss")
+        if wide is None:
+            wide = old.get("wide",True)
+        installed = elden.fg_version(prior.get("archive")) if prior else ()
+        if type(wide) is not bool or (erss is not None and
+                (not elden.fg_version(erss) or elden.fg_version(erss)<installed)):
+            raise ValueError("Options de profil invalides.")
+        archive = None
+        if erss or not installed:
+            files = elden.available(HOME)
+            archive = files.get(erss) if erss else next(iter(files.values()),None)
+            if not archive:
+                raise ValueError("Place l’archive officielle ERSS-FG dans Téléchargements puis applique le profil.")
+        game = dict(game,erssArchive=archive,wide=wide)
+    elif erss and app!=elden.APP:
+        raise ValueError("Options de profil invalides.")
     mode_ref = game.get("ref_mode","") if opti else ""
     scale = None
     if not reset and unity_bridge.scalable(app) and unity_bridge.matches(game):
@@ -256,7 +281,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
     if mako and hdr and not config:
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
     prepared,wrapper = games.flatpak_options(base,HOME,exe,zink=flatpak_zink) if mako else (base,"")
-    launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref)
+    launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref,wide=game.get('wide',True))
     if wrapper:
         launch = launch.replace("%command%",wrapper+"%command%",1)
 
@@ -270,6 +295,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,zink=zink,settings=settings,
                     hook=hook,channel=channel,original=base,written=launch)
+        if app==elden.APP and not reset:
+            data["wide"] = game.get("wide",old.get("wide",True))
         if scale is not None:
             data["urpScale"] = scale
         if wrapper:
@@ -288,13 +315,22 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             raise ValueError("Le profil a changé. Rouvre le panneau.")
         if games.live_session(HOME,app):
             raise ValueError("Session MAKO active. Ferme le jeu avant de modifier le profil.")
-        save_profile(file,data,app,expected=prior_profile,config=config)
+        if reset and app==elden.APP:
+            data["eldenReset"] = True
+            with elden.reset_prefix(HOME,game), elden.reset_settings(HOME):
+                save_profile(file,data,app,expected=prior_profile)
+        else:
+            save_profile(file,data,app,expected=prior_profile,config=config)
 
     if opti or (old.get("opti") and (not removing or game["install_found"])):
         with diagnostics.preserve_replaced(game,CACHE,app,old.get("opti"),confirmed if opti else None):
             games.deploy(game,CACHE/(kind if opti else releases.cache_key(prior_channel)),old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
+    if reset and app==elden.APP:
+        patreon.reset(HOME)
+        for backup in games.cleanup.archives(CACHE,app):
+            games.cleanup._retire(backup)
     return {"launch":launch}
 
 
@@ -453,6 +489,9 @@ async def perform(kind):
 
 
 class Plugin:
+    async def opti_compatibility(self, title: str):
+        return await asyncio.to_thread(opti_wiki.lookup, CACHE, title, releases._page)
+
     async def plugin_release(self, confirmed: str = ""):
         try:
             return await asyncio.to_thread(plugin_update.run, HOME, decky.DECKY_PLUGIN_VERSION, confirmed)
@@ -561,6 +600,19 @@ class Plugin:
         ensure_daily()
         return DAILY.manual(kind)
 
+    async def erss_patreon(self,app:str):
+        if app!=elden.APP:
+            return False
+        return await asyncio.to_thread(patreon.prepare,HOME)
+
+    async def erss_archives(self,app:str):
+        if app!=elden.APP:
+            return []
+        data = state(app)[1]
+        installed = elden.fg_version(((data.get("opti") or {}).get("erss") or {}).get("archive"))
+        return [name for name in await asyncio.to_thread(elden.available,HOME)
+                if elden.fg_version(name)>installed]
+
     async def preflight(self,app:str,current:str,opti:bool,mako:bool,hook:str):
         try:
             data = state(app)[1]
@@ -598,6 +650,8 @@ class Plugin:
             return {"error":str(exc) if isinstance(exc,ValueError) else "Lecture du profil impossible."}
         ref_info = (data.get("opti") or {}).get("reframework") or {}
         check = await asyncio.to_thread(diagnostics.inspect,HOME,CACHE,app,data,running)
+        if app==elden.APP:
+            check.update(wide=data.get("wide",True),erssVersion=((data.get("opti") or {}).get("erss") or {}).get("archive",""))
         if unity_bridge.scalable(app):
             check.update(urpScale=data.get("urpScale",75),urpLive=unity_bridge.live_ready(data.get("opti") or {}))
         if operation:
@@ -628,7 +682,10 @@ class Plugin:
                         check.update(repair=True,note="Réapplique le profil pour donner accès à MAKO dans Flatpak.")
             except (OSError,ValueError):
                 check["note"]=check.get("note") or "Intégrations externes non vérifiables."
-        return dict(**check,channel=releases.profile_channel(data),patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
+        channel = releases.profile_channel(data)
+        if app==elden.APP and not data and releases.matches_kind("nightly",releases.cached_version(CACHE/"nightly")):
+            channel = "nightly"
+        return dict(**check,channel=channel,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),zink=data["zink"] if "zink" in data else games.default_zink(HOME),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
@@ -638,6 +695,10 @@ class Plugin:
             file,data = state(app)
             if data.get("written")!=current:
                 return False
+            if app==elden.APP and data.get("eldenReset") and not data.get("opti") and not data.get("mako"):
+                if not games.cleanup.archives(CACHE,app):
+                    file.unlink()
+                    return True
             if "pending_from" in data:
                 del data["pending_from"]
                 games.atomic_write(file,json.dumps(data).encode())
@@ -768,13 +829,13 @@ class Plugin:
         except (ValueError,OSError,KeyError,TypeError) as exc:
             return {"error":str(exc) if isinstance(exc,ValueError) else "Échelle de rendu non enregistrée."}
 
-    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False,urp_scale=None):
+    async def configure(self,app:str,current:str,opti:bool,mako:bool,factor:int,mode:str,hdr:bool=False,settings=None,hook:str=DEFAULT_HOOK,reset:bool=False,confirmed=None,channel=None,zink:bool=False,urp_scale=None,erss=None,wide=None):
         if LOCK.locked() or JOB["busy"]:
             return {"error":"Patiente pendant la mise à jour."}
         async with LOCK:
             try:
                 first_patcher = opti and not op.active(CACHE)[0]
-                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel,zink=zink,urp_scale=urp_scale)
+                result = await asyncio.to_thread(apply,app,current,opti,mako,factor,mode,hdr,settings,hook,reset,confirmed,channel,zink=zink,urp_scale=urp_scale,erss=erss,wide=wide)
                 if first_patcher and (version:=op.active(CACHE)[0]):
                     DAILY.latest["patcher"] = version
                     DAILY.save()
@@ -784,6 +845,7 @@ class Plugin:
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}
 
     async def _main(self):
+        await asyncio.to_thread(patreon.retire_beta12,HOME)
         try:
             maintenance.split_channels(CACHE)
         except (OSError,ValueError):

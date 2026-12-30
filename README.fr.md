@@ -38,6 +38,8 @@ En se limitant à un outil par fonction, OptiMako peut automatiser toute la conf
 
 Les essais ont été réalisés sur une **Legion Go 2 sous Bazzite équipée d’un Radeon 890M**. OptiMako utilise le même modèle FSR Lite sur les autres GPU. Les résultats varient selon le jeu, le pilote et le matériel. Consultez la [liste de compatibilité d’OptiScaler](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) pour connaître les prérequis de chaque jeu.
 
+Ouvrez **Upscaling → Compatibilité OptiScaler** pour consulter le wiki communautaire avant d’activer OptiScaler. OptiMako recherche le titre localement et actualise la liste à la prochaine consultation après 24 heures. La dernière copie reste accessible hors ligne. Si le jeu manque à la liste, il peut être référencé sous un autre nom.
+
 ## Première configuration
 
 1. Installez Decky Loader. Vérifiez que Bash, `curl` et `7z` sont disponibles, que vous pouvez écrire dans le dossier du jeu et que vous avez accès à Internet. Lancez le jeu une première fois sans modification, puis quittez-le.
@@ -46,6 +48,18 @@ Les essais ont été réalisés sur une **Legion Go 2 sous Bazzite équipée d�
 4. Ouvrez la fiche du jeu dans la bibliothèque Steam, puis rouvrez le panneau et vérifiez le **Profil actif**. Dans **Framegen**, activez MAKO et commencez par **Fixe → 2X → Équilibré**. Dans **Upscaling**, activez OptiScaler si vous le souhaitez. Pour rester sur la version stable, laissez **Utiliser Nightly** désactivé. La capture ci-dessus montre la version expérimentale facultative.
 5. Ajustez les réglages dans les deux onglets selon vos besoins, puis sélectionnez **Appliquer au jeu** en haut du panneau et attendez la confirmation. Pour les jeux reconnus, OptiMako configure également REFramework ou OptiPatcher avec OptiScaler. Si vous activez uniquement MAKO, ces outils ne sont pas ajoutés.
 6. Lancez le jeu depuis Steam. Si vous avez activé OptiScaler, choisissez une entrée compatible dans les paramètres graphiques du jeu en suivant les indications de l’onglet **Upscaling**. Par exemple, dans Monster Hunter Rise, sélectionnez **DLSS** en entrée. OptiScaler peut alors utiliser **FSR 4.1.2 Lite** en sortie. Appuyez sur **Inser** pour vérifier que **FSR 4.1.2** et **INT8 Lite** apparaissent dans l’overlay d’OptiScaler.
+
+### Elden Ring sur Steam
+
+**Jeu hors ligne uniquement.** Ce profil concerne Elden Ring (Steam 1245620). Il lance une copie temporaire du jeu et conserve le lanceur protégé d’origine. Avant de rejouer en ligne, désactivez le profil, appliquez la modification et vérifiez que Steam a rétabli les options de lancement d’origine.
+
+1. Lancez le jeu sans mod jusqu’au menu principal, puis quittez-le. La configuration testée sur Legion Go 2 associe **OptiScaler Nightly**, **ERSS-FG 4.14.1** et **FSR 4.1.2 Lite**.
+2. Dans **Upscaling**, activez OptiScaler et sélectionnez **Créer le raccourci Patreon d’ERSS-FG**. En mode Bureau, ouvrez `ERSS-FG Patreon.desktop` dans Téléchargements et connectez-vous avec un compte Patreon gratuit.
+3. Dans la [collection de huutaiii](https://www.patreon.com/collection/170306?view=expanded), ouvrez la dernière publication ERSS et téléchargez la pièce jointe **ERSS-FG** (`ERSS-FG-v*-Release.7z` ou `ERSS-FG-v*-Releases.7z`). Laissez l’archive dans Téléchargements sans l’extraire. OptiMako vérifie l’empreinte SHA-256 de la 4.14.1. Il accepte les versions suivantes de même structure sans pouvoir en vérifier l’origine.
+4. Revenez en mode Jeu, désactivez le correctif 16/10 si votre écran est au format 16/9 et appliquez le profil. Le premier import sélectionne l’archive compatible la plus récente. Pour mettre à jour ERSS-FG, sélectionnez ensuite la nouvelle version sur la page du jeu et réappliquez le profil.
+5. Lancez le jeu depuis Steam. OptiMako vérifie le préfixe Proton et installe ou répare Visual C++ x64 depuis Steamworks Shared si nécessaire. FSR démarre en mode **Qualité**. **F1** ouvre ERSS-FG et **Inser** ouvre OptiScaler.
+
+La [réinitialisation du profil](GUIDE.md#elden-ring-sur-steam) supprime les fichiers gérés, les réglages et les journaux d’installation. Elle conserve les sauvegardes du jeu, le préfixe Proton, Visual C++ et l’archive téléchargée.
 
 ### Minecraft Java avec Prism Launcher (Flatpak)
 
@@ -81,7 +95,7 @@ Une fois le profil configuré, **lancez le jeu comme d’habitude**. Rouvrez le 
 
 ## Mises à jour
 
-**Plugin** — Sélectionnez le bouton qui affiche la **version d’OptiMako** au bas du panneau et appuyez sur **A** pour vérifier immédiatement les mises à jour sur GitHub. Les résultats des vérifications automatiques restent en cache pendant 30 minutes. Confirmez le téléchargement. Le plugin vérifie l’empreinte SHA-256 et le contenu du ZIP. Installez ensuite manuellement le ZIP depuis votre dossier Téléchargements dans **Paramètres de Decky → Développeur**.
+**Plugin** — Sélectionnez le bouton qui affiche la **version d’OptiMako** au bas du panneau et appuyez sur **A** pour vérifier immédiatement les mises à jour sur GitHub. Les résultats des vérifications automatiques restent en cache pendant 30 minutes. Si une mise à jour est disponible, parcourez les notes de version en anglais avec les flèches avant de confirmer le téléchargement. Le plugin vérifie l’empreinte SHA-256 et le contenu du ZIP. Installez ensuite manuellement le ZIP depuis votre dossier Téléchargements dans **Paramètres de Decky → Développeur**.
 
 **Composants** — À la première ouverture du panneau chaque jour, OptiMako recherche les mises à jour des composants. Fermez les jeux concernés avant de lancer une mise à jour. Appliquez de nouveau les profils existants pour mettre à jour les fichiers de chaque jeu. Une mise à jour du moteur MAKO peut aussi affecter les autres outils qui le partagent.
 

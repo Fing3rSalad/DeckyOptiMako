@@ -8,7 +8,7 @@ import re
 import shlex
 import shutil
 import tempfile
-from . import cleanup, fsr4lite as amd
+from . import cleanup, fsr4lite as amd, elden_launch
 from .defaults import HOOKS
 from .target import Target
 
@@ -201,6 +201,8 @@ def is_proxy(path, *, preview=False):
 
 
 FSR_MANIFEST = ".fsr4lite/manifest.json"
+LEGACY_MARKER = "FRAMEGEN_PATCH"
+UNSAFE_LEGACY = "FRAMEGEN_PATCH incompatible ou sauvegardes à restaurer. Utilise le gestionnaire d’origine."
 EXTRA_DLLS = {"amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_loader_vk.dll",
               "amdxcffx64.dll","amdvkffx64.dll"}
 SDK_README = "custom/custom plugins readme.txt"
@@ -275,14 +277,49 @@ def manifest_inventory(folder):
     return True,{proxy.casefold()[:-4]},sorted(files)
 
 
-def inventory(folder,full=False,extra=(),*,preview=False):
+def check_legacy(folder,name,appid):
+    """Verify ownership of the marker only. Its file list is not proof of DLL ownership."""
+    path=folder/name
+    if not cleanup.regular(folder,name) or path.stat().st_size>65536:
+        raise ValueError(UNSAFE_LEGACY)
+    try:
+        meta=json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(meta,dict):
+            raise ValueError
+        target=meta.get("target_dir")
+        proxy=meta.get("dll_name")
+        version=meta.get("optiscaler_version")
+        if (not appid or str(meta.get("appid"))!=str(appid) or meta.get("backed_up_files")!=[]
+                or not isinstance(version,str) or not version.strip()
+                or not isinstance(proxy,str) or proxy.casefold() not in PROXIES
+                or not isinstance(target,str) or not Path(target).is_absolute()
+                or Path(target).resolve(strict=True)!=folder.resolve(strict=True)):
+            raise ValueError
+    except (ValueError,OSError,RuntimeError) as exc:
+        raise ValueError(UNSAFE_LEGACY) from exc
+
+
+def inventory(folder,full=False,extra=(),*,preview=False,appid=None):
+    paths=list(folder.iterdir())
+    found,hooks,files=opti_inventory(folder,paths,full,extra,preview=preview)
+    markers=[p.name for p in paths if p.name.casefold()==LEGACY_MARKER.casefold()]
+    if not markers:
+        return found,hooks,files
+    if full:
+        if len(markers)!=1:
+            raise ValueError(UNSAFE_LEGACY)
+        check_legacy(folder,markers[0],appid)
+    return True,hooks,sorted(files+markers)
+
+
+def opti_inventory(folder,paths,full,extra,*,preview):
     marker=folder/".fsr4lite"
     if marker.is_symlink() or (folder/FSR_MANIFEST).is_symlink() or (folder/FSR_MANIFEST).exists():
         return manifest_inventory(folder) if full else (True,set(),[])
     hooks=set()
     files=[]
     found=False
-    for path in folder.iterdir():
+    for path in paths:
         name=path.name.casefold()
         if (name in PROXIES or name in extra) and is_proxy(path,preview=preview and not full):
             hooks.add(name[:-4])
@@ -324,6 +361,9 @@ def scan(game,line,full=False,*,preview=False):
         for exe in candidates:
             if len(folders)>=16:
                 break
+            if (str(game.get("appid"))=="1245620" and elden_launch.SESSION.fullmatch(exe.parent.name)
+                    and exe.parent.parent.resolve()==root/"Game"):
+                continue
             parent=exe.parent.resolve()
             if parent not in folders and not Target()._is_bad_exe(exe):
                 folders.append(parent)
@@ -334,7 +374,7 @@ def scan(game,line,full=False,*,preview=False):
     for folder in folders:
         if not folder.is_dir() or folder.resolve()!=folder or not folder.is_relative_to(root):
             continue
-        found,hooks,files=inventory(folder,full,extra,preview=preview)
+        found,hooks,files=inventory(folder,full,extra,preview=preview,appid=game.get("appid"))
         if found:
             if result and full:
                 raise ValueError("Plusieurs installations détectées. Utilise leur gestionnaire d’origine.")
@@ -387,7 +427,8 @@ def plan(game,line,data,kind):
     if folder and any((folder/"OptiScaler"/marker).exists() for marker in (".optimako-owned",".legion-owned")):
         raise ValueError("Dossier attribué à OptiMako. Vérifie les autres profils avant le retrait.")
     launch=rewrite(line,kind,hooks)
-    if kind=="opti" and folder and not hooks and "WINEDLLOVERRIDES=" in line and launch==line:
+    marker_only=len(names)==1 and names[0].casefold()==LEGACY_MARKER.casefold()
+    if kind=="opti" and folder and not hooks and not marker_only and "WINEDLLOVERRIDES=" in line and launch==line:
         raise ValueError("DLL de chargement non identifiée. Vérifie les options Steam avec le gestionnaire d’origine.")
     if not names and launch==line:
         raise ValueError("Aucun élément identifiable avec certitude. Utilise le gestionnaire d’origine.")

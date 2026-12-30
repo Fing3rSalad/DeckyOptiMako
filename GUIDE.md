@@ -2,6 +2,27 @@
 
 [Installation et retrait](README.md) · [Récupération](#récupération) · [Données locales](#données-locales)
 
+## Mise à jour d’OptiMako
+
+Quand une mise à jour est disponible, sélectionne le bouton de version en bas du panneau pour lire les notes en anglais avant de télécharger le ZIP. Les flèches permettent de parcourir les notes à la manette. Si le ZIP est déjà présent, OptiMako indique s’il correspond à la publication et conserve le fichier. L’installation reste manuelle dans les réglages développeur de Decky Loader.
+
+## Elden Ring sur Steam
+
+Après l’installation Steam, lance une première fois le jeu sans mod jusqu’au menu pour qu’il crée sa configuration graphique. Quitte le jeu, ouvre **Elden Ring → Upscaling** et active le profil Elden Ring. La configuration testée sur Legion Go 2 associe OptiScaler Nightly, ERSS-FG 4.14.1 et FSR 4.1.2 Lite. Le profil cible uniquement le jeu Steam 1245620. Il ne concerne pas Nightreign.
+
+1. Sélectionne **Créer le raccourci Patreon d’ERSS-FG**. Passe en mode Bureau, ouvre **Téléchargements** et clique sur **ERSS-FG Patreon.desktop**. Connecte-toi avec un compte Patreon gratuit et ouvre la dernière publication ERSS dans la [collection de huutaiii](https://www.patreon.com/collection/170306?view=expanded). Choisis le fichier **ERSS-FG** (`ERSS-FG-v*-Releases.7z` ou `ERSS-FG-v*-Release.7z`). Laisse l’archive dans **Téléchargements** sans l’extraire et reviens en mode Jeu. OptiMako fournit le mot de passe automatiquement lors de l’import.
+2. À la première installation, applique le profil pour importer la version la plus récente détectée. Pour une mise à jour ultérieure, choisis **Mettre à jour vers…** sur la page du jeu puis applique le profil. Le lanceur charge ERSS-FG via `D3D12.dll` et OptiScaler via `winmm.dll`. Le correctif 16/10 est actif par défaut. Désactive-le sur écran 16/9.
+3. Au premier lancement, le profil règle FSR sur **Qualité**. **Inser** ouvre OptiScaler et **F1** ouvre ERSS-FG. Les modifications ultérieures sont conservées à la fermeture normale du jeu.
+4. **Jeu hors ligne uniquement.** Lance le jeu depuis Steam avec les options générées. Le lanceur intègre le mode temporaire d’[er-patcher-2](https://github.com/helpme970/er-patcher-2). Il vérifie la version, partage les données du jeu par liens physiques quand le disque le permet, crée une copie temporaire de l’exécutable et laisse le lanceur protégé d’origine intact. Si le motif du correctif n’est pas unique, la copie conserve le format d’origine. Pour revenir au jeu en ligne, désactive le profil Elden Ring, applique puis vérifie la restitution des options Steam.
+
+Avant chaque lancement avec ERSS-FG, OptiMako vérifie les quatre DLL Visual C++ x64 du préfixe Proton 1245620. Si nécessaire, il installe ou répare la version 14.52.37025 avec le redistribuable de Steamworks Shared vérifié par SHA-256, puis contrôle les DLL avant de démarrer le jeu. Si le paquet manque ou a changé, vérifie les fichiers de Steamworks Common Redistributables dans Steam. Une version plus récente complète est conservée.
+
+OptiMako accepte ERSS-FG 4.14.1 et les versions plus récentes qui conservent le même format. L’empreinte SHA-256 de la 4.14.1 est vérifiée. Pour les versions suivantes, les contrôles du contenu et des CRC ne garantissent pas l’origine du fichier. Utilise uniquement les archives de l’auteur. Aucune DLL ERSS-FG n’est distribuée avec OptiMako.
+
+Après une fermeture forcée, les copies temporaires ne sont jamais proposées comme cibles d’installation. Au prochain lancement hors ligne ou à la prochaine application ou désactivation du profil, OptiMako retire les sessions interrompues reconnues et conserve leurs journaux et réglages dans `~/.config/optimako/1245620/recovery-*`. Les dossiers contenant des fichiers inconnus ou un exécutable différent sont laissés en place.
+
+**Composants → Réinitialiser ce profil** retire les fichiers gérés, les réglages locaux d’ERSS et d’ERSS-FG, leurs caches et journaux reconnus, le profil MAKO propre au jeu et les options de lancement ajoutées. Dans le préfixe Proton 1245620, la réinitialisation supprime également le fichier `pixie` d’ERSS-FG et les trois journaux d’installation Visual C++ d’OptiMako. Les sauvegardes du jeu, le préfixe Proton et ses éventuelles sauvegardes, Visual C++ et l’archive téléchargée restent disponibles. La réinitialisation retire aussi le raccourci Patreon créé par OptiMako s’il est intact. La désactivation retire les fichiers gérés du jeu. Si tu as modifié les options de lancement pendant l’utilisation de ce profil, rétablis la ligne générée ou la ligne d’origine avant le retrait.
+
 ## Choisir un profil
 
 Le panneau donne la priorité au jeu lancé, puis à la fiche Steam ouverte. Depuis l’accueil, **Choisir un jeu** liste les jeux installés et les raccourcis hors Steam. Quitter la fenêtre sans choisir ramène au panneau. La sélection manuelle est temporaire. Fermer le panneau ou quitter la fiche ne supprime aucun réglage.
@@ -10,7 +31,15 @@ Si tu modifies les options de lancement Steam à la main, conserve le bloc ajout
 
 L’analyse se fait à la sélection. Elle utilise le choix de compatibilité Steam, les exécutables et les bibliothèques graphiques. Les dossiers de lanceurs multiples, les émulateurs et les raccourcis complexes peuvent rendre le résultat incertain. Vérifie la cible avant d’appliquer. Quand le profil est ouvert depuis Decky et Quick Tab, les deux vues partagent les mêmes réglages.
 
+## Compatibilité OptiScaler
+
+Dans **Upscaling**, ouvre **Compatibilité OptiScaler** même si OptiScaler est désactivé. OptiMako télécharge la [liste communautaire](https://github.com/optiscaler/OptiScaler/wiki/Compatibility-List) et recherche le titre localement. La copie est actualisée à la consultation après 24 h et reste utilisable hors ligne. Les notes conservent la langue du wiki. Vérifie les prérequis et les restrictions Linux avant d’activer le profil. Aucune option ne change automatiquement.
+
+La liste est partielle. Un titre localisé ou un raccourci renommé peut aussi empêcher la correspondance.
+
 ## Installation externe
+
+**Nettoyer** détecte aussi un ancien fichier `FRAMEGEN_PATCH`, seul ou à côté d’une installation FSR4Lite. OptiMako vérifie le jeu, le dossier cible et l’absence de sauvegardes à restaurer, puis sauvegarde le marqueur avec les autres fichiers reconnus. Les chemins de DLL et les options Steam inscrits dans ce fichier ne suffisent pas à autoriser leur modification. Si le marqueur est invalide ou mentionne des sauvegardes, utilise le gestionnaire d’origine.
 
 Si Decky se déconnecte pendant le nettoyage, garde le jeu fermé et rouvre son profil. OptiMako vérifie le journal de l’opération avant de rétablir les options Steam. Une modification manuelle est conservée. Si les fichiers ou le profil ont changé, vérifie le dossier du jeu et les propriétés Steam avant de relancer. Le journal de conflit reste dans les réglages OptiMako sous le nom `external-APPID-conflict-….json`. Il peut contenir des options personnelles.
 

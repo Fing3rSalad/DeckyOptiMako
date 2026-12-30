@@ -63,6 +63,338 @@ class Reliability(unittest.TestCase):
             real(path,data,**kwargs)
         return patch.object(games,"atomic_write",side_effect=write)
 
+    def test_elden_ring_auto_import_rollback_and_reset(self):
+        from multifg import elden
+        app=elden.APP
+        (self.folder/"Game.exe").rename(self.folder/"eldenring.exe")
+        self.game.update(appid=app,install_path=str(self.home))
+        main.records.return_value[app]=self.game
+        downloads=self.home/"Downloads"
+        downloads.mkdir()
+        releases=[elden.ARCHIVE]
+        for name in releases+["ERSS-v6.2.1-Release.7z","ERSS-FG-v4.12-Release.7z"]:
+            (downloads/name).write_bytes(b"fixture")
+        self.assertEqual(list(elden.available(self.home)),releases)
+        def extract(path,dest):
+            dest.mkdir()
+            (dest/"D3D12.dll").write_text(path.name)
+        def apply(line,**kw):
+            return main.apply(app,line,True,False,2,"balanced",**kw)["launch"]
+        base="MANGOHUD=1 %command%"
+        with self.assertRaises(ValueError):
+            apply(base)
+        with patch.object(elden,"extract",side_effect=extract):
+            with self.assertRaises(ValueError):
+                apply(base,erss="ERSS-v6.2.1-Release.7z")
+            line=apply(base)
+            installed=main.state(app)[1]["opti"]["erss"]
+            self.assertTrue(elden.launcher_current(installed))
+            self.assertIn("er_patcher_2.py",installed["hashes"])
+            self.assertFalse(elden.launcher_current({"hashes":{"launch.py":installed["hashes"]["launch.py"]}}))
+            self.assertIn("16:10 -- %command%",line)
+            self.assertIn("WINEDLLOVERRIDES=winmm,d3d12=n,b",line)
+            dll=self.folder/elden.DIR/"files/D3D12.dll"
+            self.assertEqual(dll.read_text(),releases[0])
+            line=apply(line,wide=False)
+            self.assertIn("16:9 -- %command%",line)
+            newer="ERSS-FG-v4.15.0-Release.7z"
+            (downloads/newer).write_bytes(b"fixture")
+            self.assertEqual(asyncio.run(main.Plugin().erss_archives(app)),[newer])
+            line=apply(line)
+            self.assertEqual(dll.read_text(),elden.ARCHIVE)
+            with patch.object(main,"save_profile",side_effect=OSError),self.assertRaises(OSError):
+                apply(line,erss=newer)
+            self.assertEqual(dll.read_text(),elden.ARCHIVE)
+            line=apply(line,erss=newer)
+            self.assertEqual(dll.read_text(),newer)
+            self.assertEqual(asyncio.run(main.Plugin().erss_archives(app)),[])
+            with self.assertRaises(ValueError):
+                apply(line,erss=elden.ARCHIVE)
+            (downloads/newer).unlink()
+            (downloads/elden.ARCHIVE).unlink()
+            legacy=self.folder/elden.DIR/"dinput8.dll"
+            legacy.write_bytes(b"beta6")
+            file,data=main.state(app)
+            old=data["opti"]["erss"]
+            old["hashes"]["dinput8.dll"]=games.amd.sha256_file(legacy)
+            self.assertFalse(elden.launcher_current(old))
+            data["written"]=line.replace("winmm,d3d12","dinput8,d3d12")
+            main.games.atomic_write(file,main.json.dumps(data).encode())
+            self.assertEqual(apply(data["written"]),line)
+            upgraded=main.state(app)[1]["opti"]["erss"]
+            self.assertNotIn("dinput8.dll",upgraded["hashes"])
+            self.assertTrue(elden.launcher_current(upgraded))
+            self.assertFalse(legacy.exists())
+            drive=self.home/".local/share/Steam/steamapps/compatdata/1245620/pfx/drive_c"
+            targets=[drive/name for name in (elden.PIXIE,*elden.VC_LOGS)]
+            targets[0].parent.mkdir(parents=True)
+            for path in targets:
+                path.write_bytes(b"fixture")
+            keep=[drive/"optimako-vc-x64_other.log",targets[0].with_name("other")]
+            for path in keep:
+                path.touch()
+            base_dir=self.home/".config/optimako/1245620"
+            prefs=base_dir/"ERSS2/nested-ERSS-FG.toml"
+            prefs.parent.mkdir(parents=True)
+            prefs.write_text("settings")
+            (prefs.parent/".quality-f1-v1").touch()
+            recovery=base_dir/"recovery-abcd1234"
+            recovery.mkdir()
+            (recovery/"steam_appid.txt").write_text(app)
+            (recovery/"OptiScaler.log").touch()
+            (base_dir/"pre-vc-x64-abcd").mkdir()
+            (base_dir/"ERSS").mkdir()
+            (base_dir/"ERSS/nested-ERSS.log").touch()
+            (base_dir/"ERSS/personal.txt").touch()
+            conf=self.conf/"conf.toml"
+            conf.write_text('[[profile]]\nname="other"\n[[profile]]\nname="optimako-1245620"\n')
+            launcher=self.conf/"optimako-1245620.conf"
+            launcher.touch()
+            with patch.object(main,"save_profile",side_effect=OSError),self.assertRaises(OSError):
+                main.apply(app,line,False,False,2,"balanced",reset=True)
+            self.assertTrue(all(path.read_bytes()==b"fixture" for path in targets))
+            self.assertTrue(prefs.exists() and recovery.exists() and launcher.exists() and dll.exists())
+            self.assertIn(app,conf.read_text())
+            self.assertEqual(main.apply(app,line,False,False,2,"balanced",reset=True)["launch"],base)
+            self.assertFalse(any(path.exists() for path in targets))
+            self.assertTrue(all(path.exists() for path in keep))
+            self.assertFalse(any(p.exists() for p in (launcher,recovery,prefs.parent,base_dir/"ERSS/nested-ERSS.log",
+                self.folder/"OptiScaler",self.folder/"OptiScaler.ini",self.folder/"dxgi.dll")))
+            self.assertTrue((base_dir/"ERSS/personal.txt").exists())
+            self.assertTrue((base_dir/"pre-vc-x64-abcd").exists())
+            self.assertNotIn(app,conf.read_text())
+            self.assertIn("other",conf.read_text())
+            self.assertTrue(asyncio.run(main.Plugin().confirm_launch(app,base)))
+            self.assertFalse(file.exists())
+            self.assertFalse((self.folder/elden.DIR).exists())
+            self.assertTrue((self.folder/"eldenring.exe").exists())
+
+    def test_elden_prefix_reset_external_library(self):
+        from multifg import elden
+        library=self.home/"SD Storage/steamapps"
+        game={"install_path":str(library/"common/ELDEN RING")}
+        drive=library/"compatdata/1245620/pfx/drive_c"
+        drive.mkdir(parents=True)
+        other=library/"compatdata/42/pfx/drive_c"
+        other.mkdir(parents=True)
+        for folder in (drive,other):
+            (folder/elden.VC_LOGS[0]).touch()
+        try:
+            (drive/"users").symlink_to(other,target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        protected=other/Path(elden.PIXIE).relative_to("users")
+        protected.parent.mkdir(parents=True)
+        protected.touch()
+        with elden.reset_prefix(self.home,game):
+            pass
+        self.assertFalse((drive/elden.VC_LOGS[0]).exists())
+        self.assertTrue((other/elden.VC_LOGS[0]).exists() and protected.exists())
+        with elden.reset_prefix(self.home,game):
+            pass
+
+    def test_elden_interrupted_sessions_never_become_patch_targets(self):
+        from multifg import external,elden_launch
+        game=self.folder
+        exe=game/"eldenring.exe"
+        exe.write_bytes(b"MZ"+elden_launch.SIGNATURE)
+        root=game/".optimako-offline-123abcde"
+        root.mkdir()
+        (root/"eldenring.exe").write_bytes(b"MZ"+bytes([235])+elden_launch.SIGNATURE[1:])
+        (root/"OptiScaler.ini").touch()
+        record=dict(self.game,appid="1245620",install_path=str(self.home),_executables=[root/"eldenring.exe",exe])
+        self.assertFalse(external.scan(record,"",full=True)[0])
+        self.assertTrue(external.scan(dict(record,appid="45"),"")[0])
+        self.assertEqual(games.Target()._guess_patch_target(record),(game,exe))
+        (game/"OptiScaler.ini").touch()
+        self.assertTrue(external.scan(record,"")[0])
+        (game/"OptiScaler.ini").unlink()
+        exe.unlink()
+        self.assertIsNone(games.Target()._guess_patch_target(record)[1])
+
+    def test_elden_recover_only_owned_session_and_keep_logs(self):
+        from multifg import elden_launch as launcher
+        # Windows readlink returns the extended absolute path.
+        game=Path("\\\\?\\"+str(self.folder)) if sys.platform=="win32" else self.folder
+        root=game/".optimako-offline-abcdefgh"
+        root.mkdir()
+        (game/"OptiScaler").mkdir()
+        (game/"OptiScaler/user").touch()
+        try:
+            (root/"OptiScaler").symlink_to(game/"OptiScaler",target_is_directory=True)
+            (root/"D3D12.dll").symlink_to(game/".optimako-erss/files/D3D12.dll")
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        (root/"steam_appid.txt").write_text("1245620")
+        (game/"eldenring.exe").write_bytes(launcher.SIGNATURE)
+        (root/"eldenring.exe").write_bytes(b"custom")
+        (root/"ERSS").mkdir()
+        (root/"ERSS/ERSS.log").write_bytes(b"crash")
+        launcher.recover(game,self.home)
+        self.assertTrue(root.exists())
+        (root/"eldenring.exe").unlink()
+        launcher.copy_game(game/"eldenring.exe",root/"eldenring.exe",True)
+        (root/"vkd3d-proton.cache").write_bytes(b"cache")
+        (root/"unknown.dll").touch()
+        launcher.recover(game,self.home)
+        self.assertTrue(root.exists())
+        (root/"unknown.dll").unlink()
+        (game/"sd").mkdir()
+        asset=game/"sd/sd.bdt"
+        asset.write_bytes(b"audio")
+        launcher.mirror(game/"sd",root/"sd","sd")
+        if (root/"sd/sd.bdt").is_symlink():
+            # Some Windows sandboxes forbid hard links. Check the fallback
+            # is only being used when the filesystem actually rejects one.
+            with self.assertRaises(OSError):
+                (root/"sd/probe").hardlink_to(asset)
+            self.assertEqual((root/"sd/sd.bdt").readlink(),asset)
+        self.assertTrue(asset.samefile(root/"sd/sd.bdt"))
+        launcher.recover(game,self.home)
+        self.assertEqual(next(self.home.glob(".config/optimako/1245620/recovery-*/vkd3d-proton.cache")).read_bytes(),b"cache")
+        self.assertEqual(asset.read_bytes(),b"audio")
+        self.assertEqual(asset.stat().st_nlink,1)
+        self.assertFalse(root.exists())
+        self.assertTrue((game/"OptiScaler/user").is_file())
+        self.assertEqual(next(self.home.glob(".config/optimako/1245620/recovery-*/ERSS/ERSS.log")).read_bytes(),b"crash")
+
+    def test_elden_session_modes(self):
+        from multifg import elden_launch as launcher
+        for name in ("Data0.bhd","DLC.bhd","sd/sd_dlc02.bhd"):
+            self.assertTrue(launcher.ASSET.fullmatch(name))
+        self.assertFalse(launcher.ASSET.fullmatch("Data0.bdh"))
+        game=Path("\\\\?\\"+str(self.folder)) if sys.platform=="win32" else self.folder
+        (game/"eldenring.exe").write_bytes(b"game")
+        (game/"dxgi.dll").write_bytes(b"opti")
+        ini=b"[Log]\nLogToFile=auto\nLogLevel=2\n[Hooks]\nEarlyHooking=auto\n"
+        (game/"OptiScaler.ini").write_bytes(ini)
+        (game/"OptiScaler").mkdir()
+        mod=game/".optimako-erss"
+        payload=mod/"files"
+        payload.mkdir(parents=True)
+        (payload/"D3D12.dll").write_bytes(b"loader")
+        (mod/"dinput8.dll").write_bytes(b"UAL")
+        try:
+            (mod/"probe").symlink_to(game/"dxgi.dll")
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        def inspect(cmd,cwd,env):
+            self.assertFalse((cwd/"dxgi.dll").exists())
+            self.assertEqual((cwd/"winmm.dll").read_bytes(),b"opti")
+            for name in ("dinput8.dll","dinput8.ini","OptiScaler.asi"):
+                self.assertFalse((cwd/name).exists())
+            self.assertNotIn("PROTON_LOG",env)
+            self.assertNotIn("PROTON_LOG_DIR",env)
+            config=(cwd/"OptiScaler.ini").read_text()
+            self.assertIn("LogLevel=4",config)
+            self.assertIn("LogToFile=false",config)
+            self.assertIn("EarlyHooking=auto",config)
+            self.assertEqual((game/"OptiScaler.ini").read_bytes(),ini)
+            self.assertEqual(env["WINEDLLOVERRIDES"],"winmm,d3d12=n,b")
+            self.assertIsNotNone(launcher.session_files(cwd))
+            toml=cwd/"ERSS2/ERSS-FG.toml"
+            text=toml.read_text()
+            self.assertIn('OverlayToggleKey = "F1"',text)
+            self.assertIn('ScalingMode = "FSR3U"',text)
+            self.assertIn("QualityMode = "+quality,text)
+            toml.write_text(text.replace("QualityMode = 1","QualityMode = 3"))
+            return launcher.subprocess.CompletedProcess(cmd,0)
+        with patch.object(launcher.Path,"home",return_value=self.home), patch.object(
+                launcher.subprocess,"run",side_effect=inspect), patch.dict(
+                launcher.os.environ,PROTON_LOG="1",PROTON_LOG_DIR="old"), patch.object(launcher,"ensure_vc") as vc:
+            (payload/"ERSS2/bin").mkdir(parents=True)
+            (payload/"ERSS-FG.dll").touch()
+            for quality in ("1","3"):
+                launcher.run_offline(mod,["proton","eldenring.exe"],1,False)
+                self.assertFalse(list(game.glob(".optimako-offline-*")))
+            self.assertEqual(vc.call_count,2)
+
+    def test_elden_existing_hdr(self):
+        from multifg import elden_launch
+        config=self.home/"ERSS-FG.toml"
+        config.write_text('OverlayToggleKey = "Home"\n[Renderer]\nIsHDR = true\nScalingMode = "None"\n[FSR3U]\nQualityMode = 3\n')
+        elden_launch.initial_settings(config)
+        text=config.read_text()
+        self.assertIn('OverlayToggleKey = "F1"',text)
+        self.assertIn("IsHDR = true",text)
+        self.assertIn('ScalingMode = "FSR3U"',text)
+        self.assertIn("QualityMode = 1",text)
+        self.assertNotIn("Home",text)
+
+    def test_elden_versions(self):
+        from multifg import elden
+        folder=self.home/"Downloads"
+        folder.mkdir()
+        for version in ("4.14.2","4.14.10","5.0","4.14.01","4.1","4.15-beta"):
+            (folder/f"ERSS-FG-v{version}-Release.7z").write_bytes(b"fixture")
+        self.assertEqual(list(elden.available(self.home)),
+                         [f"ERSS-FG-v{v}-Release.7z" for v in ("5.0","4.14.10","4.14.2")])
+
+    def test_elden_solid_archives(self):
+        import subprocess,shutil
+        from multifg import elden
+        if not shutil.which("7z"):
+            self.skipTest("7z absent")
+        for family,sub,loader in (("ERSS-FG","ERSS2","D3D12.dll"),):
+            fixture=self.home/family
+            (fixture/sub/"bin").mkdir(parents=True)
+            for name in (loader,family+".dll",sub+"/bin/amd_fidelityfx_upscaler_dx12.dll","unrelated.exe"):
+                (fixture/name).write_bytes(b"MZ"+name.encode())
+            archive=self.home/elden.ARCHIVE
+            subprocess.run(["7z","a","-phuutaiii","-ms=on",str(archive),"."],cwd=fixture,
+                           stdout=subprocess.DEVNULL,check=True)
+            target=self.folder/family
+            with self.assertRaises(ValueError):
+                elden.extract(archive,target)
+            newer=archive.with_name("ERSS-FG-v4.15.1-Releases.7z")
+            shutil.copyfile(archive,newer)
+            elden.extract(newer,self.folder/"next")
+            with patch.object(elden,"SHA256",games.amd.sha256_file(archive)):
+                elden.extract(archive,target)
+            self.assertEqual((target/"D3D12.dll").read_bytes(),b"MZ"+loader.encode())
+            self.assertFalse((target/"unrelated.exe").exists())
+            self.assertFalse((target/"DXGI.dll").exists())
+
+    def test_er_patcher_2_fingerprint_and_source_protection(self):
+        import hashlib
+        from multifg import er_patcher_2 as fork
+        data=b"MZ"*600000
+        with patch.object(fork,"REFERENCE",hashlib.sha256(data.hex().encode("ascii")).hexdigest()):
+            self.assertTrue(fork.reference_build(data))
+            self.assertFalse(fork.reference_build(data+b"!"))
+        exe=self.folder/"eldenring.exe"
+        exe.write_bytes(fork.SIGNATURE)
+        with self.assertRaises(FileExistsError):
+            fork.copy_game(exe,exe,True)
+        self.assertEqual(exe.read_bytes(),fork.SIGNATURE)
+
+    def test_elden_wide_isolated_and_fail_closed(self):
+        from multifg import elden_launch,elden
+        source=self.folder/"eldenring.exe"
+        copy=self.home/"copy"
+        pattern=bytes.fromhex("74 4f 45 8b 94 cc")
+        source.write_bytes(pattern)
+        elden_launch.copy_game(source,copy,True)
+        self.assertEqual(copy.read_bytes(),bytes([235])+pattern[1:])
+        self.assertEqual(source.read_bytes(),pattern)
+        copy.unlink()
+        elden_launch.copy_game(source,copy,False)
+        self.assertEqual(copy.read_bytes(),pattern)
+        copy.unlink()
+        source.write_bytes(pattern*2)
+        elden_launch.copy_game(source,copy,True)
+        self.assertEqual(copy.read_bytes(),pattern*2)
+        with self.assertRaises(ValueError):
+            elden_launch.launch(self.folder/elden.DIR,["proton","other.exe"],True)
+        with self.assertRaises(ValueError):
+            games.options("other %command%",elden.APP,None,True,False)
+        with self.assertRaises(ValueError):
+            main.apply("45","",True,False,2,"balanced",erss="invalid")
+        file=self.home/"ERSS-v6.2.1-Release.7z"
+        file.write_bytes(b"altered")
+        with self.assertRaises(ValueError):
+            elden.extract(file,self.folder)
+
     def test_unity_catalogue_and_per_game_settings(self):
         from multifg import unity_bridge as bridge
         expected = set("1190970 1326470 949230 2186680 1284190 3527290 1544360 2239710 2663530 1062090 1062520 2444750 2564520 2168680 2066020 1763250 4231820 2897610 3265060".split())
@@ -1113,6 +1445,67 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         path.parent.mkdir()
         path.write_text(json.dumps(meta))
         return path,meta
+
+    def legacy_marker(self,**changes):
+        import json
+        meta=dict(appid="45",target_dir=str(self.folder.resolve()),dll_name="dxgi.dll",
+                  backed_up_files=[],optiscaler_version="0.9.3-final.20260618",
+                  original_launch_options="--obsolete",managed_files=[{"path":str(self.folder/"Game.exe")}])
+        meta.update(changes)
+        path=self.folder/"FRAMEGEN_PATCH"
+        path.write_text(json.dumps(meta))
+        return path
+
+    def test_legacy_marker_only(self):
+        marker=self.legacy_marker()
+        content=marker.read_bytes()
+        line="WINEDLLOVERRIDES=other=n,b %command% -dx12"
+        self.assertTrue(main.external.inspect(self.game,line,{})["opti"])
+        preview=main.external_action("45",line,"opti","")
+        self.assertEqual(preview["files"],["FRAMEGEN_PATCH"])
+        self.assertEqual(preview["launch"],line)
+        main.external_action("45",line,"opti",preview["token"])
+        backup,=(self.home/"external-backups").iterdir()
+        self.assertEqual((backup/"files/FRAMEGEN_PATCH").read_bytes(),content)
+        self.assertFalse(marker.exists())
+        self.assertFalse(main.external.inspect(self.game,line,{}))
+        self.assertTrue((self.folder/"Game.exe").is_file())
+        self.apply()
+
+    def test_legacy_and_fsr_manifest(self):
+        manifest,_=self.fsr_manifest()
+        marker=self.legacy_marker()
+        mod=self.folder/"dxgi.dll"
+        mod.write_bytes(b"MZ unrelated mod")
+        line="WINEDLLOVERRIDES=winmm,dxgi=n,b %command%"
+        preview=main.external_action("45",line,"opti","")
+        self.assertIn("FRAMEGEN_PATCH",preview["files"])
+        self.assertIn("dxgi=n,b",preview["launch"])
+        main.external_action("45",line,"opti",preview["token"])
+        self.assertFalse(marker.exists() or manifest.exists())
+        self.assertEqual(mod.read_bytes(),b"MZ unrelated mod")
+
+    def test_legacy_proxy_and_stale_preview(self):
+        proxy=self.third_party()
+        marker=self.legacy_marker(dll_name=proxy.name)
+        preview=main.external_action("45","","opti","")
+        self.assertIn(proxy.name,preview["files"])
+        marker.write_bytes(marker.read_bytes()+b" ")
+        with self.assertRaises(ValueError):
+            main.external_action("45","","opti",preview["token"])
+        self.assertTrue(marker.exists() and proxy.exists())
+
+    def test_legacy_refuse_unsafe_marker_before_cleaning(self):
+        proxy=self.third_party()
+        for changes in (dict(appid="46"),dict(backed_up_files=["dxgi.dll"]),
+                        dict(target_dir=str(self.home)),dict(dll_name="../dxgi.dll")):
+            self.legacy_marker(**changes)
+            with self.assertRaisesRegex(ValueError,"FRAMEGEN_PATCH"):
+                main.external_action("45","","opti","")
+        self.legacy_marker().write_bytes(b"{")
+        with self.assertRaisesRegex(ValueError,"FRAMEGEN_PATCH"):
+            main.external_action("45","","opti","")
+        self.assertTrue(proxy.exists())
 
     def test_external_recovery_fences_delayed_commit(self):
         plugin = main.Plugin()

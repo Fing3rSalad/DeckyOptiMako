@@ -8,8 +8,11 @@ import {
 } from "@decky/ui";
 import { hooks, riseHook, type LiveProfile } from "../model";
 import type { Panel } from "../state/panel";
+import { EldenRing } from "./EldenRing";
 import { Fold } from "./Layout";
+import { OptiCompatibility } from "./OptiCompatibility";
 export function OptiSection({
+  gameName,
   profile,
   busy,
   edit,
@@ -19,6 +22,7 @@ export function OptiSection({
   shortcuts,
   installed,
 }: {
+  gameName?: string;
   profile: LiveProfile;
   busy: boolean;
   edit: Panel["edit"];
@@ -28,14 +32,16 @@ export function OptiSection({
   shortcuts: string;
   installed?: string;
 }) {
+  const ring = profile.id === "1245620";
   const rise = refMode === "rise";
   const outdated = profile.opti && profile.version && installed && profile.version !== installed;
   return (
     <PanelSection>
       <Row>
         <ToggleField
-          label={t("Activer OptiScaler")}
+          label={ring ? t("Activer le profil Elden Ring") : t("Activer OptiScaler")}
           description={
+            ring ? "ERSS-FG + OptiScaler · FSR 4.1.2 Lite" :
             outdated
               ? t("Réapplique le profil pour utiliser ") +
                 (profile.channel === "nightly" ? "Nightly" : "Stable") +
@@ -47,8 +53,11 @@ export function OptiSection({
           onChange={(opti) => edit({ opti })}
         />
       </Row>
+      {ring && <Row><Field focusable={false} label={t("Notes du jeu")}
+        description={t("Inser pour OptiScaler · F1 pour ERSS-FG")} /></Row>}
       {profile.opti && (
         <>
+          {ring && <EldenRing profile={profile} busy={busy} edit={edit} />}
           <Fold afterField label={t("Configuration")} open={config} toggle={() => setConfig(!config)} />
           {config && (
             <>
@@ -61,7 +70,7 @@ export function OptiSection({
                   onChange={(enabled) => edit({ channel: enabled ? "nightly" : "stable" })}
                 />
               </Row>
-              {!rise && (
+              {!rise && !ring && (
                 <Row>
                   <SliderField
                     label={"Hook · " + profile.hook}
@@ -77,14 +86,14 @@ export function OptiSection({
                   />
                 </Row>
               )}
-              <Row>
+              {!ring && <Row>
                 <Field
                   label={t("DirectX 12 · DirectX 11 expérimental")}
                   bottomSeparator={refMode ? "standard" : "none"}
                   focusable={false}
                   description={t("Par défaut, ") + shortcuts + "."}
                 />
-              </Row>
+              </Row>}
               {refMode && (
                 <Row>
                   <Field
@@ -103,6 +112,7 @@ export function OptiSection({
           )}
         </>
       )}
+      {gameName && <OptiCompatibility key={gameName} title={gameName} afterField={!profile.opti || config} />}
     </PanelSection>
   );
 }

@@ -38,11 +38,13 @@ def latest():
         for item in releases.release_list(REPO):
             tag = item["tag"]
             if not item["prerelease"] and TAG.fullmatch(tag):
-                return tag, releases.release_assets(REPO, tag)
+                return tag, releases.release_assets(REPO, tag), ""
         raise ValueError("Aucune version stable publiée.")
     if release.get("prerelease") or release.get("draft"):
         raise ValueError("Aucune version stable publiée.")
-    return release.get("tag_name", ""), release.get("assets", [])
+    body = release.get("body")
+    notes = body.strip()[:65536] if isinstance(body, str) else ""
+    return release.get("tag_name", ""), release.get("assets", []), notes
 
 
 def verify(path, version, digest):
@@ -60,7 +62,7 @@ def verify(path, version, digest):
 
 
 def run(home, current, confirmed=""):
-    tag, assets = latest()
+    tag, assets, notes = latest()
     match = TAG.fullmatch(tag)
     installed = re.fullmatch(TAG.pattern + r"(beta[1-9][0-9]*)?", current)
     if not match or not installed:
@@ -76,12 +78,12 @@ def run(home, current, confirmed=""):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("ZIP installable ou empreinte SHA-256 absent de la publication GitHub.")
     dest = downloads(home) / name
-    result = dict(version=version, path=str(dest))
+    result = dict(version=version, path=str(dest), notes=notes)
     if dest.exists() or dest.is_symlink():
         try:
             verify(dest, version, digest[7:])
-        except ValueError as exc:
-            raise ValueError(f"{name} existe déjà et diffère de la publication. Fichier conservé.") from exc
+        except ValueError:
+            return dict(result, status="conflict")
         return dict(result, status="saved")
     if not confirmed:
         return dict(result, status="available", token=version + digest)

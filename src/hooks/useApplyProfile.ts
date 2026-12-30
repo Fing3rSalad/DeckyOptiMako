@@ -24,7 +24,7 @@ export function useApplyProfile(
   const id = profile?.id;
   const confirm = confirmation(error);
   const rise = refMode === "rise";
-  const hook = rise ? riseHook : profile?.hook || hooks[0];
+  const hook = id === "1245620" ? "dxgi.dll" : rise ? riseHook : profile?.hook || hooks[0];
   async function apply(defaults = false, confirmedFiles?: Record<string, string>) {
     if (!id || !profile || running || busy || saving) return;
     wait(true);
@@ -55,7 +55,9 @@ export function useApplyProfile(
         confirmedFiles ?? null,
         profile.channel,
         profile.zink,
-        profile.urpScale ?? null
+        profile.urpScale ?? null,
+        defaults ? null : profile.erssImport ?? null,
+        profile.wide ?? null
       );
       if (r.launch === undefined) return say(r.error || t("Échec de la configuration."));
       const { launch } = r;
@@ -124,8 +126,8 @@ export function useApplyProfile(
   function askReset() {
     confirm(
       t("Réinitialiser le profil ?"),
-      gameName +
-        t(" · Désactive les composants, rétablit les options Steam et repart des réglages par défaut à la prochaine activation. Les autres jeux restent inchangés."),
+      gameName + (id === "1245620" ? t(" · Supprime les réglages, caches et journaux ERSS et OptiScaler, retire le profil MAKO et restaure les options Steam.") :
+        t(" · Désactive les composants, rétablit les options Steam et repart des réglages par défaut à la prochaine activation. Les autres jeux restent inchangés.")),
       t("Réinitialiser"),
       () => apply(true)
     );

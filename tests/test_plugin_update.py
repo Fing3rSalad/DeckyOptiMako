@@ -48,6 +48,16 @@ class PluginUpdateTests(unittest.TestCase):
             self.assertEqual(update.run(self.home, "0.1.83"), saved)
             curl.assert_called_once()
 
+    def test_notes_follow_the_verified_release(self):
+        self.release["body"] = " ## Changes\n- **Fixed** HDR\n"
+        preview = update.run(self.home, "0.1.99")
+        self.assertEqual(preview["notes"], "## Changes\n- **Fixed** HDR")
+        self.path.parent.mkdir()
+        self.path.write_bytes(self.content)
+        self.assertEqual(update.run(self.home, "0.1.99")["notes"], preview["notes"])
+        self.release["body"] = None
+        self.assertEqual(update.run(self.home, "0.1.99")["notes"], "")
+
     def test_installed_beta_can_upgrade_to_stable(self):
         self.assertEqual(update.run(self.home, "0.1.100beta1")["status"], "available")
         self.assertEqual(update.run(self.home, "1.0.0beta1")["status"], "current")
@@ -68,8 +78,11 @@ class PluginUpdateTests(unittest.TestCase):
     def test_no_overwrite(self):
         self.path.parent.mkdir()
         self.path.write_bytes(b"existing")
-        with self.assertRaises(ValueError):
-            update.run(self.home, "0.1.83")
+        self.release["body"] = "Fixes"
+        result = update.run(self.home, "0.1.83")
+        self.assertEqual(result["status"], "conflict")
+        self.assertEqual(result["notes"], "Fixes")
+        self.assertNotIn("token", result)
         self.assertEqual(self.path.read_bytes(), b"existing")
 
     def test_bad_download_never_published(self):

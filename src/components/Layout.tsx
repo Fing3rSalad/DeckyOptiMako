@@ -2,6 +2,7 @@ import { t, message } from "../i18n.ts";
 import { ButtonItem, DialogButton, PanelSection, PanelSectionRow as Row, gamepadDialogClasses } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { pluginRelease } from "../backend";
+import { releaseText } from "../releaseNotes.ts";
 import { confirmation } from "../dialogs";
 import { version } from "../../package.json";
 import { useEffect, useRef, useState } from "react";
@@ -126,6 +127,36 @@ function remember(result?: Release) {
   return label;
 }
 
+function ReleaseNotes({ notes }: { notes: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const measure = () => setOverflow(node.scrollHeight > node.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [notes]);
+  function page(direction: number) {
+    const node = box.current;
+    if (node) node.scrollTop += direction * Math.max(1, node.clientHeight - 24);
+  }
+  return (
+    <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
+      <div ref={box} style={{ flex: 1, minWidth: 0, maxHeight: "30vh", overflowY: "auto",
+        whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 15, lineHeight: 1.4 }}>
+        {releaseText(notes || "") || t("Notes de version indisponibles.")}
+      </div>
+      {overflow && <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <DialogButton aria-label={t("Page précédente")} style={{ minWidth: 44 }} onClick={() => page(-1)}>↑</DialogButton>
+        <DialogButton aria-label={t("Page suivante")} style={{ minWidth: 44 }} onClick={() => page(1)}>↓</DialogButton>
+      </div>}
+    </div>
+  );
+}
+
 export function Footer() {
   const [status, setStatus] = useState(() =>
     cached && cached.until > Date.now() ? cached.label : ""
@@ -151,14 +182,22 @@ export function Footer() {
       setStatus(remember(result));
       if (result.status === "error") notify(message(result.message));
       else if (result.status === "current") notify(t("OptiMako est à jour."));
-      else if (result.status === "saved") {
-        notify(t("ZIP vérifié dans ") + result.path + t(". Installe-le via Decky Loader → Développeur."));
-      } else {
-        confirmation(failed)(
-          "OptiMako " + result.version + t(" disponible"),
-          t("Télécharger le ZIP dans {0} ? Installe-le ensuite depuis les réglages développeur de Decky Loader.", result.path),
-          t("Télécharger"),
-          () => check(result.token)
+      else {
+        const action = result.status === "available" ? () => check(result.token) : undefined;
+        const info = action
+          ? t("Télécharger le ZIP dans {0} ? Installe-le ensuite depuis les réglages développeur de Decky Loader.", result.path)
+          : result.status === "saved"
+            ? t("ZIP vérifié dans ") + result.path + t(". Installe-le via Decky Loader → Développeur.")
+            : result.path + t(" existe déjà et diffère de la publication. Fichier conservé.");
+        if (token) notify(info);
+        else confirmation(failed)(
+          t("Notes de version") + " · OptiMako " + result.version,
+          <>
+            <ReleaseNotes notes={result.notes} />
+            <div style={{ fontSize: 14, overflowWrap: "anywhere" }}>{info}</div>
+          </>,
+          action ? t("Télécharger") : t("Fermer"),
+          action
         );
       }
     } catch {

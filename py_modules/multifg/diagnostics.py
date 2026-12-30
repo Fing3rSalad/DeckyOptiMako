@@ -9,6 +9,11 @@ from . import releases, optipatcher as op, games, cleanup, reframework as ref, f
 def health(cache, patch):
     folder = Path(patch["folder"])
     required = {patch.get("hook",DEFAULT_HOOK):patch["proxy"],"OptiScaler.ini":None}
+    if patch.get("erss"):
+        try:
+            games.elden.validate(folder,patch["erss"])
+        except ValueError as exc:
+            return str(exc),False
     meta = patch.get("reframework")
     if meta:
         required[ref.filename(meta["mode"])] = meta["sha"]
@@ -28,6 +33,8 @@ def health(cache, patch):
         return "Dossier OptiScaler non reconnu. Vérifie son origine avant de continuer.",False
     if missing:
         return f"{missing[0]} absent. Réapplique le profil, jeu fermé.",True
+    if patch.get("erss") and not games.elden.launcher_current(patch["erss"]):
+        return "Réapplique le profil pour mettre à jour er-patcher-2.",True
     if patch.get("unityBridge") and not op.enabled(folder/"OptiScaler.ini",patch,bundle):
         return "Chargement UnityUpscalerBridge désactivé. Réapplique le profil, jeu fermé.",True
     if patch.get("patcher") and not op.enabled(folder/"OptiScaler.ini",patch,bundle):

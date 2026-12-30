@@ -1,6 +1,7 @@
 import { t, subscribeLanguage, language, followSteam } from "./i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Focusable, GamepadButton, showModal } from "@decky/ui";
+import { Focusable, GamepadButton, PanelSection, showModal } from "@decky/ui";
+import { OptiCompatibility } from "./components/OptiCompatibility";
 import { scroller, useTouchScroll } from "./touchScroll";
 import { observePanelHeight } from "./panelHeight";
 import { steamTitle } from "./steamTitle";
@@ -180,7 +181,7 @@ export function Content() {
       <div
         ref={settings}
         data-optimako-settings=""
-        data-compact-profile={selected?.source === "picked" || undefined}
+        data-compact-profile={selected?.source === "picked" || page === "Upscaling" || undefined}
       >
         <ProfileHeader
           bridgeHint={page === "Upscaling" && profile?.opti ? unityHint(selectedRecord) : ""}
@@ -223,6 +224,8 @@ export function Content() {
             <ExternalSection kind="opti" panel={panel} busy={busy || (dirty && !panel.baseline?.repair)} />
           ) : (
             <OptiSection
+              gameName={gameName}
+              key={app}
               profile={profile}
               busy={busy}
               edit={edit}
@@ -233,6 +236,11 @@ export function Content() {
               installed={info?.installed[optiKey(profile.channel)]}
             />
           ))}
+        {page === "Upscaling" && profile && gameName && (removalOnly || !showOptiSection || profile.external?.opti) && (
+          <PanelSection>
+            <OptiCompatibility key={app + ":" + gameName} title={gameName} />
+          </PanelSection>
+        )}
         {page === "Composants" && visible && (
           <ComponentsSection
             panel={panel}

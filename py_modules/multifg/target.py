@@ -103,6 +103,10 @@ class Target:
             candidates = self._candidate_executables(install_root)
         if not candidates:
             return install_root, None
+        if str(game_info.get("appid")) == "1245620":
+            # Keep temporary copies in the running-process check only.
+            exe = install_root/"Game/eldenring.exe"
+            return (exe.parent,exe) if exe in candidates else (install_root,None)
         if str(game_info.get("appid")) == "1086940":
             dx11 = next((exe for exe in candidates if exe.name.lower() == "bg3_dx11.exe"), None)
             if dx11:

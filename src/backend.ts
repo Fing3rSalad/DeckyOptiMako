@@ -1,9 +1,19 @@
 import { t } from "./i18n.ts";
 import { callable, toaster } from "@decky/api";
+type WikiEntry = {
+  name: string;
+  status: "yes" | "partial" | "no";
+  section: "main" | "mod" | "luma" | "unity";
+  inputs: string;
+  notes: string;
+  patcher: boolean;
+};
+export type WikiResult = { error: true } | { rows: WikiEntry[]; stale: boolean };
+export const optiCompatibility = callable<[string], WikiResult>("opti_compatibility");
 type PluginRelease =
   | { status: "current"; version: string }
-  | { status: "available"; version: string; path: string; token: string }
-  | { status: "saved"; version: string; path: string }
+  | { status: "available"; version: string; path: string; token: string; notes: string }
+  | { status: "saved" | "conflict"; version: string; path: string; notes: string }
   | { status: "error"; message: string };
 export const pluginRelease = callable<[string], PluginRelease>("plugin_release");
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
@@ -51,6 +61,8 @@ export const liveMako = callable<
 >("live_mako");
 export const confirmLaunch = callable<[string, string], boolean>("confirm_launch");
 export const liveScale = callable<[string, number], { error?: string; confirmed?: boolean }>("live_scale");
+export const erssPatreon = callable<[string], boolean>("erss_patreon");
+export const erssArchives = callable<[string], string[]>("erss_archives");
 export const configure = callable<
   [
     string,
@@ -67,6 +79,8 @@ export const configure = callable<
     Profile["channel"],
     boolean,
     number | null,
+    string | null,
+    boolean | null,
   ],
   { launch?: string; error?: string }
 >("configure");

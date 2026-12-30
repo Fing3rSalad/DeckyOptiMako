@@ -1,5 +1,9 @@
 # Crédits et notices
 
+## Elden Ring
+
+Le lanceur temporaire adapte [er-patcher-2 de helpme970](https://github.com/helpme970/er-patcher-2/tree/86f0fd46f1281f479158db1147d423b511fbe87d), issu d’er-patcher de gurrgur ([licence MIT](licenses/er-patcher.txt)). [ERSS-FG par huutaiii](https://www.patreon.com/collection/170306?view=expanded) est téléchargé séparément par l’utilisateur.
+
 ## Développement d’OptiMako
 
 **Codex d’OpenAI**, un agent de programmation fondé sur un grand modèle de langage (LLM), a écrit l’intégralité du nouveau code et des modifications apportées au code existant pour OptiMako. **Fing3rSalad** a guidé le développement et testé le plugin sur sa Lenovo Legion Go 2.

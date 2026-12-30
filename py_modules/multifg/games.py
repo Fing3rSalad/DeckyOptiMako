@@ -13,7 +13,7 @@ try:
 except ImportError:  # Python 3.10 in older Decky installations
     tomllib = None
 from pathlib import Path
-from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore, unity_bridge
+from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore, unity_bridge, elden, elden_launch
 from .target import Target
 from .releases import enable_dx11, is_nightly, DRIVERS
 
@@ -147,6 +147,8 @@ def original_options(app, current, old, home):
     if not (patch or old.get("mako")):
         return current
     conflict = "Options Steam modifiées. Vérifie les paramètres OptiScaler ou MAKO avant le retrait."
+    if patch and patch.get("erss"):
+        raise ValueError(conflict)
     def check_remainder(text):
         before = text.partition("%command%")[0]
         if patch and old["written"].startswith("WINEDLLOVERRIDES=") and old["written"].split()[0] in before:
@@ -274,7 +276,7 @@ def launcher_config(home, app, hdr, zink=False):
     return target
 
 
-def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode=""):
+def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode="", *, wide=True):
     base = current.strip()
     if mako and (RUN.search(base) or external.detected(base,"mako")):
         raise ValueError("MAKO est déjà présent dans les options Steam. Vérifie la ligne avant de continuer.")
@@ -286,6 +288,9 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
         return current
     if "%command%" not in base:
         base = ("%command% " + base).strip()
+    ring = opti and str(app)==elden.APP
+    if ring:
+        base = elden.options(base,wide)
     if opti and str(app)==op.PALWORLD and not API_OPTION.search(base):
         base = base.replace("%command%","%command% -dx12",1)
     if mako:
@@ -293,6 +298,8 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
         if config:
             prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
         base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
+    if ring:
+        return "WINEDLLOVERRIDES=winmm,d3d12=n,b SteamDeck=0 "+base
     return (override(hook,ref_mode) if opti else "") + base
 
 
@@ -598,6 +605,10 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     patcher = game.get("patcher") if enable else None
     bridge = enable and unity_bridge.matches(game)
     scale = game.get("urpScale",75) if bridge and unity_bridge.scalable(game["appid"]) else None
+    ring = enable and str(game.get("appid"))==elden.APP
+    prior_erss = (old or {}).get("erss")
+    if ring and hook!="dxgi.dll":
+        raise ValueError("Elden Ring nécessite dxgi.dll.")
     previous = old.get("hook",DEFAULT_HOOK) if old else hook
     if hook not in HOOKS or previous not in HOOKS:
         raise ValueError("Hook OptiScaler invalide.")
@@ -609,6 +620,9 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
     bg3 = str(game.get("appid")) == "1086940"
     if not game["install_found"] or not root.is_dir() or target._is_game_running(game):
         raise ValueError("Ferme le jeu et vérifie son dossier.")
+    if (ring or prior_erss) and (root/"Game").is_dir() and not (root/"Game").is_symlink():
+        with elden_launch.session_lock(root/"Game"):
+            elden_launch.recover(root/"Game",game.get("erssHome",Path.home()))
     inventory = opti_cache.verified(bundle) if enable else None
     if patcher:
         candidate = Path(patcher)
@@ -623,6 +637,10 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
             raise ValueError("Le jeu a changé de dossier.")
         cleanup.check_pending(folder)
         originals = {n:_identity(folder/n) for n in old_files}
+        if prior_erss:
+            originals.update({str(Path(elden.DIR)/rel):stamp for rel,stamp in elden.validate(folder,prior_erss,removing=not enable).items()})
+            if (folder/elden.DIR).exists():
+                old_files += (elden.DIR,)
         if old.get("reframework"):
             name = ref.filename(old["reframework"]["mode"])
             originals[name] = _identity(folder/name)
@@ -657,7 +675,11 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                            and {unity_bridge.ASI,unity_bridge.INI}.issubset(old["files"])
                            and cleanup.regular(folder,"OptiScaler.ini")
                            and op.enabled(folder/"OptiScaler.ini",old,bundle))
-        if (enable and same_op and same_ref and same_bridge and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
+        same_erss = ring==bool(prior_erss) and not game.get("erssArchive")
+        if ring:
+            elden.check_conflicts(folder,prior_erss)
+            same_erss = same_erss and elden.launcher_current(prior_erss)
+        if (enable and same_erss and same_op and same_ref and same_bridge and proxy.is_file() and (folder/"OptiScaler.ini").is_file()
                 and old["version"] == (bundle/"version").read_text().strip()
                 and old["proxy"] == amd.sha256_file(bundle/"dxgi.dll")
                 and all(cleanup.regular(support,n) for n in old["files"])):
@@ -769,6 +791,10 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
         names = {n.casefold() for n in new_files + ("FRAMEGEN_PATCH","OptiScaler.dll","amdxcffx64.dll")}
         if any(p.name.casefold() in names for p in folder.iterdir()) or external.inventory(folder)[0]:
             raise ValueError("Installation existante détectée. Retire le patch précédent avant de continuer.")
+    if ring:
+        if folder!=root/"Game" or not cleanup.regular(folder,"eldenring.exe"):
+            raise ValueError("Exécutable Windows introuvable.")
+        elden.check_conflicts(folder,prior_erss)
     with cleanup.FileSwap(folder,folder,"deploy") as swap:
         staged = swap.work/"new"
         staged.mkdir()
@@ -794,6 +820,9 @@ def deploy(game, bundle, old, enable, hook=DEFAULT_HOOK, *, commit=None, default
                         for p in (staged/"OptiScaler").rglob("*") if p.is_file()],
                         ini=amd.sha256_file(staged/"OptiScaler.ini"),hook=hook,proxy=amd.sha256_file(staged/hook),
                         version=(bundle/"version").read_text().strip())
+            if ring:
+                info["erss"] = elden.stage(staged,folder,game.get("erssArchive"),prior_erss)
+                new_files += (elden.DIR,)
             if patcher_version:
                 info["patcher"] = patcher_version
             if bridge:

@@ -38,6 +38,9 @@ export function panelGame(app: string, record: Game | undefined, running: boolea
 export type Tuning = typeof defaults.tuning;
 export type ExternalKind = "opti" | "mako";
 export type Profile = {
+  erssVersion?: string;
+  erssImport?: string;
+  wide?: boolean;
   urpScale?: number;
   urpLive?: boolean;
   cleanupOperation?: string;
@@ -193,6 +196,8 @@ export function needsApply(saved: Profile, draft: Profile, version?: string) {
     (draft.opti &&
       (saved.channel !== draft.channel ||
         saved.urpScale !== draft.urpScale ||
+        saved.wide !== draft.wide ||
+        !!draft.erssImport ||
         saved.hook !== draft.hook ||
         !!(version && saved.version && saved.version !== version)))
   );
