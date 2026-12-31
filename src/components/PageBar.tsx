@@ -7,11 +7,10 @@ import { adjacentPage, type Page } from "../model";
 const icons = { Framegen: LuLayers, Upscaling: LuMaximize, Composants: LuBoxes };
 
 export function PageBar({
-  page, profileName, currentPage, navigate, update, onFocusBar,
+  page, profileName, currentPage, navigate, update,
 }: {
   page: Page;
   profileName?: string;
-  onFocusBar: () => void;
   currentPage: RefObject<HTMLDivElement>;
   navigate: (direction: -1 | 1) => void;
   update: boolean;
@@ -27,7 +26,6 @@ export function PageBar({
         tabIndex={0}
         aria-current={direction ? undefined : "page"}
         aria-label={t(name) + (badge ? t(" · Mise à jour disponible") : "")}
-        onGamepadFocus={onFocusBar}
         onClick={direction ? () => navigate(direction) : undefined}
         onActivate={direction ? () => navigate(direction) : undefined}
         focusClassName="optimako-focused"

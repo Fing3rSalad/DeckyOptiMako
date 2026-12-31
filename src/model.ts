@@ -79,8 +79,7 @@ export const labels = {
   update: "Mettre à jour",
 };
 export type Status = {
-  previous: Partial<Record<Part, string>>;
-  recoverMako?: boolean;
+  recoverMako: string;
   repairRef?: string;
   lastSuccess?: Partial<Record<Part, { version: string; date: string }>>;
   expires: number;
@@ -102,8 +101,10 @@ export type Orphan = {
   original: string;
   written: string;
 };
-export function displayVersion(version?: string) {
-  return version?.replace(/^nightly-(\d{4})(\d{2})(\d{2})-[a-f0-9]{8}$/, "$3/$2/$1");
+export function displayVersion(version = "") {
+  return version
+    .replace(/^(\d{4})-(\d{2})-(\d{2}) \d{2}:\d{2}:\d{2}$/, "$3/$2/$1")
+    .replace(/^nightly-(\d{4})(\d{2})(\d{2})-[a-f0-9]{8}$/, "$3/$2/$1");
 }
 
 export const parts = {
@@ -117,7 +118,7 @@ export const { modes, hooks, riseHook, fps, reserveStep } = defaults;
 
 const labelsFor = (labels: string[]) => labels.map((label, notchIndex) => ({ label, notchIndex }));
 export type Choice = { data: string; label: string };
-// Keep the full selection in the heading, shorten only the tick labels.
+// Keep full option names in menus and compact values on buttons and ticks.
 const shortLabels = new Map([
   ["partitioned", "Cible"],
   ["extreme", "Max"],
@@ -129,8 +130,11 @@ const shortLabels = new Map([
   ["performance", "Perf."],
   ["extra-performance", "Perf. max"],
 ]);
+export function shortChoice(data: string) {
+  return shortLabels.get(data);
+}
 export function choiceLabels(options: Choice[]) {
-  return labelsFor(options.map(({ data, label }) => shortLabels.get(data) ?? label));
+  return labelsFor(options.map(({ data, label }) => shortChoice(data) ?? label));
 }
 
 export function selectChoice(options: Choice[], current: string, index: number) {
@@ -163,15 +167,15 @@ export function partitionRange({ refresh, realFps }: Tuning, limit?: number | nu
 export function partitionHint({ min, max, value }: ReturnType<typeof partitionRange>, limited: boolean) {
   const output = max + 1;
   const ratio = (output / value).toFixed(2).replace(/\.?0+$/, "").replace(".", language() === "en" ? "." : ",");
-  const label = t("{0} · {1} FPS. Rapport visé ×{2}.", t(limited ? "Limite" : "Sortie visée"), output, ratio);
+  const label = t("{0} · {1} FPS ×{2}.", t(limited ? "Limite" : "Sortie visée"), output, ratio);
   if (output % value === 0) return label;
   const multiple = [2, 3, 4, 5]
     .filter(n => output % n === 0 && output / n >= min)
     .sort((a, b) => Math.abs(output / a - value) - Math.abs(output / b - value))[0];
-  const suggestion = multiple ? t("essaie {0} FPS réels (×{1})", output / multiple, multiple) : "";
+  const suggestion = multiple ? t("Teste {0} FPS réels (×{1})", output / multiple, multiple) : "";
   const steam = limited ? t("désactive la limite Steam") : "";
   const advice = [suggestion, steam].filter(Boolean).join(t(" ou "));
-  return advice ? t("{0} En cas de latence, {1}.", label, advice) : label;
+  return advice ? t("{0} Latence ? {1}.", label, advice) : label;
 }
 
 export function partitionNeedsUpdate(profile: Pick<Profile, "settings" | "outputLimit" | "appliedReal" | "appliedMultiplier">) {
@@ -182,9 +186,10 @@ export function partitionNeedsUpdate(profile: Pick<Profile, "settings" | "output
     (appliedMultiplier != null && appliedMultiplier !== multiplier);
 }
 export const factors = labelsFor(["1X", "2X", "3X", "4X"]);
-export const reserves = labelsFor(
-  Array.from({ length: defaults.reserveLevels }, (_, i) => (i ? i * reserveStep + "%" : "Off"))
-);
+export const reserves = Array.from({ length: defaults.reserveLevels }, (_, i) => {
+  const data = i * reserveStep;
+  return { data, label: data ? data + "%" : "Off" };
+});
 
 export type LiveProfile = Profile & { id: string };
 export function needsApply(saved: Profile, draft: Profile, version?: string) {
@@ -274,7 +279,7 @@ export function appliedConfig(saved: Profile | undefined, running: boolean, page
     ["Hook", saved.hook],
   ];
   if (saved.refVersion) rows.push(["REFramework", saved.refVersion]);
-  if (saved.patcherVersion) rows.push(["OptiPatcher", saved.patcherVersion]);
+  if (saved.patcherVersion) rows.push(["OptiPatcher", displayVersion(saved.patcherVersion)]);
   return rows;
 }
 

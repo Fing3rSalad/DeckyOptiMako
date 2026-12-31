@@ -45,8 +45,8 @@ function createPanel(key: string, id: string, running: boolean) {
       profile: { ...profile, urpScale: saved.urpScale },
       scalePending: false,
       scaleStatus: result.error || (result.confirmed
-        ? t("Réglage reçu par le bridge.")
-        : t("Enregistré. Le bridge n’a pas confirmé le changement en jeu.")),
+        ? t("Réglage reçu.")
+        : t("Enregistré, non confirmé en jeu.")),
     });
     release();
   });

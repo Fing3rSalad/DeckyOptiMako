@@ -75,7 +75,7 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
           label={t("Activer {0}", title)}
           checked={false}
           disabled
-          description={t("Éléments externes détectés. Utilise leur gestionnaire d’origine ou sélectionne « Nettoyer » pour vérifier les éléments reconnus.")}
+          description={t("Mods externes · Gestionnaire d’origine ou « Nettoyer ».")}
         />
       </Row>
       <Row>

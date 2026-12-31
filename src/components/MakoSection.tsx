@@ -1,11 +1,12 @@
 import { t } from "../i18n.ts";
 import { ProfileChoice } from "./ProfileChoice";
-import { Field, PanelSection, PanelSectionRow as Row, ToggleField, SliderField } from "@decky/ui";
+import { DropdownItem, Field, PanelSection, PanelSectionRow as Row, ToggleField, SliderField } from "@decky/ui";
 import type { ReactNode } from "react";
 import {
   factors,
   generationTypes,
   boostOptions,
+  shortChoice,
   controlOptions,
   partitionRange,
   partitionHint,
@@ -13,13 +14,17 @@ import {
   reserves,
   modeOptions,
   fps,
-  reserveStep,
   type LiveProfile,
   type Profile,
   type Tuning,
 } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
+
+function buttonValue(data: string) {
+  const short = shortChoice(data);
+  return short ? () => t(short) : undefined;
+}
 
 // Inline Decky controls reserve the right column for the button, even below it.
 function DescribedRow({ children, description }: { children: ReactNode; description: string }) {
@@ -43,6 +48,8 @@ export function MakoSection({
   running,
   busy,
   edit,
+  onMenuWillOpen,
+  onMenuOpened,
   advanced,
   setAdvanced,
 }: {
@@ -50,6 +57,8 @@ export function MakoSection({
   running: boolean;
   busy: boolean;
   edit: Panel["edit"];
+  onMenuWillOpen: () => void;
+  onMenuOpened: () => void;
   advanced: boolean;
   setAdvanced: (value: boolean) => void;
 }) {
@@ -101,7 +110,7 @@ export function MakoSection({
             <Row>
               <SliderField
                 label={t("Fréquence estimée · {0} Hz", settings.refresh)}
-                description={t("Indique la fréquence de l’écran pour le calcul des FPS. Ce réglage ne modifie pas l’affichage.")}
+                description={t("Hz pour le calcul des FPS uniquement.")}
                 min={fps.targetMin}
                 max={fps.targetMax}
                 step={1}
@@ -120,8 +129,8 @@ export function MakoSection({
               <SliderField
                 label={profile.factor ? t("Cible réelle · ") + range.value + " FPS" : t("Génération en pause")}
                 description={[
-                  settings.realFps !== range.value && t("Préférence conservée · {0} FPS.", settings.realFps),
-                  profile.factor ? partitionHint(range, range.max + 1 < settings.refresh) : t("Cible à la reprise · {0} FPS.", range.value),
+                  settings.realFps !== range.value && t("Mémorisé · {0} FPS.", settings.realFps),
+                  profile.factor ? partitionHint(range, range.max + 1 < settings.refresh) : t("Reprise · {0} FPS.", range.value),
                 ].filter(Boolean).join(" ")}
                 min={range.min}
                 max={range.max}
@@ -145,7 +154,7 @@ export function MakoSection({
                 step={1}
                 notchCount={factors.length}
                 notchLabels={factors}
-                notchTicksVisible
+                notchTicksVisible={false}
                 disabled={busy}
                 value={profile.factor || 1}
                 showValue={false}
@@ -184,74 +193,34 @@ export function MakoSection({
             </Row>
           )}
           <Row>
-            <ProfileChoice
+            <DropdownItem
+              onMenuWillOpen={onMenuWillOpen}
+              onMenuOpened={onMenuOpened}
               label={t("Mode MAKO")}
               selectedOption={profile.mode}
+              renderButtonValue={buttonValue(profile.mode)}
               disabled={busy}
-              rgOptions={modeOptions}
-              onChange={(o) => changeMako({ mode: String(o.data) })}
+              rgOptions={modeOptions.map(({ data, label }) => ({ data, label: t(label) }))}
+              onChange={({ data }) => {
+                if (data !== profile.mode) changeMako({ mode: data });
+              }}
             />
           </Row>
           <Fold afterField label={t("Réglages avancés")} open={advanced} toggle={() => setAdvanced(!advanced)} />
           {advanced && (
             <>
-              {canSmoothCadence(settings) && (
-                <DescribedRow description={t("Régularise l’affichage des images, au risque de réduire la réactivité.")}>
-                  <ToggleField
-                    label={t("Cadence lissée")}
-                    bottomSeparator="none"
-                    checked={settings.smooth}
-                    disabled={busy}
-                    onChange={(smooth) => changeMako({}, { smooth })}
-                  />
-                </DescribedRow>
-              )}
-              <DescribedRow description={t("Fluidifie les mouvements, surtout sous 45 FPS réels. Les niveaux élevés peuvent réduire la netteté en mouvement.")}>
-                <ProfileChoice
-                  label={t("Lissage des mouvements")}
-                  bottomSeparator="none"
-                  selectedOption={settings.boost}
-                  disabled={busy}
-                  rgOptions={boostOptions}
-                  onChange={({ data }) => changeMako({}, { boost: String(data) })}
-                />
-              </DescribedRow>
-              {controlOptions.map(({ key, label, inputs }) => (
-                <DescribedRow
-                  key={key}
-                  description={key === "camera"
-                    ? t("Réduit les traînées lors des rotations de caméra. Peut augmenter légèrement la charge GPU.")
-                    : t("Réduit les traînées lors des arrêts et changements de direction du personnage. Peut augmenter légèrement la charge GPU.")}
-                >
-                  <ProfileChoice
-                    label={label}
-                    bottomSeparator="none"
-                    selectedOption={settings[key]}
-                    disabled={busy}
-                    rgOptions={Object.entries(inputs).map(([data, label]) => ({ data, label }))}
-                    onChange={(o) => changeMako({}, { [key]: String(o.data) })}
-                  />
-                </DescribedRow>
-              ))}
-              <Row>
-                <SliderField
-                  label={t("Réserve GPU")}
-                  description={t("Réduit automatiquement les FPS réels pour préserver une marge de puissance GPU pour la génération d'images.")}
-                  bottomSeparator={running ? "none" : "standard"}
-                  min={0}
-                  max={reserves.length - 1}
-                  step={1}
-                  notchCount={reserves.length}
-                  notchLabels={reserves.map(tick => ({ ...tick, label: t(tick.label) }))}
-                  notchTicksVisible
-                  showValue={false}
-                  disabled={busy}
-                  value={profile.settings.reserve / reserveStep}
-                  onChange={(n) => changeMako({}, { reserve: n * reserveStep })}
-                />
-              </Row>
               {!running && (
-                <DescribedRow description={t("Utilise Vulkan pour les jeux OpenGL comme Minecraft Java. Peut provoquer des blocages.")}>
+                <Row>
+                  <ToggleField
+                    label={t("Compatibilité HDR")}
+                    checked={profile.hdr}
+                    disabled={busy}
+                    onChange={(hdr) => edit({ hdr })}
+                  />
+                </Row>
+              )}
+              {!running && (
+                <DescribedRow description={t("OpenGL via Vulkan. Blocages possibles.")}>
                   <ToggleField
                     label={t("Compatibilité OpenGL (Zink)")}
                     bottomSeparator="none"
@@ -261,17 +230,58 @@ export function MakoSection({
                   />
                 </DescribedRow>
               )}
-              {!running && (
-                <Row>
+              {canSmoothCadence(settings) && (
+                <DescribedRow description={t("Plus fluide, latence possible.")}>
                   <ToggleField
-                    label={t("Compatibilité HDR")}
+                    label={t("Cadence lissée")}
                     bottomSeparator="none"
-                    checked={profile.hdr}
+                    checked={settings.smooth}
                     disabled={busy}
-                    onChange={(hdr) => edit({ hdr })}
+                    onChange={(smooth) => changeMako({}, { smooth })}
+                  />
+                </DescribedRow>
+              )}
+              <Row>
+                <DropdownItem
+                  onMenuWillOpen={onMenuWillOpen}
+                  onMenuOpened={onMenuOpened}
+                  label={t("Lissage des mouvements")}
+                  description={t("Utile sous 45 FPS réels. Flou possible.")}
+                  selectedOption={settings.boost}
+                  renderButtonValue={buttonValue(settings.boost)}
+                  disabled={busy}
+                  rgOptions={boostOptions.map(({ data, label }) => ({ data, label: t(label) }))}
+                  onChange={({ data }) => changeMako({}, { boost: data })}
+                />
+              </Row>
+              {controlOptions.map(({ key, label, inputs }) => (
+                <Row key={key}>
+                  <DropdownItem
+                    onMenuWillOpen={onMenuWillOpen}
+                    onMenuOpened={onMenuOpened}
+                    label={t(label)}
+                    description={t("Traînées ↓ · Charge GPU ↑")}
+                    selectedOption={settings[key]}
+                    renderButtonValue={buttonValue(settings[key])}
+                    disabled={busy}
+                    rgOptions={Object.entries(inputs).map(([data, label]) => ({ data, label: t(label) }))}
+                    onChange={({ data }) => changeMako({}, { [key]: data })}
                   />
                 </Row>
-              )}
+              ))}
+              <Row>
+                <DropdownItem
+                  onMenuWillOpen={onMenuWillOpen}
+                  onMenuOpened={onMenuOpened}
+                  label={t("Réserve GPU")}
+                  description={t("Baisse les FPS réels pour libérer du GPU.")}
+                  bottomSeparator="none"
+                  selectedOption={settings.reserve}
+                  disabled={busy}
+                  rgOptions={reserves.map(({ data, label }) => ({ data, label: t(label) }))}
+                  onChange={({ data }) => changeMako({}, { reserve: data })}
+                />
+              </Row>
             </>
           )}
         </>

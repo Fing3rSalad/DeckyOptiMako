@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import { useQuickAccessVisible } from "@decky/ui";
 import { dialog, viewed, picker, pick } from "../state/session";
 import { detectedGame, type SelectedGame } from "../steam";
@@ -8,7 +8,17 @@ const noGame = () => null;
 export function useSelectedGame(ref: RefObject<HTMLDivElement>) {
   const qamVisible = useQuickAccessVisible();
   const modalOpen = useSyncExternalStore(dialog.subscribe, dialog.read);
-  const shown = qamVisible || modalOpen;
+  // Steam focuses the original dropdown when closing its menu. Keep the
+  // profile mounted across a temporary QAM hide, including cancellation.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const onMenuOpened = () => setMenuOpen(true);
+  const onPanelFocus = () => {
+    if (qamVisible) setMenuOpen(false);
+  };
+  useLayoutEffect(() => {
+    if (qamVisible) setMenuOpen(false);
+  }, [qamVisible]);
+  const shown = qamVisible || modalOpen || menuOpen;
   const opened = useSyncExternalStore(viewed.subscribe, viewed.read);
   const visible = shown && opened;
   useEffect(() => {
@@ -27,5 +37,5 @@ export function useSelectedGame(ref: RefObject<HTMLDivElement>) {
   }, [selected?.source]);
   const app = visible ? selected?.appid : undefined;
 
-  return { visible, qamVisible, selected, app };
+  return { shown, visible, qamVisible, selected, app, onMenuOpened, onPanelFocus };
 }

@@ -57,7 +57,7 @@ test("Late replies, unload and unavailable Steam settings", async () => {
 
 test("Diagnostics retain file names, numeric parameters and recovery paths", async () => {
   await select("english");
-  assert.match(partitionHint({min: 24, max: 143, value: 60}, false), /144 FPS. Target ratio ×2.4/);
+  assert.match(partitionHint({min: 24, max: 143, value: 60}, false), /144 FPS ×2\.4\./);
   assert.equal(message("dxgi.dll existe déjà. Choisis un autre hook."), "dxgi.dll already exists. Choose another hook.");
   assert.equal(message("Retour arrière incomplet (foo.dll). Récupération dans /home/Été"), "Incomplete rollback (foo.dll). Recovery in /home/Été");
   assert.equal(message("Échec du réglage MAKO."), "Could not change MAKO setting.");

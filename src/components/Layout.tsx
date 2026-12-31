@@ -98,11 +98,11 @@ export function PanelStyles() {
       [data-optimako-settings]::-webkit-scrollbar { display: none; }
       [data-optimako-settings] > * { flex-shrink: 0; }
       /* Keep the profile header and settings as close as rows in one section. */
-      [data-optimako-settings][data-compact-profile] > :first-child:has(+ :not(footer)) {
+      [data-optimako-settings] > :first-child:has(+ :not(footer)) {
         margin-bottom: 0;
         padding-bottom: 0;
       }
-      [data-optimako-settings][data-compact-profile] > :first-child + :not(footer) {
+      [data-optimako-settings] > :first-child + :not(footer) {
         margin-top: 0;
         padding-top: 0;
       }

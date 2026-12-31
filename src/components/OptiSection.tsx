@@ -3,7 +3,7 @@ import {
   PanelSection,
   PanelSectionRow as Row,
   ToggleField,
-  SliderField,
+  DropdownItem,
   Field,
 } from "@decky/ui";
 import { hooks, riseHook, type LiveProfile } from "../model";
@@ -16,6 +16,8 @@ export function OptiSection({
   profile,
   busy,
   edit,
+  onMenuWillOpen,
+  onMenuOpened,
   config,
   setConfig,
   refMode,
@@ -26,6 +28,8 @@ export function OptiSection({
   profile: LiveProfile;
   busy: boolean;
   edit: Panel["edit"];
+  onMenuWillOpen: () => void;
+  onMenuOpened: () => void;
   config: boolean;
   setConfig: (value: boolean) => void;
   refMode: string;
@@ -43,7 +47,7 @@ export function OptiSection({
           description={
             ring ? "ERSS-FG + OptiScaler · FSR 4.1.2 Lite" :
             outdated
-              ? t("Réapplique le profil pour utiliser ") +
+              ? t("Réapplique pour utiliser ") +
                 (profile.channel === "nightly" ? "Nightly" : "Stable") +
                 "."
               : "FSR 4.1.2 Lite"
@@ -54,7 +58,7 @@ export function OptiSection({
         />
       </Row>
       {ring && <Row><Field focusable={false} label={t("Notes du jeu")}
-        description={t("Inser pour OptiScaler · F1 pour ERSS-FG")} /></Row>}
+        description={t("OptiScaler (Inser) · ERSS-FG (F1)")} /></Row>}
       {profile.opti && (
         <>
           {ring && <EldenRing profile={profile} busy={busy} edit={edit} />}
@@ -63,8 +67,7 @@ export function OptiSection({
             <>
               <Row>
                 <ToggleField
-                  label={t("Utiliser Nightly")}
-                  description={t("Désactive cette option pour utiliser Stable.")}
+                  label={t("Utiliser Optiscaler Nightly")}
                   disabled={busy}
                   checked={profile.channel === "nightly"}
                   onChange={(enabled) => edit({ channel: enabled ? "nightly" : "stable" })}
@@ -72,26 +75,25 @@ export function OptiSection({
               </Row>
               {!rise && !ring && (
                 <Row>
-                  <SliderField
-                    label={"Hook · " + profile.hook}
+                  <DropdownItem
+                    onMenuWillOpen={onMenuWillOpen}
+                    onMenuOpened={onMenuOpened}
+                    label="Hook"
+                    selectedOption={profile.hook}
                     disabled={busy}
-                    min={0}
-                    max={hooks.length - 1}
-                    step={1}
-                    notchCount={hooks.length}
-                    notchTicksVisible
-                    showValue={false}
-                    value={hooks.indexOf(profile.hook)}
-                    onChange={(n) => edit({ hook: hooks[n] })}
+                    rgOptions={hooks.map(data => ({ data, label: data }))}
+                    onChange={({ data }) => {
+                      if (data !== profile.hook) edit({ hook: data });
+                    }}
                   />
                 </Row>
               )}
               {!ring && <Row>
                 <Field
-                  label={t("DirectX 12 · DirectX 11 expérimental")}
+                  label={t("Raccourcis clavier")}
                   bottomSeparator={refMode ? "standard" : "none"}
                   focusable={false}
-                  description={t("Par défaut, ") + shortcuts + "."}
+                  description={shortcuts}
                 />
               </Row>}
               {refMode && (
@@ -102,8 +104,8 @@ export function OptiSection({
                     focusable={false}
                     description={
                       rise
-                        ? "Hook " + riseHook + t(" automatique · Correctif 16/10. Sélectionne DLSS en jeu.")
-                        : t("Installation automatique avec OptiScaler.")
+                        ? "Hook " + riseHook + t(" auto · 16/10 · DLSS en jeu")
+                        : t("Installé avec OptiScaler.")
                     }
                   />
                 </Row>

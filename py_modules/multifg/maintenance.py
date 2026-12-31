@@ -169,6 +169,33 @@ def known_files(root,saved):
     return found
 
 
+def retire_snapshot(home,cache,kind):
+    """Remove only complete legacy backups with a healthy live installation."""
+    base=cache/("previous-"+kind)
+    if cache.is_symlink() or base.is_symlink() or not base.exists():
+        return
+    root=root_for(kind,home,cache)
+    cleanup.check_pending(cache,"snapshot-"+kind)
+    cleanup.check_pending(cache if kind in releases.OPTI_KINDS else root,"restore-"+kind)
+    version=previous(cache,kind)
+    if not version:
+        raise ValueError(f"Sauvegarde non reconnue dans {base}.")
+    live=inventory(kind,root)
+    saved,stamp=checked_snapshot(kind,base)
+    if json.loads((base/"snapshot.json").read_text())!=dict(version=version,files=saved):
+        return
+    source=base/"files"
+    if kind=="mako":
+        actual=json.loads((source/ACTIVE).read_text())["version"]
+        current=json.loads((root/ACTIVE).read_text())["version"]
+        if not re.fullmatch(r"v?\d+\.\d+\.\d+",current) or not {"bin/mako-launch","bin/mako-run"}.intersection(live):
+            return
+    else:
+        actual=releases.cached_version(source)
+    if actual==version and cleanup.tree_stamp(base)==stamp:
+        shutil.rmtree(base)
+
+
 def install(kind,asset,home,cache,current,installer):
     if kind=="mako":
         games.require_idle_mako(home)
@@ -183,16 +210,18 @@ def install(kind,asset,home,cache,current,installer):
             raise ValueError("Cache OptiScaler incompatible avec le canal demandé.")
     if not current or kind not in (*releases.OPTI_KINDS,"mako"):
         return installer(kind,asset,home,cache)
-    cache.mkdir(parents=True,exist_ok=True)
     root=root_for(kind,home,cache)
-    dest=cache/("previous-"+kind)
-    if dest.is_symlink() or (dest.exists() and not previous(cache,kind)):
+    if kind in releases.OPTI_KINDS:
+        # releases.install verifies this inventory again before exchanging directories.
+        return installer(kind,dict(asset,previous_inventory=inventory(kind,root)),home,cache)
+    cache.mkdir(parents=True,exist_ok=True)
+    dest=cache/"previous-mako"
+    retire_snapshot(home,cache,kind)
+    if dest.is_symlink() or dest.exists():
         raise ValueError("Sauvegarde précédente non reconnue.")
     with cleanup.FileSwap(cache,cache,"snapshot-"+kind) as swap:
         stage=swap.work/"new"/dest.name
         files=inventory(kind,root)
-        if kind in releases.OPTI_KINDS:
-            asset = dict(asset,previous_inventory=files)
         for name,sha in files.items():
             target=stage/"files"/name
             target.parent.mkdir(parents=True,exist_ok=True)
@@ -203,9 +232,6 @@ def install(kind,asset,home,cache,current,installer):
         # Save before invoking the external installer so a failed update is recoverable.
         swap.begin()
         try:
-            if dest.exists():
-                checked_snapshot(kind,dest)
-                swap.save(dest.name)
             swap.publish(dest.name)
         except Exception:
             swap.undo()
@@ -221,90 +247,78 @@ def install(kind,asset,home,cache,current,installer):
             journal.flush()
             return journal.fileno()
         try:
-            if kind=="mako":
-                if installer is releases.install:
-                    asset=dict(asset,before_install=start_install)
-                else:
-                    start_install()
+            if installer is releases.install:
+                asset=dict(asset,before_install=start_install)
+            else:
+                start_install()
             installer(kind,asset,home,cache)
-            if kind=="mako":
-                inventory(kind,root)
-                if isinstance(asset,dict) and "version" in asset and json.loads((root/ACTIVE).read_text()).get("version")!=asset["version"]:
-                    raise ValueError("Version MAKO installée incohérente.")
+            inventory(kind,root)
+            if isinstance(asset,dict) and "version" in asset and json.loads((root/ACTIVE).read_text()).get("version")!=asset["version"]:
+                raise ValueError("Version MAKO installée incohérente.")
         except Exception:
-            # Failed downloads must not evict an older, still usable rollback.
             try:
                 unchanged=inventory(kind,root)==files
             except (OSError,ValueError):
                 # Preserve the snapshot and the original installer failure.
                 unchanged=False
-            if unchanged or (kind=="mako" and journal is None):
+            if unchanged or journal is None:
                 swap.undo()
-            elif kind=="mako":
+            else:
                 (swap.work/"failed.json").write_text(json.dumps(known_files(root,files)))
                 raise ValueError("Installation MAKO interrompue. Récupère le moteur dans Composants.")
-            else:
-                # The published snapshot is now the rollback for a partial install.
-                swap.active=False
             raise
         finally:
             if journal:
                 journal.close()
 
+    # The installer committed. Only discard the temporary copy we published.
+    if cleanup.tree_stamp(dest)==swap.created[dest.name]:
+        shutil.rmtree(dest)
 
-def rollback(kind,home,cache,version,recover=False):
-    work=mako_journal(cache) if kind=="mako" and recover else None
-    if recover and not work:
+
+def recover_mako(home,cache,version):
+    kind="mako"
+    work=mako_journal(cache)
+    if not work:
         raise ValueError("Récupération MAKO indisponible.")
-    if kind=="mako":
-        games.require_idle_mako(home)
-    if not work and kind in (*releases.OPTI_KINDS,"mako"):
-        cleanup.check_pending(cache,"snapshot-"+kind)
+    games.require_idle_mako(home)
     if not version or previous(cache,kind)!=version:
         raise ValueError("Version précédente indisponible.")
     base=cache/("previous-"+kind)
     source=base/"files"
     saved,original=checked_snapshot(kind,base)
-    if kind in releases.OPTI_KINDS:
-        amd.verify_lite(source/"OptiScaler")
-        actual=(source/"version").read_text().strip()
-    else:
-        actual=json.loads((source/ACTIVE).read_text())["version"]
+    actual=json.loads((source/ACTIVE).read_text())["version"]
     if version!=actual:
         raise ValueError("Version de sauvegarde incohérente.")
     root=root_for(kind,home,cache)
-    if work:
-        with (work/"install.json").open() as stream:
-            lock_install(stream)
-            if json.load(stream)!=dict(version=version,files=saved):
-                raise ValueError("Journal MAKO incompatible avec la sauvegarde.")
-        current=known_files(root,saved)
-        failed=work/"failed.json"
-        if failed.is_symlink() or (failed.exists() and (not cleanup.regular(work,failed.name)
-                or json.loads(failed.read_text())!=current)):
-            raise ValueError("Fichiers MAKO modifiés depuis l’échec. Vérifie les fichiers.")
-        backup=Path(tempfile.mkdtemp(dir=work,prefix="divergences-"))
-        for name,digest in current.items():
-            if digest!=saved[name]:
-                target=backup/name
-                target.parent.mkdir(parents=True,exist_ok=True)
-                shutil.copy2(root/name,target)
-                if amd.sha256_file(target)!=digest:
-                    raise ValueError(f"Copie de récupération impossible pour {name}.")
-    else:
-        current=inventory(kind,root)
+    with (work/"install.json").open() as stream:
+        lock_install(stream)
+        if json.load(stream)!=dict(version=version,files=saved):
+            raise ValueError("Journal MAKO incompatible avec la sauvegarde.")
+    current=known_files(root,saved)
+    failed=work/"failed.json"
+    if failed.is_symlink() or (failed.exists() and (not cleanup.regular(work,failed.name)
+            or json.loads(failed.read_text())!=current)):
+        raise ValueError("Fichiers MAKO modifiés depuis l’échec. Vérifie les fichiers.")
+    backup=Path(tempfile.mkdtemp(dir=work,prefix="divergences-"))
+    for name,digest in current.items():
+        if digest!=saved[name]:
+            target=backup/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(root/name,target)
+            if amd.sha256_file(target)!=digest:
+                raise ValueError(f"Copie de récupération impossible pour {name}.")
     for name in saved.keys()-current.keys():
         if not cleanup.safe(root,name) or (root/name).exists():
             raise ValueError(f"{name} existe déjà. Restauration annulée.")
     # Both staging and undo live on the destination filesystem.
-    with cleanup.FileSwap(root,root.parent if kind in releases.OPTI_KINDS else root,"restore-"+kind) as swap:
+    with cleanup.FileSwap(root,root,"restore-"+kind) as swap:
         temp=swap.work
         for name in saved:
             path=temp/"new"/name
             path.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(source/name,path)
-        if kind=="mako":
-            games.require_idle_mako(home)
+        games.require_idle_mako(home)
         swap.begin()
         try:
             for name,sha in current.items():
@@ -322,9 +336,8 @@ def rollback(kind,home,cache,version,recover=False):
         except Exception:
             swap.undo()
             raise
-    if work:
-        archive=Path(tempfile.mkdtemp(dir=cache,prefix="mako-recovery-"))
-        work.rename(archive/"journal")
+    archive=Path(tempfile.mkdtemp(dir=cache,prefix="mako-recovery-"))
+    work.rename(archive/"journal")
     # A user may have edited the backup while the component was being copied.
     if cleanup.tree_stamp(base)==original:
         shutil.rmtree(base)
@@ -467,6 +480,110 @@ def orphans(home,settings,records):
             continue
     absent=confirmed_absent(home,(item["id"] for item in result))
     return [item for item in result if item["id"] in absent]
+
+
+# MAKO Decky expands a generated profile when saving conf.toml. Accept only
+# known Renderer defaults in addition to the settings that we can recreate.
+_MAKO_DEFAULTS = dict(
+    lsfg_model="lsfg-3.1",scaling_method="mako",scaling_factor=1.5,
+    scaling_supersampling=False,scaling_sharpness=0.8,scaling_anti_aliasing=False,
+    frame_generation_refresh_threshold=0,adaptive_auto_base_fps_cap=True,
+    adaptive_fractional_real_frame_priority="auto",gamescope_vrr_mode="follow-steam",
+    dynamic_cadence_recovery=False,dynamic_cadence_probe_interval_seconds=2.0,
+    ultra_performance=False,flow_scale=0.8,performance_mode=False,pacing="none",
+    overlay=False,overlay_style="rectangle",overlay_bar_position="top",
+    overlay_position="top-left",overlay_size="medium",overlay_opacity=100,
+    hdr_quality="performance",swapchain_image_count_compatibility=False,
+    extra_swapchain_image=False,mailbox_presentation_compatibility=False,anti_lag=False,
+)
+
+
+def _generated_profile(app,data,profile,entry):
+    key = profile["name"]
+    title = data.get("name")
+    if not isinstance(title,str) or not title.strip() or not isinstance(entry,dict):
+        return False
+    if (entry.keys()-{"kind","display_name","steam_app_id","captured_processes"}
+            or entry.get("kind","manual")!="manual" or entry.get("steam_app_id") is not None
+            or entry.get("captured_processes",[])!=[]
+            or entry.get("display_name",key) not in (key,games.mako_label(app,title))):
+        return False
+    section = games.profile_section(key,data["factor"],data["mode"],data["settings"])
+    expected = games.tomllib.loads(section)["profile"][0]
+    allowed = _MAKO_DEFAULTS | expected
+    return expected.keys() <= profile.keys() and all(
+        k in allowed and type(v) is type(allowed[k]) and v==allowed[k] for k,v in profile.items())
+
+
+def prune_disabled_mako(home,snapshot,only=None):
+    """Drop only reproducible OptiMako profiles after Steam has confirmed removal."""
+    folder = home/".config/mako-render"
+    conf = folder/"conf.toml"
+    meta = folder/"profile-metadata.json"
+    wrappers = folder/"profile-wrapper-settings.json"
+    if (not games.tomllib or not cleanup.regular(home,".config/mako-render/conf.toml")
+            or games.live_session(home,None)):
+        return
+    watched = {p:games._identity(p) for p in (conf,meta,wrappers)}
+    before = conf.read_text(encoding="utf-8")
+    doc = games.mako_document(before)
+    profiles = doc.get("profile",[])
+    names = [p["name"] for p in profiles]
+    if doc.get("version")!=2 or doc.get("current_profile") not in names or len(set(names))!=len(names):
+        return
+
+    def sidecar(path):
+        if watched[path] is None:
+            return {"profiles":{}}
+        if not cleanup.regular(folder,path.name):
+            raise ValueError("Fichier MAKO inattendu.")
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw,dict) or raw.get("version")!=1 or not isinstance(raw.get("profiles"),dict):
+            raise ValueError("Format MAKO inconnu.")
+        return raw
+
+    metadata = sidecar(meta)
+    entries = metadata["profiles"]
+    overrides = sidecar(wrappers)["profiles"]
+    after = before
+    changed = False
+    for profile in profiles:
+        key = profile["name"]
+        match = re.fullmatch(r"optimako-([0-9]{1,10})",key)
+        if not match or key==doc["current_profile"] or key in overrides:
+            continue
+        app = match[1]
+        if only is not None and only!=app:
+            continue
+        try:
+            file,data,identity = snapshot(app)
+            if (data.get("mako") is not False or "pending_from" in data
+                    or "MAKO_PROFILE=" in data["written"] or games.external.detected(data["written"],"mako")
+                    or not _generated_profile(app,data,profile,entries.get(key,{}))):
+                continue
+        except (ValueError,TypeError,KeyError,OSError):
+            continue
+        watched[file] = identity
+        after = games.without_profile(after,key)
+        if key in entries:
+            del entries[key]
+            changed = True
+    if after==before:
+        return
+
+    def verify():
+        games.require_idle_mako(home)
+        if any(games._identity(p)!=identity for p,identity in watched.items()):
+            raise ValueError("Profil modifié pendant le nettoyage.")
+
+    backup = conf.with_suffix(".toml.optimako.bak")
+    with games.rollback_files(conf,backup) as mark:
+        games.validate_and_write(home,conf,before,after,True,guard=verify)
+        mark(conf)
+        mark(backup)
+        if changed:
+            games.atomic_write(meta,(json.dumps(metadata,indent=2,sort_keys=True,allow_nan=False)+"\n").encode(),
+                               expected=watched[meta])
 
 
 def forget(home,settings,records,app,token):

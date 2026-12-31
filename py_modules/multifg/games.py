@@ -434,16 +434,10 @@ def validate_mako(factor, mode):
 _last_profile = None
 
 
-def profile(home, app, factor, mode, settings=None, *, legacy=False, output_limit=None, reload=False):
-    global _last_profile
+def profile_section(name, factor, mode, settings, output_limit=None):
     validate_mako(factor,mode)
     opts = partition_settings(tuning(settings), output_limit)
-    path = home / ".config/mako-render/conf.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    name = f"legion-{app}" if legacy else f"optimako-{app}"
-    existed = path.exists()
-    before = path.read_text() if existed else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
-    section = f'''[[profile]]
+    return f'''[[profile]]
 name = "{name}"
 frame_generation_model = "mako-fg"
 mako_fg_mode = "{mode}"
@@ -463,6 +457,16 @@ adaptive_target_refresh_rate = false
 base_fps_cap = {effective_cap(opts)}
 gpu_headroom_percent = {opts["reserve"]}
 '''
+
+
+def profile(home, app, factor, mode, settings=None, *, legacy=False, output_limit=None, reload=False):
+    global _last_profile
+    name = f"legion-{app}" if legacy else f"optimako-{app}"
+    section = profile_section(name,factor,mode,settings,output_limit)
+    path = home / ".config/mako-render/conf.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existed = path.exists()
+    before = path.read_text() if existed else 'version = 2\ncurrent_profile = "mako"\n[global]\nallow_fp16 = true\n[[profile]]\nname = "mako"\n'
     previous = _last_profile
     if (previous and previous[:2]==(path,name) and existed and
             hashlib.sha256(before.encode()).digest()==previous[2]):
@@ -516,6 +520,38 @@ def mako_document(text):
     return doc
 
 
+def mako_label(app,title):
+    return f"OptiMako - {' '.join(title.split())} ({app})"
+
+
+def update_mako_labels(folder, labels):
+    """MAKO Decky v1 metadata. Leave profile selection and matching untouched."""
+    path = folder/"profile-metadata.json"
+    expected = _identity(path)
+    if expected is None:
+        doc = {"version":1,"profiles":{}}
+    else:
+        if not cleanup.regular(folder,path.name):
+            return
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(doc,dict) or doc.get("version") != 1
+                or not isinstance(doc.get("profiles"),dict)):
+            return
+    profiles = doc["profiles"]
+    changed = False
+    for app,title in labels.items():
+        if not isinstance(title,str) or not title.strip():
+            continue
+        key = f"optimako-{app}"
+        entry = profiles.setdefault(key,{"kind":"manual","steam_app_id":None,"captured_processes":[]})
+        if not isinstance(entry,dict) or entry.get("display_name") not in (None,"",key):
+            continue
+        entry["display_name"] = mako_label(app,title)
+        changed = True
+    if changed:
+        atomic_write(path,(json.dumps(doc,indent=2,sort_keys=True,allow_nan=False)+"\n").encode(),expected=expected)
+
+
 def without_profile(before,name):
     doc = mako_document(before)
     profiles = doc.get("profile",[])
@@ -547,7 +583,7 @@ def without_profile(before,name):
     return after
 
 
-def validate_and_write(home,path,before,content,existed,*,reload=False):
+def validate_and_write(home,path,before,content,existed,*,reload=False,guard=None):
     cli = next((p for p in (home/".local/bin/mako-cli", home/".local/share/mako-render/bin/mako-cli") if p.is_file()),None)
     if not cli:
         raise ValueError("Réinstalle MAKO pour valider les profils.")
@@ -557,6 +593,8 @@ def validate_and_write(home,path,before,content,existed,*,reload=False):
     try:
         if subprocess.run([str(cli),"validate","-c",str(tmp)], env=amd._env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode:
             raise ValueError("MAKO a refusé le profil. Configuration inchangée.")
+        if guard:
+            guard()
         if path.is_symlink() or path.exists()!=existed or (existed and before!=path.read_text()):
             raise ValueError("Le profil a changé. Réessaie.")
         if existed and not reload and before==content:

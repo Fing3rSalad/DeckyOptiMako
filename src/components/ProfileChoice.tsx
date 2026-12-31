@@ -25,7 +25,7 @@ export function ProfileChoice({
       minimumDpadGranularity={1}
       notchCount={rgOptions.length}
       notchLabels={choiceLabels(rgOptions).map(tick => ({ ...tick, label: t(tick.label) }))}
-      notchTicksVisible
+      notchTicksVisible={false}
       showValue={false}
       value={Math.max(0, index)}
       onChange={(n) => {

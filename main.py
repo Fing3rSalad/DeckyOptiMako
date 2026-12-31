@@ -130,6 +130,43 @@ def profile_snapshot(app):
     return file,data,before
 
 
+def cleanup_disabled_mako(app=None):
+    try:
+        if maintenance.mako_journal(CACHE):
+            return
+        maintenance.prune_disabled_mako(HOME,profile_snapshot,app)
+    except (OSError,ValueError,RecursionError,subprocess.SubprocessError):
+        # A failed optional cleanup must not undo the confirmed Steam options.
+        decky.logger.warning("Nettoyage des profils MAKO reporté",exc_info=True)
+
+
+def sync_mako_labels(labels=None):
+    """Backfill existing profiles at startup, or label a newly applied profile."""
+    folder = HOME/".config/mako-render"
+    try:
+        if labels is None:
+            if not games.cleanup.regular(folder,"conf.toml"):
+                return
+            labels = {}
+            doc = games.mako_document((folder/"conf.toml").read_text(encoding="utf-8"))
+            for profile in doc.get("profile",[]):
+                key = profile["name"]
+                match = re.fullmatch(r"optimako-([0-9]{1,10})",key)
+                if not match:
+                    continue
+                try:
+                    _,data = state(match[1])
+                except (ValueError,OSError):
+                    continue
+                # Protected profiles may remain visible after disabling MAKO.
+                labels[match[1]] = data.get("name")
+        if labels:
+            games.update_mako_labels(folder,labels)
+    except (OSError,ValueError,RecursionError):
+        # Decky labels are optional and must never invalidate a successful apply.
+        decky.logger.warning("Libellés MAKO inchangés",exc_info=True)
+
+
 def save_profile(file, data, app, *, expected, config=None, legacy=False, output_limit=None, reload=False):
     """Write MAKO first, then the Decky manifest. Undo only our own changes."""
     conf = HOME/".config/mako-render/conf.toml"
@@ -327,6 +364,10 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             games.deploy(game,CACHE/(kind if opti else releases.cache_key(prior_channel)),old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
+    if mako:
+        sync_mako_labels({app:game.get("name")})
+    elif launch==current and old.get("mako"):
+        cleanup_disabled_mako(app)
     if reset and app==elden.APP:
         patreon.reset(HOME)
         for backup in games.cleanup.archives(CACHE,app):
@@ -529,19 +570,16 @@ class Plugin:
         msg=JOB["message"] if not JOB.get("until") or remaining>0 else ""
         return dict(busy=JOB["busy"],message=msg,expires=max(0,int(remaining*1000)),
                     repairRef="" if installed["ref"] else ref.damaged_version(CACHE/"reframework"),
-                    recoverMako=not JOB["busy"] and maintenance.mako_journal(CACHE) is not None,
-                    previous={k:maintenance.previous(CACHE,k) for k in (*releases.OPTI_KINDS,"mako")},
+                    recoverMako=maintenance.previous(CACHE,"mako") if not JOB["busy"] and maintenance.mako_journal(CACHE) else "",
                     installed=installed, **DAILY.status(installed))
 
-    async def previous_version(self,kind:str,version:str,recover:bool=False):
-        if LOCK.locked() or JOB["busy"] or DAILY.running() or kind not in (*releases.OPTI_KINDS,"mako"):
+    async def recover_mako(self,version:str):
+        if LOCK.locked() or JOB["busy"] or DAILY.running():
             return "Action indisponible."
         async with LOCK:
             try:
-                if kind=="mako":
-                    await asyncio.to_thread(games.require_idle_mako,HOME)
-                await asyncio.to_thread(maintenance.rollback,kind,HOME,CACHE,version,recover is True)
-                if versions()[kind]!=version:
+                await asyncio.to_thread(maintenance.recover_mako,HOME,CACHE,version)
+                if versions()["mako"]!=version:
                     return "Vérifie la version restaurée."
                 JOB.update(message="",until=0)
                 return ""
@@ -702,6 +740,8 @@ class Plugin:
             if "pending_from" in data:
                 del data["pending_from"]
                 games.atomic_write(file,json.dumps(data).encode())
+                if data.get("mako") is False:
+                    await asyncio.to_thread(cleanup_disabled_mako,app)
             return True
 
     async def update(self, kind:str):
@@ -845,11 +885,19 @@ class Plugin:
                 return {"error":str(exc) if isinstance(exc,ValueError) else "Impossible d’appliquer le profil. Consulte le journal Decky."}
 
     async def _main(self):
+        async with LOCK:
+            await asyncio.to_thread(cleanup_disabled_mako)
+            await asyncio.to_thread(sync_mako_labels)
         await asyncio.to_thread(patreon.retire_beta12,HOME)
         try:
             maintenance.split_channels(CACHE)
         except (OSError,ValueError):
             decky.logger.exception("Séparation des caches OptiScaler")
+        for kind in (*releases.OPTI_KINDS,"mako"):
+            try:
+                await asyncio.to_thread(maintenance.retire_snapshot,HOME,CACHE,kind)
+            except (OSError,ValueError,TypeError,KeyError):
+                decky.logger.warning("Sauvegarde conservée pour %s",kind,exc_info=True)
         try:
             await asyncio.to_thread(ref.bootstrap,CACHE/"reframework")
             # Prime the digest cache off the Decky event loop.

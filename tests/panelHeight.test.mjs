@@ -62,16 +62,16 @@ test("Settings viewport height follows viewport and title size independently of 
   assert.equal(height(), undefined);
 });
 
-test("Hidden panels recover their size even in non-flex themes", () => {
+test("Hidden panels retain their scrollport height and resize when shown", () => {
   const { viewport, style, resize, cleanup, height } = fixture();
   viewport.clientHeight = 0;
   resize();
-  assert.equal(height(), undefined);
-  viewport.clientHeight = 500;
-  resize();
   assert.equal(height(), "428px");
+  viewport.clientHeight = 520;
+  resize();
+  assert.equal(height(), "448px");
   style.display = "block";
   resize();
-  assert.equal(height(), "428px");
+  assert.equal(height(), "448px");
   cleanup();
 });

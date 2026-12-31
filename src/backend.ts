@@ -17,7 +17,7 @@ type PluginRelease =
   | { status: "error"; message: string };
 export const pluginRelease = callable<[string], PluginRelease>("plugin_release");
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
-export const previousVersion = callable<[Part, string, boolean], string>("previous_version");
+export const recoverMakoUpdate = callable<[string], string>("recover_mako");
 export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");
 export const disableProfile = callable<[string, string, string], { launch?: string; error?: string }>(
   "disable_profile"

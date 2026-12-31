@@ -56,7 +56,7 @@ export function ComponentsSection({
   askReset: () => void;
 }) {
   const { profile, saving } = panel;
-  const { restoreVersion, componentAction, cleanupProfiles, disableAll } = actions;
+  const { recoverMako, componentAction, cleanupProfiles, disableAll } = actions;
   return (
     <PanelSection>
       {available.map((k, i) => {
@@ -81,12 +81,12 @@ export function ComponentsSection({
                 bottomSeparator={bottomSeparator}
                 label={parts[k]}
                 description={
-                  repair ? t("Cache endommagé. Ferme le jeu pour réparer REFramework.") :
+                  repair ? t("Cache endommagé · Répare jeu fermé.") :
                   action === "checking"
                     ? t(labels.checking)
                     : action === "update"
-                      ? t("Mise à jour disponible. Ferme le jeu pour l’installer.")
-                      : t("Ferme le jeu pour installer ce composant.")
+                      ? t("MAJ dispo · Ferme le jeu.")
+                      : t("Ferme le jeu pour installer.")
                 }
               />
             </Row>
@@ -99,44 +99,32 @@ export function ComponentsSection({
               disabled={busy || saving || info?.checking}
               label={parts[k] + " · " + (repair || displayVersion(v) || t("Non installé"))}
               description={
-                repair ? t("Cache endommagé. La dernière version sera téléchargée et la DLL divergente conservée.") :
+                repair ? t("Cache endommagé · MAJ avec sauvegarde de la DLL.") :
                 action === "unknown"
                   ? verified
-                    ? t("Dernière vérification réussie le {0} · {1}. Clique pour réessayer.", verified.date.split("-").reverse().join("/"), displayVersion(verified.version))
-                    : t("Clique pour réessayer.")
-                  : (action === "update" ? t("Version disponible : ") + displayVersion(next) + ". " : "") +
-                    (k === "opti" || k === "nightly"
-                      ? t("FSR 4.1.2 Lite · Réapplique les profils concernés après mise à jour.")
-                      : k === "patcher"
-                        ? t("Automatique avec OptiScaler. Après mise à jour, réapplique les profils concernés.")
-                        : k === "ref"
-                          ? t("Version universelle non-VR · Réapplique ensuite les profils concernés.")
-                          : t("Moteur partagé avec MAKO. Les profils existants sont conservés."))
+                    ? t("Vérifié le {0} · {1}. Réessaie.", verified.date.split("-").reverse().join("/"), displayVersion(verified.version))
+                    : t("Réessaie.")
+                  : undefined
               }
               onClick={() => componentAction(k, checkOnly)}
             >
               {repair ? t("Réparer REFramework") : t(labels[action])}
+              {!repair && action === "update" && next && " · " + displayVersion(next)}
             </ButtonItem>
           </Row>
         );
       })}
-      {!running &&
-        available.map((kind) => {
-          const prior = info?.previous?.[kind];
-          const recover = kind === "mako" && !!info?.recoverMako;
-          if (!prior || (!recover && prior === info?.installed[kind])) return null;
-          return (
-            <Row key={"previous-" + kind}>
-              <ButtonItem
-                layout="below"
-                disabled={busy || saving || info?.checking}
-                onClick={() => restoreVersion(kind, prior, recover)}
-              >
-                {recover ? t("Récupérer") : t("Revenir à")} {parts[kind]} {displayVersion(prior)}
-              </ButtonItem>
-            </Row>
-          );
-        })}
+      {!running && info?.recoverMako && available.includes("mako") && (
+        <Row>
+          <ButtonItem
+            layout="below"
+            disabled={busy || saving || info.checking}
+            onClick={() => recoverMako(info.recoverMako)}
+          >
+            {t("Récupérer")} {parts.mako} {displayVersion(info.recoverMako)}
+          </ButtonItem>
+        </Row>
+      )}
       {!selected && !running && (
         <MaintenanceButton
           status={activeProfiles}

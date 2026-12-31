@@ -7,10 +7,9 @@ export function observePanelHeight(panel: HTMLElement, viewport: HTMLElement) {
 
   const measure = () => {
     const style = view.getComputedStyle(viewport);
-    if (!viewport.clientHeight) {
-      panel.style.removeProperty(heightProperty);
-      return;
-    }
+    // Keep the last height while Steam hides the panel. An auto-sized list
+    // expands to fit its contents and loses its scroll offset.
+    if (!viewport.clientHeight) return;
     const bounds = viewport.getBoundingClientRect();
     if (!bounds.height) return;
     // Undo menu scaling and scrolling to get the panel's unscrolled layout offset.

@@ -95,16 +95,16 @@ export function ProfileHeader({
         <Row>
           <SliderField
             label={t("Échelle de rendu · {0} %", profile.urpScale)}
-            description={running && !profile.urpLive ? t("Ferme le jeu et réapplique le profil OptiScaler.")
-              : panel.scalePending ? t("Envoi au bridge…")
+            description={running && !profile.urpLive ? t("Ferme le jeu, puis réapplique.")
+              : panel.scalePending ? t("Envoi…")
               : panel.scaleStatus ? message(panel.scaleStatus)
-              : profile.urpScale === 100 ? t("À 100 %, le jeu contrôle la résolution.")
-              : t("Estimation sur cet écran · {0} × {1} → {2} × {3}",
+              : profile.urpScale === 100 ? t("Résolution gérée par le jeu.")
+              : t("≈ {0}×{1} → {2}×{3}",
                   Math.round(screen.width * profile.urpScale / 100), Math.round(screen.height * profile.urpScale / 100),
                   screen.width, screen.height)}
             disabled={busy || (running && !profile.urpLive)}
             min={50} max={100} step={5} minimumDpadGranularity={5}
-            notchCount={11} notchTicksVisible showValue={false}
+            notchCount={11} notchTicksVisible={false} showValue={false}
             value={profile.urpScale}
             onChange={(v) => panel.changeScale(Math.round(v / 5) * 5)}
           />
@@ -130,9 +130,9 @@ export function ProfileHeader({
             disabled={busy || saving || !!missing}
             description={
               missing
-                ? t("Installe les éléments manquants dans le panneau Composants.")
+                ? t("Installe les éléments manquants via Composants.")
                 : profile?.opti
-                  ? t("Jeux solo compatibles uniquement. Évite les jeux avec anti-triche.")
+                  ? t("Jeux solo compatibles sans anti-triche uniquement.")
                   : undefined
             }
             onClick={applyProfile}
@@ -170,7 +170,7 @@ export function ProfileHeader({
         <Row>
           <ToggleField
             label={t("Activer OptiScaler")}
-            description={t("Version Linux détectée. Désactive OptiScaler pour retirer les fichiers Windows.")}
+            description={t("Linux · Désactive pour retirer les fichiers Windows.")}
             checked={profile.opti}
             disabled={busy}
             onChange={(opti) => panel.edit({ opti })}

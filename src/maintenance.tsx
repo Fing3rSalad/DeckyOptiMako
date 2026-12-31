@@ -5,7 +5,7 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import { cleanupShortcut, disableProfile, confirmLaunch, previousVersion, forgetProfile } from "./backend";
+import { cleanupShortcut, disableProfile, confirmLaunch, recoverMakoUpdate, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
   activeProfiles,
@@ -47,20 +47,16 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
-  function restoreVersion(kind: Part, version: string, recover = false) {
+  function recoverMako(version: string) {
     confirm(
-      (recover ? t("Récupérer ") : t("Revenir à ")) + parts[kind] + " " + version + " ?",
-      recover
-        ? t("Mise à jour interrompue. Les fichiers MAKO connus seront rétablis. Les fichiers différents seront conservés dans mako-recovery-* dans les données OptiMako.")
-        : kind === "opti" || kind === "nightly"
-        ? t("Le cache sera restauré. Réapplique ensuite les profils concernés, jeu fermé.")
-        : t("Le moteur MAKO partagé sera restauré. Les profils resteront inchangés."),
+      t("Récupérer ") + parts.mako + " " + version + " ?",
+      t("Mise à jour interrompue. Les fichiers MAKO connus seront rétablis. Les fichiers différents seront conservés dans mako-recovery-* dans les données OptiMako."),
       t("Restaurer"),
       async () => {
         wait(true);
         try {
           if (Router.MainRunningApp) return say(t("Ferme le jeu avant de restaurer un composant."));
-          const problem = await previousVersion(kind, version, recover);
+          const problem = await recoverMakoUpdate(version);
           await loadComponents();
           if (problem) say(problem);
           else success(t("Version restaurée."));
@@ -220,6 +216,6 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
-  return { componentAction, restoreVersion, cleanupProfiles, disableAll };
+  return { componentAction, recoverMako, cleanupProfiles, disableAll };
 }
 export type Maintenance = ReturnType<typeof maintenanceActions>;

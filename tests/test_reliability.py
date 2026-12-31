@@ -1,5 +1,6 @@
 """Regression tests for interrupted changes and restoration of launch options."""
 import asyncio
+import json
 import sys
 import tempfile
 import types
@@ -54,6 +55,144 @@ class Reliability(unittest.TestCase):
 
     def apply(self,line="",opti=True,mako=False,hook="dxgi.dll"):
         return main.apply("45",line,opti,mako,2,"balanced",hook=hook)["launch"]
+
+    def test_mako_display_name_and_existing_profiles(self):
+        self.game["name"]="Étoile 'Ω'"
+        self.runner.with_name("mako-cli").touch()
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line=self.apply(opti=False,mako=True)
+        self.assertIn("MAKO_PROFILE=optimako-45 ",line)
+        meta=self.conf/"profile-metadata.json"
+        label="OptiMako - Étoile 'Ω' (45)"
+        self.assertEqual(json.loads(meta.read_bytes())["profiles"]["optimako-45"]["display_name"],label)
+        conf=self.conf/"conf.toml"
+        before=conf.read_bytes(),self.file.read_bytes()
+        doc={"version":1,"profiles":{"optimako-45":{"display_name":"optimako-45","captured_processes":["foo"]},
+                                    "other":{"display_name":"Custom"}}}
+        meta.write_text(json.dumps(doc))
+        main.sync_mako_labels()
+        doc["profiles"]["optimako-45"]["display_name"]=label
+        self.assertEqual(json.loads(meta.read_bytes()),doc)
+        self.assertEqual((conf.read_bytes(),self.file.read_bytes()),before)
+        with patch.object(games,"atomic_write") as write:
+            main.sync_mako_labels()
+            write.assert_not_called()
+
+    def test_mako_labels_retained_profile_without_reenabling_shortcut(self):
+        key="optimako-2208266242"
+        conf=self.conf/"conf.toml"
+        conf.write_text(f'[[profile]]\nname = "{key}"\n')
+        saved=self.file.with_name("game-2208266242.json")
+        saved.parent.mkdir(exist_ok=True)
+        saved.write_text(json.dumps(dict(name="Super Mario Galaxy 2",mako=False,original="",written="")))
+        meta=self.conf/"profile-metadata.json"
+        meta.write_text(json.dumps({"version":1,"profiles":{key:{"display_name":key,"kind":"manual"}}}))
+        before=conf.read_bytes(),saved.read_bytes()
+        main.sync_mako_labels()
+        self.assertEqual(json.loads(meta.read_bytes())["profiles"][key]["display_name"],
+                         "OptiMako - Super Mario Galaxy 2 (2208266242)")
+        self.assertEqual((conf.read_bytes(),saved.read_bytes()),before)
+
+    def test_mako_preserves_custom_and_unknown_metadata(self):
+        meta=self.conf/"profile-metadata.json"
+        for raw in (b'{"version":1,"profiles":{"optimako-45":{"display_name":"Custom"}}}',
+                    b'{"version":2,"profiles":{}}',b'{'):
+            meta.write_bytes(raw)
+            with patch.object(main.decky,"logger",create=True):
+                main.sync_mako_labels({"45":"Game"})
+            self.assertEqual(meta.read_bytes(),raw)
+
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_prune_mako_after_confirmation_and_recreate(self):
+        self.runner.with_name("mako-cli").touch()
+        plugin=main.Plugin()
+        conf=self.conf/"conf.toml"
+        meta=self.conf/"profile-metadata.json"
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line=self.apply(opti=False,mako=True)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            original=conf.read_bytes()
+            base=self.apply(line,False,False)
+            main.cleanup_disabled_mako()
+            self.assertFalse(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertEqual(conf.read_bytes(),original)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+            self.assertNotIn("optimako-45",conf.read_text())
+            self.assertNotIn("optimako-45",json.loads(meta.read_bytes())["profiles"])
+            self.assertEqual((self.conf/"conf.toml.optimako.bak").read_bytes(),original)
+            self.assertFalse(main.state("45")[1]["mako"])
+            self.assertEqual(self.apply(base,False,True),line)
+            self.assertEqual(conf.read_bytes(),original)
+            self.assertIn("optimako-45",json.loads(meta.read_bytes())["profiles"])
+
+    def disabled_mako_fixture(self):
+        self.runner.with_name("mako-cli").touch()
+        self.file.parent.mkdir(exist_ok=True)
+        self.file.write_text(json.dumps(dict(name="Game",mako=False,original="",written="",
+                                             mode="balanced",factor=2,settings={})))
+        conf=self.conf/"conf.toml"
+        conf.write_text('version = 2\ncurrent_profile = "mako"\n[[profile]]\nname = "mako"\n'
+                        +games.profile_section("optimako-45",2,"balanced",{})+'overlay = false\n')
+        meta=self.conf/"profile-metadata.json"
+        meta.write_text(json.dumps({"version":1,"profiles":{"optimako-45":{"display_name":"OptiMako - Game (45)"},
+                                                            "other":{"display_name":"Personal"}}}))
+        return conf,meta
+
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_prune_mako_startup_protections(self):
+        conf,meta=self.disabled_mako_fixture()
+        original=conf.read_text()
+        raw=meta.read_bytes()
+        wrappers=self.conf/"profile-wrapper-settings.json"
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)) as validate:
+            for text in (original.replace('current_profile = "mako"','current_profile = "optimako-45"'),
+                         original.replace("multiplier = 2","multiplier = 3"),
+                         original.replace("overlay = false","overlay = true"),
+                         original+'custom = 1\n',original+'[profile.battery]\nmultiplier = 4\n'):
+                conf.write_text(text)
+                main.cleanup_disabled_mako()
+                self.assertEqual(conf.read_text(),text)
+                self.assertEqual(meta.read_bytes(),raw)
+            conf.write_text(original)
+            for custom in ({"display_name":"Custom"},{"kind":"process"},{"steam_app_id":"45"},
+                           {"captured_processes":["Game.exe"]}):
+                meta.write_text(json.dumps({"version":1,"profiles":{"optimako-45":custom}}))
+                main.cleanup_disabled_mako()
+            meta.write_bytes(raw)
+            wrappers.write_text('{"version":1,"profiles":{"optimako-45":{"enable_zink":true}}}')
+            main.cleanup_disabled_mako()
+            wrappers.unlink()
+            with patch.object(games,"live_session",return_value={"pid":1}):
+                main.cleanup_disabled_mako()
+            validate.assert_not_called()
+            main.cleanup_disabled_mako()
+            validate.assert_called_once()
+            self.assertNotIn("optimako-45",conf.read_text())
+            self.assertEqual(json.loads(meta.read_bytes())["profiles"],{"other":{"display_name":"Personal"}})
+            main.cleanup_disabled_mako()
+            validate.assert_called_once()
+
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_prune_mako_concurrent_edit_and_rollback(self):
+        conf,meta=self.disabled_mako_fixture()
+        before=conf.read_bytes(),meta.read_bytes()
+        def edit(*args,**kwargs):
+            meta.write_bytes(before[1]+b" ")
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(main.decky,"logger",create=True):
+            with patch.object(games.subprocess,"run",side_effect=edit):
+                main.cleanup_disabled_mako()
+            self.assertEqual((conf.read_bytes(),meta.read_bytes()),(before[0],before[1]+b" "))
+            write=games.atomic_write
+            def fail(path,*args,**kwargs):
+                if path==meta:
+                    raise OSError("disk full")
+                write(path,*args,**kwargs)
+            with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)), \
+                    patch.object(games,"atomic_write",side_effect=fail):
+                main.cleanup_disabled_mako()
+            self.assertEqual(conf.read_bytes(),before[0])
+            self.assertFalse((self.conf/"conf.toml.optimako.bak").exists())
 
     def fail_manifest(self):
         real=games.atomic_write
@@ -608,7 +747,7 @@ class Reliability(unittest.TestCase):
             self.apply("--launcher-skip")
             self.assertIn("Fsr4Model=3",live.read_text())
 
-    def test_failed_switch_keeps_current_bundle_and_rollback(self):
+    def test_failed_switch_keeps_current_bundle(self):
         def install(kind,asset,home,cache):
             (self.bundle/"version").write_text(asset["version"])
             seal_fixture(self.bundle)
@@ -620,7 +759,7 @@ class Reliability(unittest.TestCase):
         with self.assertRaises(OSError):
             m.install("opti",asset,self.home,self.home,"0.9.6",fail)
         self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
-        self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
+        self.assertFalse((self.home/"previous-opti").exists())
         with self.assertRaises(ValueError):
             m.install("opti",dict(version="nightly-20261221-08d1e649"),self.home,self.home,"0.9.6",install)
 
@@ -638,6 +777,7 @@ class Reliability(unittest.TestCase):
         self.assertEqual(main.versions()["opti"],"")
         self.assertEqual(main.versions()["nightly"],old)
         self.bundle=self.home/"nightly"
+        self.legacy_snapshot("nightly",old)
         m.install("nightly",dict(version=current),self.home,self.home,old,installer)
         self.bundle.rename(self.home/"opti")
         (self.home/"previous-nightly").rename(self.home/"previous-opti")
@@ -647,8 +787,9 @@ class Reliability(unittest.TestCase):
         self.assertEqual(m.previous(self.home,"opti"),"")
         self.assertEqual(main.releases.profile_channel({"opti":{"version":current}}),"nightly")
         self.assertEqual(main.releases.profile_channel({}),"stable")
-        m.rollback("nightly",self.home,self.home,old)
-        self.assertEqual(main.versions()["nightly"],old)
+        m.retire_snapshot(self.home,self.home,"nightly")
+        self.assertFalse((self.home/"previous-nightly").exists())
+        self.assertEqual(main.versions()["nightly"],current)
         path=self.home/"daily.json"
         path.write_text(json.dumps(dict(checked="2026-12-21",latest=dict(opti=current),notified=dict(opti=old))))
         check=main.daily.Daily(path)
@@ -1040,21 +1181,19 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
                 self.assertFalse((self.folder/"dxgi.dll").exists())
                 path.write_bytes(original)
 
-    def test_cache_unknown_file_blocks_deploy_update_and_rollback(self):
+    def test_cache_unknown_file_blocks_deploy_and_update(self):
         m=main.maintenance
         m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.install_fixture("0.9.6"))
         personal=self.bundle/"OptiScaler/notes-perso.txt"
         personal.write_text("personal")
         for action in (self.apply,
-                       lambda:m.install("opti",{},self.home,self.home,"0.9.6",lambda *_:self.fail()),
-                       lambda:m.rollback("opti",self.home,self.home,"0.9.5")):
+                       lambda:m.install("opti",{},self.home,self.home,"0.9.6",lambda *_:self.fail())):
             with self.assertRaisesRegex(ValueError,"notes-perso"):
                 action()
             self.assertEqual(personal.read_text(),"personal")
-            self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
+            self.assertFalse((self.home/"previous-opti").exists())
             self.assertFalse((self.folder/"OptiScaler").exists())
         personal.unlink()
-        m.rollback("opti",self.home,self.home,"0.9.5")
         self.apply()
         self.assertFalse((self.folder/games.opti_cache.MANIFEST).exists())
 
@@ -1127,9 +1266,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             install("","0.9.5")
             if sys.platform=="linux":
                 install("0.9.5","0.9.6")
-                main.maintenance.rollback("opti",self.home,cache,"0.9.5")
-                self.assertEqual(releases.cached_version(cache/"opti"),"0.9.5")
-                games.opti_cache.verified(cache/"opti")
+                self.assertFalse((cache/"previous-opti").exists())
 
     def test_game_starts_during_staging(self):
         with patch.object(games.Target,"_is_game_running",side_effect=[False,True]),self.assertRaises(ValueError):
@@ -2365,120 +2502,98 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         (self.bundle/"version").write_text(version)
         seal_fixture(self.bundle)
 
-    def test_rotation_preserves_extra_snapshot_file(self):
+    def legacy_snapshot(self,kind="opti",version="0.9.5"):
+        import json,shutil
         m=main.maintenance
-        version=self.bundle/"version"
-        m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.install_fixture("0.9.6"))
-        personal=self.home/"previous-opti/notes.txt"
+        root=m.root_for(kind,self.home,self.home)
+        base=self.home/("previous-"+kind)
+        files=m.inventory(kind,root)
+        for name in files:
+            dest=base/"files"/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(root/name,dest)
+        (base/"snapshot.json").write_text(json.dumps(dict(version=version,files=files)))
+        return base
+
+    def test_retire_verified_snapshot(self):
+        m=main.maintenance
+        base=self.legacy_snapshot()
+        self.install_fixture("0.9.6")
+        for _ in range(2):
+            m.retire_snapshot(self.home,self.home,"opti")
+        self.assertFalse(base.exists())
+        self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
+
+    def test_retire_preserves_extra_snapshot_file(self):
+        m=main.maintenance
+        personal=self.legacy_snapshot()/"notes.txt"
         personal.write_text("personal")
         with self.assertRaisesRegex(ValueError,"notes.txt"):
-            m.install("opti",{},self.home,self.home,"0.9.6",lambda *_:version.write_text("0.9.7"))
-        self.assertEqual(personal.read_text(),"personal")
-        self.assertEqual(version.read_text(),"0.9.6")
-
-    def test_rollback_preserves_extra_snapshot_file(self):
-        m=main.maintenance
-        version=self.bundle/"version"
+            m.retire_snapshot(self.home,self.home,"opti")
         m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.install_fixture("0.9.6"))
-        personal=self.home/"previous-opti/notes.txt"
-        personal.write_text("personal")
-        with self.assertRaisesRegex(ValueError,"notes.txt"):
-            m.rollback("opti",self.home,self.home,"0.9.5")
         self.assertEqual(personal.read_text(),"personal")
-        self.assertEqual(version.read_text(),"0.9.6")
 
-    def test_rotation_preserves_modified_snapshot(self):
-        m=main.maintenance
-        version=self.bundle/"version"
-        m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.install_fixture("0.9.6"))
-        personal=self.home/"previous-opti/files/OptiScaler.ini"
+    def test_retire_preserves_modified_snapshot(self):
+        personal=self.legacy_snapshot()/"files/OptiScaler.ini"
         personal.write_text("personal")
         with self.assertRaises(ValueError):
-            m.install("opti",{},self.home,self.home,"0.9.6",lambda *_:version.write_text("0.9.7"))
+            main.maintenance.retire_snapshot(self.home,self.home,"opti")
         self.assertEqual(personal.read_text(),"personal")
-        self.assertEqual(version.read_text(),"0.9.6")
 
-    def test_rollback_keeps_snapshot_edited_during_restore(self):
+    def test_retire_preserves_snapshot_if_live_cache_broken(self):
+        base=self.legacy_snapshot()
+        (self.bundle/"dxgi.dll").unlink()
+        with self.assertRaises(ValueError):
+            main.maintenance.retire_snapshot(self.home,self.home,"opti")
+        self.assertEqual((base/"files/dxgi.dll").read_bytes(),b"proxy")
+
+    def test_retire_preserves_snapshot_edited_during_check(self):
         m=main.maintenance
-        version=self.bundle/"version"
-        m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.install_fixture("0.9.6"))
-        personal=self.home/"previous-opti/notes.txt"
-        inventory=m.inventory
-        def edit(kind,root):
-            if root==self.bundle and version.read_text()=="0.9.5":
-                personal.write_text("personal")
-            return inventory(kind,root)
-        with patch.object(m,"inventory",side_effect=edit):
-            m.rollback("opti",self.home,self.home,"0.9.5")
+        personal=self.legacy_snapshot()/"notes.txt"
+        check=m.checked_snapshot
+        def edit(*args):
+            result=check(*args)
+            personal.write_text("personal")
+            return result
+        with patch.object(m,"checked_snapshot",side_effect=edit):
+            m.retire_snapshot(self.home,self.home,"opti")
         self.assertEqual(personal.read_text(),"personal")
-        self.assertEqual(version.read_text(),"0.9.5")
 
-    def test_snapshot_double_rename_failure_keeps_original(self):
+    def test_legacy_interruption_blocks_retirement_and_updates(self):
         m=main.maintenance
-        def install(*args):
-            (self.bundle/"version").write_text("0.9.6")
-            seal_fixture(self.bundle)
-        m.install("opti",{},self.home,self.home,"0.9.5",install)
-        dest=self.home/"previous-opti"
-        rename=Path.rename
-        def blocked(path,target):
-            if target==dest:
-                raise OSError("locked")
-            return rename(path,target)
-        with patch.object(Path,"rename",blocked),self.assertRaises((ValueError,OSError)):
-            m.install("opti",{},self.home,self.home,"0.9.6",install)
-        work,=self.home.glob(".optimako-snapshot-opti-*")
-        self.assertEqual((work/"old/previous-opti/files/dxgi.dll").read_bytes(),b"proxy")
-        with self.assertRaisesRegex(ValueError,"interrompue"):
-            m.install("opti",{},self.home,self.home,"0.9.6",install)
-        with self.assertRaisesRegex(ValueError,"interrompue"):
-            m.rollback("opti",self.home,self.home,"0.9.5")
+        base=self.legacy_snapshot()
+        for operation in ("snapshot","restore"):
+            journal=self.home/(".optimako-"+operation+"-opti-test")
+            journal.mkdir()
+            (journal/"pending").touch()
+            with self.assertRaisesRegex(ValueError,"interrompue"):
+                m.retire_snapshot(self.home,self.home,"opti")
+            with self.assertRaisesRegex(ValueError,"interrompue"):
+                m.install("opti",{},self.home,self.home,"0.9.5",lambda *_:self.fail())
+            self.assertTrue(base.exists())
+            (journal/"pending").unlink()
 
-    def test_snapshot_interruption_blocks_rotation(self):
+    def test_opti_channels_never_copy_previous(self):
         m=main.maintenance
-        def stop(*args):
-            raise KeyboardInterrupt
-        with self.assertRaises(KeyboardInterrupt):
-            m.install("opti",{},self.home,self.home,"0.9.5",stop)
-        self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
-        with self.assertRaisesRegex(ValueError,"interrompue"):
-            m.rollback("opti",self.home,self.home,"0.9.5")
+        for kind,old,new in (("opti","0.9.5","0.9.6"),("nightly","nightly-20261220-08d1e649","nightly-20261221-08d1e649")):
+            if kind=="nightly":
+                self.bundle=self.bundle.rename(self.home/kind)
+                self.install_fixture(old)
+            def install(k,asset,home,cache):
+                self.assertEqual(asset["previous_inventory"],m.inventory(k,self.bundle))
+                self.install_fixture(asset["version"])
+            with patch.object(m.shutil,"copy2",side_effect=AssertionError):
+                m.install(kind,dict(version=new),self.home,self.home,old,install)
+            self.assertFalse((self.home/("previous-"+kind)).exists())
 
-    def test_opti_rollback_and_rotation(self):
-        m=main.maintenance
-        def install(kind,asset,home,cache):
-            (self.bundle/"version").write_text(asset["version"])
-            (self.bundle/"dxgi.dll").write_text(asset["version"])
-            seal_fixture(self.bundle)
-        for old,new in (("0.9.5","0.9.6"),("0.9.6","0.9.7")):
-            m.install("opti",dict(version=new),self.home,self.home,old,install)
-            self.assertEqual(m.previous(self.home,"opti"),old)
-        m.rollback("opti",self.home,self.home,"0.9.6")
-        self.assertEqual((self.bundle/"version").read_text(),"0.9.6")
-        self.assertEqual((self.bundle/"dxgi.dll").read_text(),"0.9.6")
-        self.assertFalse(m.previous(self.home,"opti"))
-
-    def test_rollback_conflict_preserves_both_versions(self):
-        m=main.maintenance
-        proxy=self.bundle/"dxgi.dll"
-        def install(*args):
-            (self.bundle/"version").write_text("0.9.6")
-            proxy.write_bytes(b"new")
-            seal_fixture(self.bundle)
-        m.install("opti",{},self.home,self.home,"0.9.5",install)
-        inventory=m.inventory
-        def conflict(kind,root):
-            if root==self.bundle and (root/"version").read_text()=="0.9.5":
-                proxy.write_bytes(b"personal")
-            return inventory(kind,root)
-        with patch.object(m,"inventory",side_effect=conflict),self.assertRaisesRegex(ValueError,"Récupération"):
-            m.rollback("opti",self.home,self.home,"0.9.5")
-        work,=self.home.glob(".optimako-restore-opti-*")
-        self.assertEqual((work/"old/dxgi.dll").read_bytes(),b"new")
-        self.assertEqual(proxy.read_bytes(),b"personal")
-        self.assertEqual((self.home/"previous-opti/files/dxgi.dll").read_bytes(),b"proxy")
-        with self.assertRaisesRegex(ValueError,"interrompue"):
-            m.install("opti",{},self.home,self.home,"0.9.6",install)
+    def test_no_manual_restore(self):
+        m=self.mako_fixture()
+        base=self.legacy_snapshot("mako","5.9.0")
+        self.assertFalse(hasattr(main.Plugin,"previous_version"))
+        with self.assertRaisesRegex(ValueError,"indisponible"):
+            m.recover_mako(self.home,self.home,"5.9.0")
+        m.retire_snapshot(self.home,self.home,"mako")
+        self.assertFalse(base.exists())
 
     def mako_fixture(self):
         m=main.maintenance
@@ -2489,6 +2604,27 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         (root/m.FILES).write_text(games.amd.sha256_file(self.runner)+"  bin/mako-launch\n")
         return m
 
+    def test_mako_recovery_preserves_personal_addition(self):
+        m=self.mako_fixture()
+        def partial(*args):
+            self.runner.write_text("partial")
+            raise OSError("stop")
+        with self.assertRaisesRegex(ValueError,"interrompue"):
+            m.install("mako",{},self.home,self.home,"5.9.0",partial)
+        notes=self.home/"previous-mako/files/bin/notes.txt"
+        notes.write_text("personal")
+        with self.assertRaisesRegex(ValueError,"notes.txt"):
+            m.recover_mako(self.home,self.home,"5.9.0")
+        self.assertEqual(notes.read_text(),"personal")
+        self.assertEqual(self.runner.read_text(),"partial")
+
+    def test_mako_update_preserves_changed_temporary_copy(self):
+        m=self.mako_fixture()
+        notes=self.home/"previous-mako/notes.txt"
+        m.install("mako",{},self.home,self.home,"5.9.0",lambda *_:notes.write_text("personal"))
+        self.assertEqual(notes.read_text(),"personal")
+        self.assertIsNone(m.mako_journal(self.home))
+
     def test_mako_recovery_partial(self):
         m=self.mako_fixture()
         def partial(*args):
@@ -2497,17 +2633,17 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         with self.assertRaisesRegex(ValueError,"interrompue"):
             m.install("mako",{},self.home,self.home,"5.9.0",partial)
         with self.assertRaisesRegex(ValueError,"interrompue"):
-            m.rollback("mako",self.home,self.home,"5.9.0")
+            m.retire_snapshot(self.home,self.home,"mako")
         self.runner.write_text("personal")
         with self.assertRaisesRegex(ValueError,"depuis"):
-            m.rollback("mako",self.home,self.home,"5.9.0",True)
+            m.recover_mako(self.home,self.home,"5.9.0")
         self.assertEqual(self.runner.read_text(),"personal")
         self.runner.write_text("partial")
         with patch.object(games,"live_session",side_effect=[{},{"pid":1}]):
             with self.assertRaisesRegex(ValueError,"active"):
-                m.rollback("mako",self.home,self.home,"5.9.0",True)
+                m.recover_mako(self.home,self.home,"5.9.0")
         self.assertEqual(self.runner.read_text(),"partial")
-        m.rollback("mako",self.home,self.home,"5.9.0",True)
+        m.recover_mako(self.home,self.home,"5.9.0")
         self.assertEqual(self.runner.read_text(),"original")
         self.assertEqual(next(self.home.glob("mako-recovery-*/journal/divergences-*/bin/mako-launch")).read_text(),"partial")
         self.assertIsNone(m.mako_journal(self.home))
@@ -2521,15 +2657,13 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             m.install("mako",{},self.home,self.home,"5.9.0",missing)
         personal=self.runner.with_name("mako-personal")
         personal.write_text("personal")
-        m.rollback("mako",self.home,self.home,"5.9.0",True)
+        m.recover_mako(self.home,self.home,"5.9.0")
         self.assertEqual(self.runner.read_text(),"original")
         self.assertEqual(personal.read_text(),"personal")
 
     def test_mako_active_blocks_restore_and_update(self):
         m=self.mako_fixture()
-        with patch.object(games,"live_session",return_value={"pid":1}), patch.object(m,"rollback") as rollback:
-            self.assertIn("active",asyncio.run(main.Plugin().previous_version("mako","5.9.0")))
-            rollback.assert_not_called()
+        with patch.object(games,"live_session",return_value={"pid":1}):
             with self.assertRaisesRegex(ValueError,"active"):
                 m.install("mako",{},self.home,self.home,"5.9.0",lambda *a:self.fail())
         self.assertFalse((self.home/"previous-mako").exists())
@@ -2558,7 +2692,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         self.assertFalse((self.home/"previous-mako").exists())
         self.assertIsNone(m.mako_journal(self.home))
 
-    def test_mako_rollback_scope(self):
+    def test_mako_success_discards_temporary_backup(self):
         m=main.maintenance
         root=self.home/".local"
         (root/m.FILES).parent.mkdir(parents=True)
@@ -2570,24 +2704,14 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         extra=self.conf/"conf.toml"
         extra.write_text("personal")
         m.install("mako","5.10.0",self.home,self.home,"5.9.0",install)
-        notes=self.home/"previous-mako/files/bin/notes.txt"
-        notes.write_text("personal")
-        with self.assertRaisesRegex(ValueError,"notes.txt"):
-            m.rollback("mako",self.home,self.home,"5.9.0")
-        self.assertEqual(notes.read_text(),"personal")
+        self.assertFalse((self.home/"previous-mako").exists())
+        self.assertIsNone(m.mako_journal(self.home))
         self.assertEqual(self.runner.read_text(),"5.10.0")
-        notes.unlink()
-        self.runner.write_text("personal")
-        with self.assertRaises(ValueError):
-            m.rollback("mako",self.home,self.home,"5.9.0")
-        self.runner.write_text("5.10.0")
-        m.rollback("mako",self.home,self.home,"5.9.0")
-        self.assertEqual(self.runner.read_text(),"5.9.0")
         self.assertEqual(extra.read_text(),"personal")
         for bad in ("../outside","bin/not-mako","bin/mako-x/../../oops","/bin/mako-cli"):
             self.assertFalse(m.allowed("mako",bad))
 
-    def test_failed_update_keeps_previous(self):
+    def test_failed_update_has_no_previous(self):
         m=main.maintenance
         def install(*args):
             (self.bundle/"version").write_text("0.9.6")
@@ -2597,4 +2721,4 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             raise OSError("offline")
         with self.assertRaises(OSError):
             m.install("opti",{},self.home,self.home,"0.9.6",offline)
-        self.assertEqual(m.previous(self.home,"opti"),"0.9.5")
+        self.assertFalse((self.home/"previous-opti").exists())

@@ -11,6 +11,7 @@ import {
   sections,
   runtimeStatus,
   appliedConfig,
+  displayVersion,
   menuShortcuts,
   profileChanged,
   visibleParts,
@@ -386,8 +387,8 @@ test("In-game controls follow the components actually loaded", () => {
     ["1X", "2X", "3X", "4X"]
   );
   assert.deepEqual(
-    reserves.map((f) => f.label),
-    ["Off", "5%", "10%", "15%", "20%"]
+    reserves.map(({ data, label }) => [data, label]),
+    [[0, "Off"], [5, "5%"], [10, "10%"], [15, "15%"], [20, "20%"]]
   );
 });
 
@@ -560,6 +561,13 @@ test("A lost Decky connection restores the saved profile", async (t) => {
   t.mock.timers.tick(timing.live);
   await new Promise(setImmediate);
   assert.deepEqual(reports, [[connectionError, profile]]);
+});
+
+test("OptiPatcher hides the time but detects a second update on the same day", () => {
+  const saved = { ...profile, patcherVersion: "2026-12-15 18:15:56" };
+  assert.equal(displayVersion(saved.patcherVersion), "15/12/2026");
+  assert.deepEqual(appliedConfig(saved, true, "Upscaling").at(-1), ["OptiPatcher", "15/12/2026"]);
+  assert.equal(profileChanged(false, saved, saved, "", { patcher: "2026-12-15 19:00:00" }, true), true);
 });
 
 test("OptiPatcher is scoped to compatible games and prompts reapplication only when needed", () => {

@@ -1,3 +1,4 @@
+import { rememberMenuScroll } from "./menuScroll";
 import { t, subscribeLanguage, language, followSteam } from "./i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Focusable, GamepadButton, PanelSection, showModal } from "@decky/ui";
@@ -34,27 +35,43 @@ import { ComponentsSection } from "./components/ComponentsSection";
 export function Content() {
   useSyncExternalStore(subscribeLanguage, language);
   const ref = useRef<HTMLDivElement>(null);
+  const restoreMenu = useRef<() => boolean>();
   const settings = useTouchScroll<HTMLDivElement>();
   const [page, setPage] = useState<Page>("Framegen");
   const currentPage = useRef<HTMLDivElement>(null);
-  function scrollToStart() {
-    if (settings.current) settings.current.scrollTop = 0;
-  }
   function navigate(direction: -1 | 1) {
+    restoreMenu.current = undefined;
+    if (settings.current) settings.current.scrollTop = 0;
     currentPage.current?.focus({ preventScroll: true });
     setPage((previous) => adjacentPage(previous, direction));
-    scrollToStart();
   }
   const [record, setRecord] = useState<Game>();
   const [listing, setListing] = useState(false);
-  const { visible, qamVisible, selected, app } = useSelectedGame(ref);
+  const { shown, visible, qamVisible, selected, app, onMenuOpened, onPanelFocus } = useSelectedGame(ref);
+  function saveMenuPosition() {
+    restoreMenu.current = settings.current ? rememberMenuScroll(settings.current) : undefined;
+  }
+  function restoreMenuPosition() {
+    const restore = restoreMenu.current;
+    if (!restore) return;
+    // Wait for Steam's focus scrolling and the updated option label to settle.
+    settings.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (restoreMenu.current === restore && restore()) restoreMenu.current = undefined;
+    });
+  }
   useLayoutEffect(() => {
-    if (!qamVisible) return;
+    restoreMenu.current = undefined;
+  }, [app, page]);
+  useLayoutEffect(() => {
+    if (qamVisible) restoreMenuPosition();
+  }, [qamVisible]);
+  useLayoutEffect(() => {
+    if (!shown) return;
     const panel = ref.current;
     const viewport = scroller(panel);
     if (!panel || !viewport) return;
     return observePanelHeight(panel, viewport);
-  }, [ref, qamVisible]);
+  }, [ref, shown]);
   const selectedRecord = record?.id === app ? record : undefined;
   const unavailable = !!selectedRecord?.unavailable;
   const id = unavailable ? undefined : selectedRecord?.id;
@@ -142,7 +159,7 @@ export function Content() {
     ((profile.opti && !info.installed[optiKey(profile.channel)]) || (profile.mako && !info.installed.mako));
   const { advanced, config, setConfig, setAdvanced } = useFolds(app);
   const { showMako, showOptiSection } = sections(profile, running, native);
-  const shortcuts = menuShortcuts(refMode).map(([name, key]) => key + t(" pour ") + name).join(" · ");
+  const shortcuts = menuShortcuts(refMode).map(([name, key]) => name + " (" + key + ")").join(" · ");
   const available = visibleParts(
     native,
     refMode,
@@ -159,6 +176,7 @@ export function Content() {
       ref={ref}
       data-optimako-panel=""
       flow-children="column"
+      onFocusCapture={onPanelFocus}
       onButtonDown={(event) => {
         if (!qamVisible || dialog.read()) return;
         const { button, is_repeat } = event.detail;
@@ -172,7 +190,6 @@ export function Content() {
       <PageBar
         page={page}
         profileName={selected ? gameName || t("Jeu Steam ") + selected.appid : undefined}
-        onFocusBar={scrollToStart}
         currentPage={currentPage}
         navigate={navigate}
         update={available.some((key) => info?.actions[key] === "update")}
@@ -181,7 +198,7 @@ export function Content() {
       <div
         ref={settings}
         data-optimako-settings=""
-        data-compact-profile={selected?.source === "picked" || page === "Upscaling" || undefined}
+        onFocusCapture={restoreMenuPosition}
       >
         <ProfileHeader
           bridgeHint={page === "Upscaling" && profile?.opti ? unityHint(selectedRecord) : ""}
@@ -212,6 +229,8 @@ export function Content() {
               running={running}
               busy={busy}
               edit={edit}
+              onMenuWillOpen={saveMenuPosition}
+              onMenuOpened={onMenuOpened}
               advanced={advanced}
               setAdvanced={setAdvanced}
             />
@@ -229,6 +248,8 @@ export function Content() {
               profile={profile}
               busy={busy}
               edit={edit}
+              onMenuWillOpen={saveMenuPosition}
+              onMenuOpened={onMenuOpened}
               config={config}
               setConfig={setConfig}
               refMode={refMode}
