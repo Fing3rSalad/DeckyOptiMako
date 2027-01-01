@@ -6,12 +6,14 @@ import {
   DropdownItem,
   Field,
 } from "@decky/ui";
-import { hooks, riseHook, type LiveProfile } from "../model";
+import { selectUpscaler, hooks, riseHook, type LiveProfile } from "../model";
 import type { Panel } from "../state/panel";
+import { ScalerControls } from "./ScalerControls";
 import { EldenRing } from "./EldenRing";
 import { Fold } from "./Layout";
 import { OptiCompatibility } from "./OptiCompatibility";
 export function OptiSection({
+  native,
   gameName,
   profile,
   busy,
@@ -24,6 +26,7 @@ export function OptiSection({
   shortcuts,
   installed,
 }: {
+  native: boolean;
   gameName?: string;
   profile: LiveProfile;
   busy: boolean;
@@ -42,22 +45,27 @@ export function OptiSection({
   return (
     <PanelSection>
       <Row>
-        <ToggleField
-          label={ring ? t("Activer le profil Elden Ring") : t("Activer OptiScaler")}
-          description={
-            ring ? "ERSS-FG + OptiScaler · FSR 4.1.2 Lite" :
-            outdated
-              ? t("Réapplique pour utiliser ") +
-                (profile.channel === "nightly" ? "Nightly" : "Stable") +
-                "."
-              : "FSR 4.1.2 Lite"
-          }
-          checked={profile.opti}
+        <DropdownItem
+          label={t("Moteur")}
+          onMenuWillOpen={onMenuWillOpen}
+          onMenuOpened={onMenuOpened}
           disabled={busy}
-          onChange={(opti) => edit({ opti })}
+          selectedOption={profile.opti ? "opti" : profile.settings.scaler ? "mako" : "off"}
+          rgOptions={[
+            { data: "off", label: t("Désactivé") },
+            ...(native ? [] : [{ data: "opti", label: "OptiScaler" }]),
+            ...(profile.external?.mako ? [] : [{ data: "mako", label: "MAKO Scaler" }]),
+          ]}
+          description={profile.opti ? (
+            ring ? "ERSS-FG + OptiScaler · FSR 4.1.2 Lite" :
+            outdated ? t("Réapplique pour utiliser ") + (profile.channel === "nightly" ? "Nightly" : "Stable") + "." :
+            "FSR 4.1.2 Lite"
+          ) : undefined}
+          onChange={({ data }) => edit(selectUpscaler(profile, data))}
         />
       </Row>
-      {ring && <Row><Field focusable={false} label={t("Notes du jeu")}
+      {profile.settings.scaler && <ScalerControls profile={profile} busy={busy} edit={edit} />}
+      {ring && profile.opti && <Row><Field focusable={false} label={t("Notes du jeu")}
         description={t("OptiScaler (Inser) · ERSS-FG (F1)")} /></Row>}
       {profile.opti && (
         <>
@@ -114,7 +122,7 @@ export function OptiSection({
           )}
         </>
       )}
-      {gameName && <OptiCompatibility key={gameName} title={gameName} afterField={!profile.opti || config} />}
+      {!native && !profile.settings.scaler && gameName && <OptiCompatibility key={gameName} title={gameName} afterField={!profile.opti || config} />}
     </PanelSection>
   );
 }

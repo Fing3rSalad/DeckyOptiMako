@@ -478,7 +478,8 @@ def preserve(cache,app,folder,files,line,commit,record=None):
         raise ValueError("Dossier de sauvegarde inattendu.")
     base.mkdir(parents=True,exist_ok=True)
     backup=Path(tempfile.mkdtemp(dir=base,prefix=app+"-"))
-    (backup/"restore.json").write_text(json.dumps(dict(folder=str(folder or ""),files=files,launch=line)),encoding="utf-8")
+    inventory=json.dumps(dict(folder=str(folder or ""),files=files,launch=line,retention=app)).encode()
+    (backup/"restore.json").write_bytes(inventory)
     removed=[]
     for n,sha in files.items():
         dest=backup/"files"/n
@@ -511,4 +512,10 @@ def preserve(cache,app,folder,files,line,commit,record=None):
     if files:
         dirs={p for n in files for p in Path(n).parents if p.parts}
         cleanup.prune(folder,[str(p) for p in sorted(dirs,key=lambda p:-len(p.parts))])
+        # Without a completion receipt the backup must be kept for recovery.
+        try:
+            with (backup/"complete").open("xb") as receipt:
+                receipt.write(hashlib.sha256(inventory).digest())
+        except OSError:
+            pass
 

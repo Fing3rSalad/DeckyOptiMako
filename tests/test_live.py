@@ -44,6 +44,10 @@ class LiveTests(unittest.TestCase):
             f = folder/"42-frame-generation-1.json"
             f.write_text(json.dumps(state))
             self.assertEqual(games.live_session(home,"692890",proc),state)
+            spatial = f.with_name("42-spatial-scaling-1.json")
+            f.rename(spatial)
+            self.assertEqual(games.live_session(home,"692890",proc),state)
+            spatial.rename(f)
             self.assertFalse(games.live_session(home,"292030",proc))
             state["process_start_ticks"]=124
             f.write_text(json.dumps(state))

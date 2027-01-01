@@ -29,6 +29,8 @@ import { PanelStyles, PanelDivider, Footer } from "./components/Layout";
 import { ProfileHeader } from "./components/ProfileHeader";
 import { ExternalSection } from "./components/ExternalSection";
 import { MakoSection } from "./components/MakoSection";
+import { ShaderSection } from "./components/ShaderSection";
+import { ScalerControls } from "./components/ScalerControls";
 import { OptiSection } from "./components/OptiSection";
 import { ComponentsSection } from "./components/ComponentsSection";
 
@@ -83,6 +85,7 @@ export function Content() {
   const info = useSyncExternalStore(components.subscribe, components.read);
   const bulk = useSyncExternalStore(disabling.subscribe, disabling.read);
   const busy = bulk || pending || !info || info.busy;
+  const liveBusy = busy || (running && !!profile?.unconfirmed);
   useEffect(() => {
     return visible ? followSteam(SteamClient.Settings) : undefined;
   }, [visible]);
@@ -217,6 +220,14 @@ export function Content() {
           native={native}
           showMako={showMako}
         />
+        {page === "Shaders" && profile && !removalOnly && (
+          profile.external?.mako && !running ? (
+            <ExternalSection kind="mako" panel={panel} busy={busy || (dirty && !panel.baseline?.repair)} />
+          ) : (
+            <ShaderSection key={profile.id} profile={profile} busy={busy || !!profile.unconfirmed} edit={edit}
+              running={running} onMenuWillOpen={saveMenuPosition} onMenuOpened={onMenuOpened} />
+          )
+        )}
         {page === "Framegen" &&
           profile &&
           !removalOnly &&
@@ -227,7 +238,7 @@ export function Content() {
             <MakoSection
               profile={profile}
               running={running}
-              busy={busy}
+              busy={liveBusy}
               edit={edit}
               onMenuWillOpen={saveMenuPosition}
               onMenuOpened={onMenuOpened}
@@ -243,6 +254,7 @@ export function Content() {
             <ExternalSection kind="opti" panel={panel} busy={busy || (dirty && !panel.baseline?.repair)} />
           ) : (
             <OptiSection
+              native={native}
               gameName={gameName}
               key={app}
               profile={profile}
@@ -257,7 +269,12 @@ export function Content() {
               installed={info?.installed[optiKey(profile.channel)]}
             />
           ))}
-        {page === "Upscaling" && profile && gameName && (removalOnly || !showOptiSection || profile.external?.opti) && (
+        {page === "Upscaling" && running && profile?.settings.scaler && (profile.spatial?.active || profile.spatial?.resolution) && (
+          <PanelSection>
+            <ScalerControls profile={profile} busy={liveBusy} edit={edit} running />
+          </PanelSection>
+        )}
+        {page === "Upscaling" && !native && profile && !profile.settings.scaler && gameName && (removalOnly || !showOptiSection || profile.external?.opti) && (
           <PanelSection>
             <OptiCompatibility key={app + ":" + gameName} title={gameName} />
           </PanelSection>

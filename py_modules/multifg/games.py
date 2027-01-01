@@ -1,5 +1,6 @@
 """Profils MAKO et déploiement réversible d’OptiScaler."""
 import hashlib
+from itertools import chain
 import os
 import re
 import shlex
@@ -13,7 +14,7 @@ try:
 except ImportError:  # Python 3.10 in older Decky installations
     tomllib = None
 from pathlib import Path
-from . import opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore, unity_bridge, elden, elden_launch
+from . import shaders, opti_cache, optipatcher as op, cleanup, external, fsr4lite as amd, reframework as ref, restore, unity_bridge, elden, elden_launch
 from .target import Target
 from .releases import enable_dx11, is_nightly, DRIVERS
 
@@ -37,6 +38,8 @@ def tuning(value=None):
         raise ValueError("Options MAKO invalides.")
     opts = {**defaults,**value}
     if (any(type(opts[k]) is not type(v) for k,v in defaults.items())
+            or not 10 <= opts["scaleTenths"] <= 20 or not 0 <= opts["sharpness"] <= 100
+            or (opts["scalerOnly"] and not (opts["scaler"] or opts["shaders"]))
             or not 0 <= opts["cap"] <= FPS["capMax"] or not FPS["targetMin"] <= opts["target"] <= FPS["targetMax"]
             or not FPS["targetMin"] <= opts["refresh"] <= FPS["targetMax"]
             or not 0 <= opts["realFps"] < FPS["targetMax"]
@@ -44,6 +47,7 @@ def tuning(value=None):
             or any(opts[key] not in choices for key,choices in INPUT_OPTIONS.items())
             or opts["reserve"] not in RESERVES):
         raise ValueError("Options MAKO invalides.")
+    shaders.validate(opts)
     return opts
 
 
@@ -101,7 +105,11 @@ FLATPAK_ZINK = ("--env=MESA_LOADER_DRIVER_OVERRIDE=zink --env=GALLIUM_DRIVER=zin
                 "--env=RADV_DEBUG=nodisplaydcc --env=MAKO_GAMESCOPE_COMPOSITE_FORCE=1")
 
 
-def flatpak_flags(home,with32=True,*,shared=None,zink=False):
+def game_config(home,app):
+    return home/".config/mako-render"/f"optimako-{app}.toml"
+
+
+def flatpak_flags(home,with32=True,*,shared=None,zink=False,app=None,diagnostics=False):
     # Scope access to this launch. Only the live state directory needs writes.
     if shared is None:
         shared = shared_renderer(home)
@@ -113,15 +121,16 @@ def flatpak_flags(home,with32=True,*,shared=None,zink=False):
         f"--filesystem={lib}/lib/mako-fg:ro",
         "--filesystem=~/.config/mako-render:ro",
         "--filesystem=~/.config/mako-render/runtime-state:create",
-        "--env=MAKO_CONFIG="+shlex.quote(str(home/".config/mako-render/conf.toml")),
+        "--env=MAKO_CONFIG="+shlex.quote(str(game_config(home,app) if app else home/".config/mako-render/conf.toml")),
+        *(("--env="+DIAGNOSTICS,) if diagnostics else ()),
         # mako-run prepends the extension path even without a Flatpak extension.
         *(("--env=VK_IMPLICIT_LAYER_PATH="+shlex.quote(str(home/".local/share/mako-render/vulkan/implicit_layer.d")),) if shared else ()),
         *((FLATPAK_ZINK,) if zink else ()),
     ))
 
 
-def flatpak_options(line,home,exe,*,zink=False):
-    flags = flatpak_flags(home,zink=zink)
+def flatpak_options(line,home,exe,*,zink=False,app=None):
+    flags = flatpak_flags(home,zink=zink,app=app)
     if exe in FLATPAK_BIN:
         line = line.strip()
         match = flatpak_run(line)
@@ -133,6 +142,11 @@ def flatpak_options(line,home,exe,*,zink=False):
         prefix = "/bin/sh -c "+shlex.quote(command)+" "
         return line,prefix
     return line,""
+
+
+# Legacy beta13 launch options only.
+FP32_PREFIX = "MAKO_NO_FP16=1 "
+DIAGNOSTICS = "MAKO_PRESENT_DIAGNOSTICS=1"
 
 
 def original_options(app, current, old, home):
@@ -153,7 +167,7 @@ def original_options(app, current, old, home):
         before = text.partition("%command%")[0]
         if patch and old["written"].startswith("WINEDLLOVERRIDES=") and old["written"].split()[0] in before:
             raise ValueError(conflict)
-        if old.get("mako") and (RUN.search(text) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG)=|\bmako-(?:run|launch)\b",before)):
+        if old.get("mako") and (RUN.search(text) or re.search(r"\bMAKO_(?:PROFILE|LAUNCH_CONFIG|CONFIG)=|\bmako-(?:run|launch)\b",before)):
             raise ValueError(conflict)
 
     if current.count("%command%")>1:
@@ -181,6 +195,22 @@ def original_options(app, current, old, home):
             for token in ("MAKO_PROFILE="+name+" ", "MAKO_LAUNCH_CONFIG="+shlex.quote(str(config))+" "):
                 if token in old["written"]:
                     line = line.removeprefix(token)
+        private = old.get("privateToml")
+        assignment = "MAKO_CONFIG="+shlex.quote(str(game_config(home,app)))+" "
+        if private and assignment in old["written"]:
+            line = line.removeprefix(assignment)
+        if (old.get("settings") or {}).get("fp16") is False and FP32_PREFIX in old["written"]:
+            line = line.removeprefix(FP32_PREFIX)
+            if "MAKO_NO_FP16=" in line.partition("%command%")[0]:
+                raise ValueError(conflict)
+        diagnostics = (old.get("settings") or {}).get("presentDiagnostics",False)
+        if diagnostics and DIAGNOSTICS+" " in old["written"]:
+            line = line.removeprefix(DIAGNOSTICS+" ")
+        shader_prefix = shaders.prefix(shaders.path(home,app))
+        if shader_prefix in old["written"]:
+            line = line.removeprefix(shader_prefix)
+            if "VKBASALT_CONFIG_FILE=" in line or "ENABLE_VKBASALT=" in line:
+                raise ValueError(conflict)
         exported = old.get("flatpak_wrapper","")
         if exported:
             if not isinstance(exported,str) or exported+"%command%" not in old["written"] or exported+"%command%" not in line:
@@ -189,7 +219,7 @@ def original_options(app, current, old, home):
         else:
             # Match the saved layout even after an engine update or removal.
             for shared,with32,zink in ((True,True,True),(True,True,False),(False,True,False),(False,False,False)):
-                flags = " "+flatpak_flags(home,with32,shared=shared,zink=zink)
+                flags = " "+flatpak_flags(home,with32,shared=shared,zink=zink,app=app if private else None,diagnostics=diagnostics)
                 if flags in old["written"] and flags not in old["original"]:
                     if flags not in line:
                         raise ValueError("Options Flatpak modifiées. Vérifie les options Steam.")
@@ -197,6 +227,8 @@ def original_options(app, current, old, home):
                     break
         for binary in ("mako-launch", "mako-run"):
             wrapper = shlex.quote(str(home/".local/bin"/binary))+" %command%"
+            if private and binary=="mako-run" and "env "+assignment in old["written"]:
+                wrapper = wrapper.replace("%command%","env "+assignment+"%command%")
             if wrapper.replace("%command%",exported+"%command%") in old["written"]:
                 line = re.sub(r"(?<!\S)"+re.escape(wrapper), "%command%", line, count=1)
     # Keep manual additions while removing only the API option we supplied.
@@ -207,6 +239,8 @@ def original_options(app, current, old, home):
     # the only record of the wrapper still in Steam.
     line = head+line
     check_remainder(line)
+    if old.get("mako") and (old.get("settings") or {}).get("presentDiagnostics") and "MAKO_PRESENT_DIAGNOSTICS=" in line:
+        raise ValueError(conflict)
     return line
 
 
@@ -255,13 +289,9 @@ def default_zink(home):
         return False
 
 
-def launcher_config(home, app, hdr, zink=False):
+def launcher_bytes(home, hdr, zink=False):
     """Override HDR and Zink in a game-specific copy of MAKO's launcher settings."""
-    if not re.fullmatch(r"[0-9]{1,10}",app):
-        raise ValueError("Jeu invalide.")
-    folder = home / ".config/mako-render"
-    folder.mkdir(parents=True,exist_ok=True)
-    source = folder / "launcher.conf"
+    source = home / ".config/mako-render/launcher.conf"
     lines = source.read_text().splitlines() if source.exists() else []
     lines = [line for line in lines if not re.match(r"^\s*disable_hdr_exposure\s*=",line)]
     if not any(re.match(r"^\s*version\s*=",line) for line in lines):
@@ -271,12 +301,23 @@ def launcher_config(home, app, hdr, zink=False):
     others = [line for line in lines if not re.match(r"^\s*enable_zink\s*=",line)]
     if zink or len(others) != len(lines):
         lines = others + [f"enable_zink={int(zink)}"]
-    target = folder / f"optimako-{app}.conf"
-    atomic_write(target,("\n".join(lines)+"\n").encode())
+    return ("\n".join(lines)+"\n").encode()
+
+
+def launcher_config(home, app, hdr, zink=False, *, digest=...):
+    if not re.fullmatch(r"[0-9]{1,10}",app):
+        raise ValueError("Jeu invalide.")
+    target = home / ".config/mako-render" / f"optimako-{app}.conf"
+    before = _identity(target)
+    if (not cleanup.safe(home,target.relative_to(home)) or
+            (before and (not cleanup.regular(home,target.relative_to(home)) or
+                         (digest is not ... and amd.sha256_file(target)!=digest)))):
+        raise ValueError("Configuration du lanceur MAKO modifiée. Fichier conservé.")
+    atomic_write(target,launcher_bytes(home,hdr,zink),expected=before)
     return target
 
 
-def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode="", *, wide=True):
+def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, ref_mode="", *, wide=True, shader_config=None, toml=None, flatpak=False):
     base = current.strip()
     if mako and (RUN.search(base) or external.detected(base,"mako")):
         raise ValueError("MAKO est déjà présent dans les options Steam. Vérifie la ligne avant de continuer.")
@@ -297,7 +338,19 @@ def options(current, app, runner, opti, mako, config=None, hook=DEFAULT_HOOK, re
         prefix = f"MAKO_PROFILE=optimako-{app} "
         if config:
             prefix += "MAKO_LAUNCH_CONFIG=" + shlex.quote(str(config)) + " "
-        base = prefix + base.replace("%command%", shlex.quote(str(runner)) + " %command%", 1)
+        command = shlex.quote(str(runner))+" "
+        if toml:
+            assignment = "MAKO_CONFIG="+shlex.quote(str(toml))+" "
+            prefix += assignment
+            # Decky's mako-run overwrites MAKO_CONFIG. Restore it after the
+            # wrapper for native games. Flatpak gets its own --env argument.
+            if Path(runner).name=="mako-run" and not flatpak:
+                command += "env "+assignment
+        if shader_config:
+            if re.search(r"\b(?:\w*VKBASALT\w*|MANGOHUD|mangohud|vkbasalt)\b",base):
+                raise ValueError("Conflit avec MangoHud ou vkBasalt dans les options Steam.")
+            prefix += shaders.prefix(shader_config)
+        base = prefix + base.replace("%command%", command + "%command%", 1)
     if ring:
         return "WINEDLLOVERRIDES=winmm,d3d12=n,b SteamDeck=0 "+base
     return (override(hook,ref_mode) if opti else "") + base
@@ -390,7 +443,7 @@ def live_session(home, app, proc=Path("/proc"), *, hint=None):
         hint.clear()
 
     hosts = None
-    for path in folder.glob("*-frame-generation-*.json"):
+    for path in chain(folder.glob("*-frame-generation-*.json"), folder.glob("*-spatial-scaling-*.json")):
         try:
             state,pid,ticks = read(path)
             host = proc/str(pid)
@@ -434,16 +487,34 @@ def validate_mako(factor, mode):
 _last_profile = None
 
 
+def scaling_options(opts):
+    # Legacy Auto profiles may contain dormant manual values. Keep their actual launch settings.
+    return (2.0, False) if opts["autoScale"] else (opts["scaleTenths"]/10, opts["supersampling"])
+
+
 def profile_section(name, factor, mode, settings, output_limit=None):
     validate_mako(factor,mode)
     opts = partition_settings(tuning(settings), output_limit)
+    scaling = "scaling_enabled = false"
+    if opts["scaler"]:
+        scale, supersampling = scaling_options(opts)
+        scaling = f"""scaling_enabled = true
+scaling_method = "mako"
+scaling_factor = {scale:.1f}
+scaling_sharpness = {opts["sharpness"]/100:.2f}
+scaling_supersampling = {str(supersampling).lower()}
+scaling_anti_aliasing = {str(opts["smaa"]).lower()}"""
+    if opts["scalerOnly"]:
+        # Keep the user's FG preferences in the manifest, not in the active pipeline.
+        factor = 0
+        opts = dict(TUNING, scalerOnly=True)
     return f'''[[profile]]
 name = "{name}"
 frame_generation_model = "mako-fg"
 mako_fg_mode = "{mode}"
 frame_generation_enabled = {"true" if factor else "false"}
-frame_generation_provisioned = true
-scaling_enabled = false
+frame_generation_provisioned = {str(not opts["scalerOnly"]).lower()}
+{scaling}
 multiplier = {multiplier(factor, opts)}
 partitioned_real_fps = {opts["realFps"]}
 adaptive_stable_cadence = {str(effective_smooth(opts)).lower()}
@@ -459,10 +530,26 @@ gpu_headroom_percent = {opts["reserve"]}
 '''
 
 
-def profile(home, app, factor, mode, settings=None, *, legacy=False, output_limit=None, reload=False):
+def profile(home, app, factor, mode, settings=None, *, legacy=False, output_limit=None, reload=False, private=False, digest=None):
     global _last_profile
     name = f"legion-{app}" if legacy else f"optimako-{app}"
     section = profile_section(name,factor,mode,settings,output_limit)
+    if private:
+        path = game_config(home,app)
+        if not cleanup.safe(home,".config/mako-render/"+path.name):
+            raise ValueError("Dossier MAKO inattendu.")
+        path.parent.mkdir(parents=True,exist_ok=True)
+        existed = path.exists()
+        if existed and not cleanup.regular(home,".config/mako-render/"+path.name):
+            raise ValueError("Dossier MAKO inattendu.")
+        raw = path.read_bytes() if existed else b""
+        if existed and hashlib.sha256(raw).hexdigest()!=digest:
+            raise ValueError("Le profil a changé. Rouvre le panneau.")
+        before = raw.decode("utf-8").replace("\r\n","\n")
+        precision = str(tuning(settings)["fp16"]).lower()
+        content = f'version = 2\ncurrent_profile = "{name}"\n[global]\nallow_fp16 = {precision}\n\n'+section
+        validate_and_write(home,path,before,content,existed,reload=reload)
+        return
     path = home / ".config/mako-render/conf.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     existed = path.exists()
@@ -599,7 +686,7 @@ def validate_and_write(home,path,before,content,existed,*,reload=False,guard=Non
             raise ValueError("Le profil a changé. Réessaie.")
         if existed and not reload and before==content:
             return
-        if existed:
+        if existed and path.name=="conf.toml":
             atomic_write(path.with_suffix(".toml.optimako.bak"),path.read_bytes())
         tmp.replace(path)
     finally:

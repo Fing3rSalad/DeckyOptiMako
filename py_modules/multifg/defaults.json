@@ -11,6 +11,13 @@
   "movementInputs": {"off": "Désactivé", "left-stick": "Stick gauche", "right-stick": "Stick droit", "wasd": "Touches WASD", "arrows": "Flèches"},
   "motionBoost": {"off": "Désactivé", "medium": "Moyen", "strong": "Fort", "extreme": "Extrême"},
   "tuning": {
+    "shaders": false, "shaderChain": "", "shaderAA": "none", "shaderSharpen": "none",
+    "shaderIntensity_natural": 100, "shaderIntensity_vivid": 100, "shaderIntensity_detail": 100,
+    "shaderIntensity_soft-hdr": 100, "shaderIntensity_hdr": 100, "shaderIntensity_cinema": 100, "shaderIntensity_cel": 100,
+    "shaderIntensity": 100, "shaderSharpness": 50, "shaderDenoise": 20, "shaderPower": 130, "shaderRadius1": 793,
+    "shaderRadius2": 870, "shaderVibrance": 15, "shaderClarity": 40, "shaderContrast": 65,
+    "scaler": false, "scalerOnly": false, "autoScale": false, "scaleTenths": 20,
+    "sharpness": 80, "smaa": false, "supersampling": false, "fp16": true, "presentDiagnostics": false,
     "cap": 0, "adaptive": false, "target": 144, "reserve": 0,
     "realFps": 0, "refresh": 144, "smooth": true,
     "camera": "off", "movement": "off", "boost": "off"

@@ -3,6 +3,7 @@ import { ProfileChoice } from "./ProfileChoice";
 import { DropdownItem, Field, PanelSection, PanelSectionRow as Row, ToggleField, SliderField } from "@decky/ui";
 import type { ReactNode } from "react";
 import {
+  hasFramegen,
   factors,
   generationTypes,
   boostOptions,
@@ -20,6 +21,7 @@ import {
 } from "../model";
 import type { Panel } from "../state/panel";
 import { Fold } from "./Layout";
+import { MakoLaunchOptions } from "./MakoLaunchOptions";
 
 function buttonValue(data: string) {
   const short = shortChoice(data);
@@ -75,14 +77,17 @@ export function MakoSection({
       {!running && (
         <Row>
           <ToggleField
-            label={t("Activer MAKO")}
-            checked={profile.mako}
+            label={t("Génération MAKO")}
+            checked={hasFramegen(profile)}
             disabled={busy}
-            onChange={(mako) => edit({ mako })}
+            onChange={(fg) => edit({ mako: fg || settings.scaler || settings.shaders }, { scalerOnly: !fg && (settings.scaler || settings.shaders) })}
           />
         </Row>
       )}
-      {profile.mako && (
+      {running && settings.scalerOnly && (
+        <Row><Field label={t("Ferme le jeu pour activer la génération.")} /></Row>
+      )}
+      {hasFramegen(profile) && (
         <>
           <Row>
             <ProfileChoice
@@ -230,6 +235,7 @@ export function MakoSection({
                   />
                 </DescribedRow>
               )}
+              {!running && <MakoLaunchOptions checked={settings.fp16} busy={busy} edit={edit} />}
               {canSmoothCadence(settings) && (
                 <DescribedRow description={t("Plus fluide, latence possible.")}>
                   <ToggleField

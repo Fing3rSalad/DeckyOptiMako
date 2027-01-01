@@ -1,9 +1,11 @@
 """Maintenance explicite, sans tâche de fond."""
+import hashlib
 import json
 import os
 from pathlib import Path
-from .defaults import FPS
+from .defaults import DEFAULT_FACTOR, DEFAULT_MODE, FPS
 import re
+import shlex
 import shutil
 import tempfile
 import subprocess
@@ -498,6 +500,47 @@ _MAKO_DEFAULTS = dict(
 )
 
 
+def shader_digest(home,app,data):
+    """Recognize beta11 files by regenerating every byte except the original timestamp."""
+    if "shaderDigest" in data:
+        return data["shaderDigest"]
+    path = games.shaders.path(home,app)
+    if (not data.get("mako") or not (data.get("settings") or {}).get("shaders")
+            or games.shaders.prefix(path) not in data.get("written","")):
+        return None
+    try:
+        if not cleanup.regular(home,path.relative_to(home)) or path.stat().st_size>16384:
+            return None
+        raw = path.read_bytes()
+        match = re.search(rb"^makoReloadGeneration = ([0-9]{1,20})$",raw,re.M)
+        if match and raw==games.shaders.render(home,games.tuning(data["settings"]),generation=int(match[1])):
+            return hashlib.sha256(raw).hexdigest()
+    except (OSError,ValueError):
+        pass
+    return None
+
+
+def owned_shader(home,app,data):
+    path = games.shaders.path(home,app)
+    digest = data.get("shaderDigest")
+    if (digest and cleanup.regular(home,path.relative_to(home)) and path.stat().st_size<=16384
+            and amd.sha256_file(path)==digest):
+        return path
+    return None
+
+
+def remove_shader(home,app,file,data,identity):
+    path = games.shaders.path(home,app)
+    before = games._identity(path)
+    if (before and str(path) not in data["written"] and not games.live_session(home,app)
+            and owned_shader(home,app,data) and games._identity(file)==identity
+            and games._identity(path)==before):
+        path.unlink()
+        del data["shaderDigest"]
+        return True
+    return False
+
+
 def _generated_profile(app,data,profile,entry):
     key = profile["name"]
     title = data.get("name")
@@ -508,11 +551,82 @@ def _generated_profile(app,data,profile,entry):
             or entry.get("captured_processes",[])!=[]
             or entry.get("display_name",key) not in (key,games.mako_label(app,title))):
         return False
-    section = games.profile_section(key,data["factor"],data["mode"],data["settings"])
+    source = data.get("makoBeforeReset",data)
+    section = games.profile_section(key,source["factor"],source["mode"],source["settings"])
     expected = games.tomllib.loads(section)["profile"][0]
     allowed = _MAKO_DEFAULTS | expected
     return expected.keys() <= profile.keys() and all(
         k in allowed and type(v) is type(allowed[k]) and v==allowed[k] for k,v in profile.items())
+
+
+def legacy_source(home,app,data):
+    """Retain the settings that can reproduce an older shared MAKO entry."""
+    saved = data.get("legacyMako") or data.get("makoBeforeReset")
+    if saved or not data.get("mako"):
+        return saved
+    if data.get("privateToml"):
+        # An earlier beta could migrate without recording the old settings.
+        # Never infer ownership from the name alone, or adopt a later custom entry.
+        if ("launcherDigest" in data or not data.get("tomlDigest") or not games.tomllib
+                or not cleanup.regular(home,".config/mako-render/conf.toml")):
+            return None
+        try:
+            doc = games.mako_document((home/".config/mako-render/conf.toml").read_text(encoding="utf-8"))
+            if not any(p["name"]=="optimako-"+app and _generated_profile(app,data,p,{})
+                       for p in doc.get("profile",[])):
+                return None
+        except (OSError,ValueError,TypeError,KeyError):
+            return None
+    return dict(factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE),
+                settings=games.tuning(data.get("settings")))
+
+
+def launcher_digest(home,app,data):
+    """Recognize pre-beta18 launchers only from their original launch line and exact bytes."""
+    if "launcherDigest" in data:
+        return data["launcherDigest"]
+    path = home/".config/mako-render"/f"optimako-{app}.conf"
+    if (not data.get("mako") or "MAKO_LAUNCH_CONFIG="+shlex.quote(str(path))+" " not in data.get("written"," ")
+            or not cleanup.regular(home,path.relative_to(home))):
+        return None
+    try:
+        raw = games.launcher_bytes(home,data.get("hdr",False),data.get("zink",False))
+        if path.stat().st_size==len(raw) and path.read_bytes()==raw:
+            return hashlib.sha256(raw).hexdigest()
+    except (OSError,ValueError):
+        pass
+    return None
+
+
+def prune_private(home,app,snapshot):
+    file,data,identity = snapshot(app)
+    if (data.get("mako") is not False or "pending_from" in data
+            or "MAKO_CONFIG=" in data["written"] or "MAKO_LAUNCH_CONFIG=" in data["written"]
+            or "MAKO_PROFILE=" in data["written"] or games.external.detected(data["written"],"mako")
+            or games.live_session(home,app)):
+        return
+    changed = False
+    launcher = home/".config/mako-render"/f"optimako-{app}.conf"
+    before = games._identity(launcher)
+    if (before and data.get("launcherDigest") and launcher.name not in data["written"]
+            and cleanup.regular(home,launcher.relative_to(home))
+            and amd.sha256_file(launcher)==data["launcherDigest"]
+            and games._identity(file)==identity and games._identity(launcher)==before):
+        launcher.unlink()
+        del data["launcherDigest"]
+        changed = True
+    path = games.game_config(home,app)
+    before = games._identity(path) if data.get("privateToml") else None
+    if (before and cleanup.regular(home,".config/mako-render/"+path.name)
+            and amd.sha256_file(path)==data.get("tomlDigest")
+            and games._identity(file)==identity and games._identity(path)==before):
+        path.unlink()
+        del data["tomlDigest"]
+        changed = True
+    if data.get("privateToml") and data.get("shaderDigest") and remove_shader(home,app,file,data,identity):
+        changed = True
+    if changed:
+        games.atomic_write(file,json.dumps(data).encode(),expected=identity)
 
 
 def prune_disabled_mako(home,snapshot,only=None):
@@ -547,6 +661,7 @@ def prune_disabled_mako(home,snapshot,only=None):
     overrides = sidecar(wrappers)["profiles"]
     after = before
     changed = False
+    removed = []
     for profile in profiles:
         key = profile["name"]
         match = re.fullmatch(r"optimako-([0-9]{1,10})",key)
@@ -557,13 +672,15 @@ def prune_disabled_mako(home,snapshot,only=None):
             continue
         try:
             file,data,identity = snapshot(app)
-            if (data.get("mako") is not False or "pending_from" in data
+            if ((data.get("privateToml") and "makoBeforeReset" not in data)
+                    or data.get("mako") is not False or "pending_from" in data
                     or "MAKO_PROFILE=" in data["written"] or games.external.detected(data["written"],"mako")
                     or not _generated_profile(app,data,profile,entries.get(key,{}))):
                 continue
         except (ValueError,TypeError,KeyError,OSError):
             continue
         watched[file] = identity
+        removed.append((app,file,data))
         after = games.without_profile(after,key)
         if key in entries:
             del entries[key]
@@ -584,6 +701,14 @@ def prune_disabled_mako(home,snapshot,only=None):
         if changed:
             games.atomic_write(meta,(json.dumps(metadata,indent=2,sort_keys=True,allow_nan=False)+"\n").encode(),
                                expected=watched[meta])
+    for app,file,data in removed:
+        if games._identity(file)!=watched[file]:
+            continue
+        if "shaderDigest" in data or "makoBeforeReset" in data:
+            if "shaderDigest" in data:
+                remove_shader(home,app,file,data,watched[file])
+            data.pop("makoBeforeReset",None)
+            games.atomic_write(file,json.dumps(data).encode(),expected=watched[file])
 
 
 def forget(home,settings,records,app,token):
@@ -593,6 +718,13 @@ def forget(home,settings,records,app,token):
     folder=home/".config/mako-render"
     conf=folder/"conf.toml"
     launchers=[folder/f"{prefix}-{app}.conf" for prefix in ("legion","optimako")]
+    manifest = json.loads(file.read_bytes())
+    private = games.game_config(home,app)
+    if manifest.get("privateToml") and cleanup.regular(folder,private.name) and amd.sha256_file(private)==manifest.get("tomlDigest"):
+        launchers.append(private)
+    shader = owned_shader(home,app,manifest)
+    if shader:
+        launchers.append(shader)
     if folder.is_symlink() or any(p.is_symlink() for p in launchers):
         raise ValueError("Dossier MAKO inattendu.")
     def verify():
@@ -606,7 +738,11 @@ def forget(home,settings,records,app,token):
         return
     with games.rollback_files(conf,*launchers) as mark, cleanup.FileSwap(folder,folder,"forget-"+app) as swap:
         expected={path:amd.sha256_file(path) if path.exists() else None for path in launchers}
-        if conf.exists():
+        if shader and expected[shader]!=manifest["shaderDigest"]:
+            raise ValueError("Profil modifié. Réessaie.")
+        if private in expected and expected[private]!=manifest["tomlDigest"]:
+            raise ValueError("Profil modifié. Réessaie.")
+        if conf.exists() and not manifest.get("privateToml"):
             before=conf.read_text()
             after=before
             active=games.mako_document(before).get("current_profile")

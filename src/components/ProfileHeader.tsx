@@ -72,8 +72,8 @@ export function ProfileHeader({
           : t("Jeu absent. Aucun composant actif.")
       : warning || profile?.note);
   const { indicators, makoIssue } = runtimeStatus(profile, running, page);
-  const config = appliedConfig(baseline, running && !native && !removalOnly, page);
-  const showOptiHint = native ? running || !baseline?.opti : running && !baseline?.opti;
+  const config = appliedConfig(profile?.settings.scaler ? profile : baseline, running && (!native || !!baseline?.settings.scaler) && !removalOnly, page);
+  const showOptiHint = running && !baseline?.settings.scaler && (native || !baseline?.opti);
 
   return (
     <ProfileRows>
@@ -110,7 +110,7 @@ export function ProfileHeader({
           />
         </Row>
       )}
-      {config.length > 0 && <SummaryRows title={t("Raccourcis clavier")} rows={menuShortcuts(baseline?.refMode)} />}
+      {config.length > 0 && baseline?.opti && <SummaryRows title={t("Raccourcis clavier")} rows={menuShortcuts(baseline?.refMode)} />}
       {!selected && (
         <Row>
           <ButtonItem layout="below" disabled={pending || listing} onClick={chooseGame}>

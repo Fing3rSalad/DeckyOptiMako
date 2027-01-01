@@ -46,6 +46,9 @@ export type Profile = {
   cleanupOperation?: string;
   refreshEstimated?: boolean;
   outputLimit?: number | null;
+  deferredFramegen?: boolean;
+  shaderLayer?: boolean | null;
+  spatial?: { active: boolean; resolution: string; smaa: boolean; effectiveFactor?: number; nativeFallback?: boolean; fp16Unavailable?: boolean };
   appliedReal?: number | null;
   appliedMultiplier?: number | null;
   external?: Partial<Record<ExternalKind, boolean>>;
@@ -58,6 +61,7 @@ export type Profile = {
   repair: boolean;
   patcherVersion?: string;
   refVersion: string;
+  needsToml?: boolean;
   unconfirmed: boolean;
   refMode: string;
   channel: Channel;
@@ -101,6 +105,12 @@ export type Orphan = {
   original: string;
   written: string;
 };
+export function backupSize(bytes: number) {
+  const mib = bytes >= 1024 * 1024;
+  const amount = bytes / (mib ? 1024 * 1024 : 1024);
+  return amount.toLocaleString(language(), { maximumFractionDigits: 1 }) + " " + (mib ? t("Mio") : t("Kio"));
+}
+
 export function displayVersion(version = "") {
   return version
     .replace(/^(\d{4})-(\d{2})-(\d{2}) \d{2}:\d{2}:\d{2}$/, "$3/$2/$1")
@@ -192,12 +202,77 @@ export const reserves = Array.from({ length: defaults.reserveLevels }, (_, i) =>
 });
 
 export type LiveProfile = Profile & { id: string };
+export function hasFramegen(p: Profile) {
+  return p.mako && !p.settings.scalerOnly;
+}
+
+// The persisted scalerOnly flag means MAKO runs without frame generation,
+// including profiles using only the private vkBasalt layer.
+export function selectShaders(p: Profile, shaders: boolean) {
+  const fg = hasFramegen(p);
+  const mako = fg || shaders || p.settings.scaler;
+  return { mako, settings: { ...p.settings, shaders, scalerOnly: mako && !fg } };
+}
+
+export const shaderKeys = (Object.keys(defaults.tuning) as (keyof Tuning)[]).filter(k => k.startsWith("shader"));
+// Only compare settings that affect the image. Old profiles can have unused slider values.
+type Look = Partial<Tuning> & { shaderChain: string; shaderSharpen: string };
+const look = <Id extends string>(data: Id, label: string, shaderChain: string, values: Partial<Tuning> = {}) => ({
+  data, label, values: { shaderChain, shaderSharpen: "none", ...values } as Look,
+});
+const hdr = { shaderRadius1: 793, shaderRadius2: 870 };
+export const shaderPresets = [
+  look("off", "Désactivé", ""),
+  look("natural", "Naturel", "makoCurves:makoVibrance", { shaderContrast: 10, shaderVibrance: 8 }),
+  look("vivid", "Couleurs vives", "makoCurves:makoVibrance", { shaderContrast: 16, shaderVibrance: 28 }),
+  look("detail", "Image nette", "makoClarity", { shaderClarity: 18, shaderSharpen: "cas", shaderSharpness: 25 }),
+  look("soft-hdr", "HDR doux", "makoHDRLook", { ...hdr, shaderPower: 110 }),
+  look("hdr", "HDR Look (SDR)", "makoHDRLook", { ...hdr, shaderPower: 130 }),
+  look("cinema", "Cinéma", "makoCurves:makoVibrance", { shaderContrast: 24, shaderVibrance: -12 }),
+  look("cel", "Cel-shading", "optiMakoCel"),
+];
+
+export function currentLook(settings: Tuning) {
+  return shaderPresets.find(({ values }) =>
+    (Object.keys(values) as (keyof Tuning)[]).every(key => settings[key] === values[key])
+  )?.data ?? "custom";
+}
+
+export function switchLook(settings: Tuning, preset: typeof shaderPresets[number]): Partial<Tuning> {
+  const previous = currentLook(settings);
+  if (previous === preset.data) return {};
+  // The active value is authoritative, including for profiles from beta10.
+  const change: Partial<Tuning> = { ...preset.values };
+  if (previous !== "off" && previous !== "custom")
+    change[`shaderIntensity_${previous}`] = settings.shaderIntensity;
+  change.shaderIntensity = preset.data === "off" ? 100 : settings[`shaderIntensity_${preset.data}`] ?? 100;
+  return change;
+}
+
+export function selectUpscaler(p: Profile, engine: string) {
+  const scaler = engine === "mako";
+  const fg = hasFramegen(p);
+  return {
+    mako: fg || scaler || !!p.settings.shaders,
+    opti: engine === "opti",
+    settings: { ...p.settings, scaler, scalerOnly: (scaler || !!p.settings.shaders) && !fg },
+  };
+}
+
+export function scalerChanged(a: Tuning, b: Tuning) {
+  return a.presentDiagnostics !== b.presentDiagnostics || a.fp16 !== b.fp16 || a.scalerOnly !== b.scalerOnly || shaderKeys.some(k => a[k] !== b[k]) ||
+    a.scaler !== b.scaler || (b.scaler && (
+    a.autoScale !== b.autoScale || a.scaleTenths !== b.scaleTenths ||
+    a.sharpness !== b.sharpness || a.smaa !== b.smaa || a.supersampling !== b.supersampling
+  ));
+}
+
 export function needsApply(saved: Profile, draft: Profile, version?: string) {
   return (
-    saved.unconfirmed ||
+    saved.unconfirmed || !!saved.needsToml ||
     saved.mako !== draft.mako ||
     saved.opti !== draft.opti ||
-    (draft.mako && (saved.hdr !== draft.hdr || saved.zink !== draft.zink)) ||
+    (draft.mako && (!!draft.deferredFramegen || scalerChanged(saved.settings, draft.settings) || saved.hdr !== draft.hdr || saved.zink !== draft.zink)) ||
     (draft.opti &&
       (saved.channel !== draft.channel ||
         saved.urpScale !== draft.urpScale ||
@@ -262,7 +337,7 @@ export function visibleParts(
     return true;
   });
 }
-export const pages = ["Framegen", "Upscaling", "Composants"] as const;
+export const pages = ["Framegen", "Upscaling", "Shaders", "Composants"] as const;
 export type Page = (typeof pages)[number];
 
 export function menuShortcuts(refMode?: string): [string, string][] {
@@ -271,8 +346,22 @@ export function menuShortcuts(refMode?: string): [string, string][] {
   return rows;
 }
 
+export function formatScale(value: number) {
+  return value.toLocaleString(language(), { minimumFractionDigits: 1, maximumFractionDigits: 2 }) + "×";
+}
+
 export function appliedConfig(saved: Profile | undefined, running: boolean, page: Page): [string, string][] {
-  if (!running || page !== "Upscaling" || !saved?.opti) return [];
+  if (!running || page !== "Upscaling" || !saved) return [];
+  if (saved.mako && saved.settings.scaler) {
+    const status = saved.spatial;
+    const rows: [string, string][] = [[status?.nativeFallback ? "Native" : "MAKO Scaler", status?.active
+      ? [status.resolution || t("Actif"), status.smaa && "SMAA"].filter(Boolean).join(" · ")
+      : [t("Inactif"), status?.resolution].filter(Boolean).join(" · ")]];
+    if (status?.effectiveFactor)
+      rows.push(["Facteur effectif", formatScale(status.effectiveFactor)]);
+    return rows;
+  }
+  if (!saved.opti) return [];
   const channel = saved.channel === "nightly" ? "Nightly" : "Stable";
   const rows: [string, string][] = [
     ["OptiScaler", [channel, displayVersion(saved.version)].filter(Boolean).join(" · ")],
@@ -296,6 +385,6 @@ export function adjacentPage(page: Page, direction: -1 | 1): Page {
 
 export function sections(profile: Profile | undefined, running: boolean, native: boolean) {
   const showMako = !running || (profile?.mako && profile.loaded?.includes("MAKO"));
-  const showOptiSection = !!profile && !running && !native;
+  const showOptiSection = !!profile && !running && (!native || !profile.opti);
   return { showMako, showOptiSection };
 }

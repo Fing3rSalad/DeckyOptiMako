@@ -113,7 +113,7 @@ def reset_prefix(home, game):
 
 
 @contextmanager
-def reset_settings(home):
+def reset_settings(home,*,private=False):
     from . import games
     config = home/".config"
     if not config.exists():
@@ -128,7 +128,7 @@ def reset_settings(home):
     with games.rollback_files(conf) as mark, cleanup.FileSwap(config,config,"reset-1245620") as swap:
         swap.begin()
         try:
-            if conf.exists():
+            if not private and conf.exists():
                 before = conf.read_text()
                 key = "optimako-"+APP
                 if games.mako_document(before).get("current_profile")==key:
@@ -137,8 +137,7 @@ def reset_settings(home):
                 if after!=before:
                     games.atomic_write(conf,after.encode())
                     mark(conf)
-            if cleanup.regular(mako,launcher.name):
-                swap.save(launcher.relative_to(config))
+            # Shared launcher cleanup verifies ownership after Steam confirmation.
             for path in list(reset_paths(base)):
                 swap.save(path.relative_to(config))
             yield

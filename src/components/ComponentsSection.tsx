@@ -56,11 +56,11 @@ export function ComponentsSection({
   askReset: () => void;
 }) {
   const { profile, saving } = panel;
-  const { recoverMako, componentAction, cleanupProfiles, disableAll } = actions;
+  const { recoverMako, componentAction, cleanupProfiles, cleanupBackups, disableAll } = actions;
   return (
     <PanelSection>
       {available.map((k, i) => {
-        const last = i === available.length - 1 && (running || (selected && !profile)) && !info?.message;
+        const last = i === available.length - 1 && running && !info?.message;
         const bottomSeparator = last ? "none" : "standard";
         const v = info?.installed[k],
           next = info?.latest[k];
@@ -123,6 +123,16 @@ export function ComponentsSection({
           >
             {t("Récupérer")} {parts.mako} {displayVersion(info.recoverMako)}
           </ButtonItem>
+        </Row>
+      )}
+      {!running && (
+        <Row>
+          <ButtonItem
+            layout="below"
+            disabled={busy || saving}
+            description={t("Vérifie les anciennes copies externes d’OptiScaler et estime l’espace récupérable.")}
+            onClick={() => void cleanupBackups()}
+          >{t("Nettoyer les sauvegardes…")}</ButtonItem>
         </Row>
       )}
       {!selected && !running && (

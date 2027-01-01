@@ -111,20 +111,61 @@ def mako_health(home, app, written):
         config = home/".config/mako-render"/f"{prefix}-{app}.conf"
         if "MAKO_LAUNCH_CONFIG="+str(config) in args and not config.is_file():
             return "Configuration de lancement MAKO absente. Réapplique le profil."
+    shader_file = games.shaders.path(home,app)
+    if "VKBASALT_CONFIG_FILE="+str(shader_file) in args and not shader_file.is_file():
+        return "Configuration de lancement MAKO absente. Réapplique le profil."
     expected = f"legion-{app}" if f"MAKO_PROFILE=legion-{app}" in args else f"optimako-{app}"
+    private = games.game_config(home,app)
+    conf = private if "MAKO_CONFIG="+str(private) in args else home/".config/mako-render/conf.toml"
     try:
-        conf = home/".config/mako-render/conf.toml"
         doc = games.mako_document(conf.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if conf==private:
+            return "Fichier MAKO du jeu absent. Réapplique le profil."
         return "Configuration MAKO absente (conf.toml). Réapplique le profil."
     except (OSError,ValueError):
+        if conf==private:
+            return "Fichier MAKO du jeu invalide."
         return "Configuration MAKO illisible. Vérifie conf.toml."
     count = sum(p["name"] == expected for p in doc.get("profile",[]))
+    if conf==private and count!=1:
+        return "Fichier MAKO du jeu invalide."
     if not count:
         return "Profil MAKO absent de conf.toml. Réapplique le profil."
     if count > 1:
         return "Profil MAKO en double dans conf.toml. Réapplique le profil."
     return ""
+
+
+def shader_layer_loaded(session, proc=Path("/proc")):
+    # Only inspect the process already matched to this game's live MAKO profile.
+    pid, ticks = session.get("pid"), session.get("process_start_ticks")
+    if type(pid) is not int or type(ticks) is not int:
+        return None
+    host = proc/str(pid)
+    if games.process_ticks(host) != ticks:
+        return None
+    try:
+        with (host/"maps").open(errors="replace") as stream:
+            return any(line.rstrip().endswith("/vkbasalt/libvkbasalt.so") for line in stream)
+    except OSError:
+        return None
+
+
+def spatial_status(session):
+    info = session.get("spatial_scaling") or {}
+    if not isinstance(info,dict):
+        info = {}
+    dims = [info.get(k) for k in ("source_width","source_height","presentation_width","presentation_height")]
+    resolution = "{}×{} → {}×{}".format(*dims) if all(type(n) is int and n>0 for n in dims) else ""
+    result = dict(active=bool(info.get("active")), resolution=resolution, smaa=bool(info.get("anti_aliasing_active")))
+    if info.get("requested_method")=="mako" and info.get("active_method")=="native":
+        result["nativeFallback"] = True
+        result["fp16Unavailable"] = "shaderFloat16" in str(info.get("fallback_reason"))
+    effective = info.get("effective_factor")
+    if type(effective) in (float,int) and 0 < effective < float("inf"):
+        result["effectiveFactor"] = effective
+    return result
 
 
 def inspect(home, cache, app, data, running):
@@ -177,6 +218,8 @@ def inspect(home, cache, app, data, running):
             repair = True
     session = {}
     applied = {}
+    spatial = None
+    shader_layer = None
     if running and data.get("mako"):
         session = games.live_session(home,app)
         applied = session.get("applied",{})
@@ -191,12 +234,19 @@ def inspect(home, cache, app, data, running):
                     label = "MAKO ×"+str(applied["multiplier"])
                 elif applied.get("adaptive"):
                     label = "MAKO adaptatif"
-        if session and not session.get("frame_generation_unavailable"):
+        settings = games.tuning(data.get("settings"))
+        if settings["shaders"]:
+            shader_layer = shader_layer_loaded(session)
+        if settings["scaler"]:
+            spatial = spatial_status(session)
+            if settings["scalerOnly"] and session:
+                label = "MAKO actif" if spatial["active"] else "MAKO inactif"
+        if session and (settings["scalerOnly"] or not session.get("frame_generation_unavailable")):
             loaded.insert(0,"MAKO")
         else:
             issues.append(label)
         status.append(label)
-    return dict(note=note,repair=repair,loaded=loaded,issues=issues,indicators=indicators,live=" · ".join(status),
+    return dict(shaderLayer=shader_layer,spatial=spatial,note=note,repair=repair,loaded=loaded,issues=issues,indicators=indicators,live=" · ".join(status),
                 displayHz=session.get("display_refresh_hz"), outputLimit=session.get("partitioned_output_limit_fps"),
                 appliedReal=applied.get("partitioned_real_fps"), appliedMultiplier=applied.get("multiplier"),
                 expected=data.get("written") if not running and (patch or data.get("mako")) else None)

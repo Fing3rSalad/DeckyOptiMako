@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path, PureWindowsPath
 import decky
-from multifg import plugin_update, unity_bridge, opti_wiki, elden, patreon
+from multifg import retention, shaders, plugin_update, unity_bridge, opti_wiki, elden, patreon
 from multifg.defaults import DEFAULT_HOOK, DEFAULT_MODE, DEFAULT_FACTOR, RISE_HOOK
 from multifg import external, optipatcher as op, maintenance, diagnostics, compatibility, daily, games, reframework as ref, releases, shortcuts, steam_library
 
@@ -134,7 +134,22 @@ def cleanup_disabled_mako(app=None):
     try:
         if maintenance.mako_journal(CACHE):
             return
+        candidates = [app] if app else [p.stem[5:] for p in SETTINGS.glob("game-*.json")
+                                       if re.fullmatch(r"game-[0-9]{1,10}",p.stem)]
+        for candidate in candidates:
+            try:
+                maintenance.prune_private(HOME,candidate,profile_snapshot)
+            except (OSError,ValueError,RecursionError):
+                continue
         maintenance.prune_disabled_mako(HOME,profile_snapshot,app)
+        if app:
+            file,data,identity = profile_snapshot(app)
+            # Elden Ring removes its TOML separately. Shaders can also be disabled
+            # while leaving frame generation or scaling enabled.
+            if (data.get("shaderDigest") and "pending_from" not in data and
+                    (data.get("eldenReset") or (data.get("mako") and not data["settings"].get("shaders")))
+                    and maintenance.remove_shader(HOME,app,file,data,identity)):
+                games.atomic_write(file,json.dumps(data).encode(),expected=identity)
     except (OSError,ValueError,RecursionError,subprocess.SubprocessError):
         # A failed optional cleanup must not undo the confirmed Steam options.
         decky.logger.warning("Nettoyage des profils MAKO reporté",exc_info=True)
@@ -167,22 +182,39 @@ def sync_mako_labels(labels=None):
         decky.logger.warning("Libellés MAKO inchangés",exc_info=True)
 
 
-def save_profile(file, data, app, *, expected, config=None, legacy=False, output_limit=None, reload=False):
+def write_shader(path,data,settings):
+    raw = shaders.render(HOME,settings)
+    games.atomic_write(path,raw)
+    data["shaderDigest"] = hashlib.sha256(raw).hexdigest()
+
+
+def save_profile(file, data, app, *, expected, config=None, legacy=False, output_limit=None, reload=False, write_shaders=True, partition_opts=None):
     """Write MAKO first, then the Decky manifest. Undo only our own changes."""
-    conf = HOME/".config/mako-render/conf.toml"
+    private = data.get("privateToml",False)
+    conf = games.game_config(HOME,app) if private else HOME/".config/mako-render/conf.toml"
     backup = conf.with_suffix(".toml.optimako.bak")
-    paths = [conf,backup] if data["mako"] else []
+    paths = ([conf] if private else [conf,backup]) if data["mako"] else []
+    shader_file = shaders.path(HOME,app) if write_shaders and data["mako"] and (data.get("settings") or {}).get("shaders") else None
+    if shader_file:
+        paths.append(shader_file)
     if config:
         paths.append(config)
     with games.rollback_files(*paths) as mark:
         if data["mako"]:
-            games.profile(HOME,app,data["factor"],data["mode"],data["settings"],legacy=legacy,output_limit=output_limit,reload=reload)
+            games.profile(HOME,app,data["factor"],data["mode"],partition_opts or data["settings"],legacy=legacy,output_limit=output_limit,reload=reload,
+                          private=private,digest=data.get("tomlDigest"))
             mark(conf)
-            if backup.exists():
+            if private:
+                data["tomlDigest"] = games.amd.sha256_file(conf)
+            elif backup.exists():
                 mark(backup)
+        if shader_file:
+            write_shader(shader_file,data,data["settings"])
+            mark(shader_file)
         if config:
-            games.launcher_config(HOME,app,data["hdr"],data.get("zink",False))
+            games.launcher_config(HOME,app,data["hdr"],data.get("zink",False),digest=data.get("launcherDigest"))
             mark(config)
+            data["launcherDigest"] = games.amd.sha256_file(config)
         games.atomic_write(file,json.dumps(data).encode(),expected=expected)
 
 
@@ -236,9 +268,16 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         zink = False
         opti,mako,factor,mode,hdr,settings,hook = False,False,DEFAULT_FACTOR,DEFAULT_MODE,False,None,DEFAULT_HOOK
     settings = games.tuning(settings)
+    settings["presentDiagnostics"] = False  # Retire beta15 logging on explicit reapply.
     games.validate_mako(factor,mode)
     games.override(hook)
     file, old, prior_profile = profile_snapshot(app)
+    if mako and opti and settings["scaler"]:
+        raise ValueError("Options de profil invalides.")
+    if not reset and not mako and old.get("mako") and any(games.tuning(old.get("settings"))[k] for k in ("scaler","shaders")):
+        # Retain the exact previous configuration for safe removal after Steam confirms.
+        settings = games.tuning(old.get("settings"))
+        factor, mode = old.get("factor",DEFAULT_FACTOR), old.get("mode",DEFAULT_MODE)
     prior_channel = releases.profile_channel(old)
     if reset:
         channel = "stable"
@@ -317,8 +356,18 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         raise ValueError("Mets à jour MAKO Renderer pour utiliser Zink avec OpenGL.")
     if mako and hdr and not config:
         raise ValueError("Mets à jour MAKO pour utiliser la compatibilité HDR.")
-    prepared,wrapper = games.flatpak_options(base,HOME,exe,zink=flatpak_zink) if mako else (base,"")
-    launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref,wide=game.get('wide',True))
+    if mako and re.search(r"\bMAKO_(?:CONFIG|ENV|NO_FP16|PRESENT_DIAGNOSTICS)=",base):
+        raise ValueError("Options MAKO illisibles. Vérifie les propriétés Steam.")
+    prepared,wrapper = games.flatpak_options(base,HOME,exe,zink=flatpak_zink,app=app) if mako else (base,"")
+    shader_file = None
+    if mako and settings["shaders"]:
+        if (not config or not all((HOME/".local"/lib/"vkbasalt/libvkbasalt.so").is_file()
+                                  for lib in ("lib","lib32"))):
+            raise ValueError("Shaders MAKO introuvables. Réinstalle MAKO Renderer.")
+        shader_file = shaders.path(HOME,app)
+    launch = games.options(prepared,app,binary,opti,mako,config,hook,mode_ref,
+                           wide=game.get('wide',True),shader_config=shader_file,toml=games.game_config(HOME,app),
+                           flatpak=bool(wrapper or (exe in games.FLATPAK_BIN and games.flatpak_run(base))))
     if wrapper:
         launch = launch.replace("%command%",wrapper+"%command%",1)
 
@@ -332,6 +381,23 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
         # Keep the previous game files until both MAKO and the manifest are durable.
         data = dict(name=game.get("name"),build=game.get("build",""),opti=patch,mako=mako,factor=factor,mode=mode,hdr=hdr,zink=zink,settings=settings,
                     hook=hook,channel=channel,original=base,written=launch)
+        if mako or old.get("privateToml"):
+            data["privateToml"] = True
+            if old.get("tomlDigest"):
+                data["tomlDigest"] = old["tomlDigest"]
+        if not (mako and settings["shaders"]):
+            digest = maintenance.shader_digest(HOME,app,old)
+            if digest:
+                data["shaderDigest"] = digest
+        launcher_digest = maintenance.launcher_digest(HOME,app,old)
+        if launcher_digest:
+            data["launcherDigest"] = launcher_digest
+        if app!=elden.APP:
+            source = maintenance.legacy_source(HOME,app,old)
+            if source and (reset or (not mako and "makoBeforeReset" in old)):
+                data["makoBeforeReset"] = source
+            elif source and data.get("privateToml"):
+                data["legacyMako"] = source
         if app==elden.APP and not reset:
             data["wide"] = game.get("wide",old.get("wide",True))
         if scale is not None:
@@ -354,7 +420,7 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             raise ValueError("Session MAKO active. Ferme le jeu avant de modifier le profil.")
         if reset and app==elden.APP:
             data["eldenReset"] = True
-            with elden.reset_prefix(HOME,game), elden.reset_settings(HOME):
+            with elden.reset_prefix(HOME,game), elden.reset_settings(HOME,private=old.get("privateToml",False)):
                 save_profile(file,data,app,expected=prior_profile)
         else:
             save_profile(file,data,app,expected=prior_profile,config=config)
@@ -364,9 +430,8 @@ def apply(app, current, opti, mako, factor, mode, hdr=False, settings=None, hook
             games.deploy(game,CACHE/(kind if opti else releases.cache_key(prior_channel)),old.get("opti"),opti,hook,commit=commit,defaults=bool(ignore))
     else:
         commit(None)
-    if mako:
-        sync_mako_labels({app:game.get("name")})
-    elif launch==current and old.get("mako"):
+    if launch==current and ((not mako and (old.get("mako") or old.get("makoBeforeReset")))
+                           or (mako and not settings["shaders"] and (old.get("settings") or {}).get("shaders"))):
         cleanup_disabled_mako(app)
     if reset and app==elden.APP:
         patreon.reset(HOME)
@@ -695,6 +760,8 @@ class Plugin:
         if operation:
             check["cleanupOperation"] = operation
         settings=games.tuning(data.get("settings"))
+        if not data.get("mako"):
+            settings.update(scaler=False, scalerOnly=False, shaders=False)
         hz = check.pop("displayHz",None)
         if not (type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]):
             hz = await asyncio.to_thread(maintenance.refresh_rate) if data.get("mako") or not running else None
@@ -716,32 +783,45 @@ class Plugin:
                 if game and data.get("mako") and not check["repair"]:
                     base = data["original"]
                     prepared,wrapper = await asyncio.to_thread(games.flatpak_options,base,HOME,game.get("_shortcut_exe",""))
-                    if (prepared!=base or wrapper) and games.flatpak_flags(HOME) not in data["written"]:
+                    if (prepared!=base or wrapper) and games.flatpak_flags(HOME,app=app if data.get("privateToml") else None,diagnostics=settings["presentDiagnostics"]) not in data["written"]:
                         check.update(repair=True,note="Réapplique le profil pour donner accès à MAKO dans Flatpak.")
             except (OSError,ValueError):
                 check["note"]=check.get("note") or "Intégrations externes non vérifiables."
         channel = releases.profile_channel(data)
         if app==elden.APP and not data and releases.matches_kind("nightly",releases.cached_version(CACHE/"nightly")):
             channel = "nightly"
-        return dict(**check,channel=channel,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
+        return dict(**check,needsToml=bool(data.get("mako") and not data.get("privateToml")),channel=channel,patcherVersion=(data.get("opti") or {}).get("patcher",""),refVersion=ref.version(ref_info.get("build")),unconfirmed="pending_from" in data,refMode=ref_info.get("mode",""),settings=settings,hook=data.get("hook",DEFAULT_HOOK),
                     opti=bool(data.get("opti")), mako=data.get("mako",False),
                     version=(data.get("opti") or {}).get("version",""),
                     hdr=data.get("hdr",False),zink=data["zink"] if "zink" in data else games.default_zink(HOME),factor=data.get("factor",DEFAULT_FACTOR),mode=data.get("mode",DEFAULT_MODE))
+
+    async def cleanup_backups(self,token:str):
+        if not isinstance(token,str) or JOB["busy"] or LOCK.locked():
+            return dict(error="busy")
+        async with LOCK:
+            try:
+                return await asyncio.to_thread(retention.manual,CACHE,SETTINGS,token)
+            except (OSError,ValueError,RecursionError):
+                return dict(error="failed")
 
     async def confirm_launch(self,app:str,current:str):
         async with LOCK:
             file,data = state(app)
             if data.get("written")!=current:
                 return False
-            if app==elden.APP and data.get("eldenReset") and not data.get("opti") and not data.get("mako"):
-                if not games.cleanup.archives(CACHE,app):
-                    file.unlink()
-                    return True
             if "pending_from" in data:
                 del data["pending_from"]
                 games.atomic_write(file,json.dumps(data).encode())
-                if data.get("mako") is False:
+                if data.get("mako") is False or (data.get("shaderDigest") and not data["settings"].get("shaders")):
                     await asyncio.to_thread(cleanup_disabled_mako,app)
+            if data.get("opti"):
+                try:
+                    await asyncio.to_thread(retention.after_replacement,CACHE,SETTINGS,app,data)
+                except (OSError,ValueError,KeyError,TypeError,RecursionError):
+                    decky.logger.warning("Sauvegarde externe conservée pour %s",app,exc_info=True)
+            if app==elden.APP and data.get("eldenReset") and not data.get("opti") and not data.get("mako"):
+                if not games.cleanup.archives(CACHE,app):
+                    file.unlink()
             return True
 
     async def update(self, kind:str):
@@ -762,11 +842,11 @@ class Plugin:
             return "retry"
         async with LOCK:
             try:
-                _, data = state(app)
+                file,data,identity = profile_snapshot(app)
                 if not data.get("mako") or not data.get("factor") or "pending_from" in data:
                     return "skip"
                 opts = games.tuning(data.get("settings"))
-                if not opts["realFps"]:
+                if opts["scalerOnly"] or not opts["realFps"]:
                     return "skip"
                 session = await asyncio.to_thread(games.live_session,HOME,app)
                 applied = session.get("applied",{})
@@ -780,8 +860,12 @@ class Plugin:
                         applied.get("multiplier") == games.multiplier(data["factor"],effective)):
                     return "ok"
                 legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
-                await asyncio.to_thread(games.profile,HOME,app,data["factor"],data.get("mode",DEFAULT_MODE),
-                                        opts,legacy=legacy,output_limit=limit,reload=True)
+                if data.get("privateToml"):
+                    await asyncio.to_thread(save_profile,file,data,app,expected=identity,output_limit=limit,
+                                            reload=True,write_shaders=False,partition_opts=opts)
+                else:
+                    await asyncio.to_thread(games.profile,HOME,app,data["factor"],data.get("mode",DEFAULT_MODE),
+                                            opts,legacy=legacy,output_limit=limit,reload=True)
                 return "written"
             except Exception:
                 decky.logger.exception("Synchronisation de la limite Steam")
@@ -799,23 +883,51 @@ class Plugin:
                     return {"error":"Confirme les options Steam avant de modifier MAKO."}
                 if not data.get("mako"):
                     return {"error":"Active MAKO et applique le profil au préalable."}
-                if require_session and not session:
-                    return {"error":"Aucune session MAKO détectée pour ce jeu."}
                 legacy = f"MAKO_PROFILE=legion-{app} " in data.get("written","")
                 previous = data.get("settings")
                 settings = games.tuning(settings if settings is not None else previous)
+                old = games.tuning(previous)
+                if any(settings[k] != old[k] for k in ("shaders","fp16","presentDiagnostics","scaler","scalerOnly",
+                                                        "autoScale","scaleTenths","supersampling")):
+                    return {"error":"Options de profil invalides."}
+                shader_edit = any(settings[k] != old[k] for k in old if k.startswith("shader"))
+                if shader_edit and not settings["shaders"]:
+                    return {"error":"Options de profil invalides."}
+                # vkBasalt watches its own file. Shader-only games need no FG/scaler session.
+                if (settings["shaders"] and (shader_edit or not session)
+                        and factor == data.get("factor",DEFAULT_FACTOR) and mode == data.get("mode",DEFAULT_MODE)
+                        and all(settings[k] == old[k] for k in old if k != "refresh" and not k.startswith("shader"))):
+                    settings["refresh"] = old["refresh"]
+                    shader_file = shaders.path(HOME,app)
+                    if shaders.prefix(shader_file) not in data.get("written",""):
+                        return {"error":"Options de profil invalides."}
+                    with games.rollback_files(shader_file) as mark:
+                        write_shader(shader_file,data,settings)
+                        mark(shader_file)
+                        data["settings"] = settings
+                        games.atomic_write(file,json.dumps(data).encode(),expected=prior_profile)
+                    return {}
+                if require_session and not session:
+                    return {"error":"Aucune session MAKO détectée pour ce jeu."}
                 hz = session.get("display_refresh_hz")
                 limit = session.get("partitioned_output_limit_fps")
                 if session and type(steam_limit) is int and (steam_limit == 0 or 2 <= steam_limit <= games.FPS["targetMax"]):
                     limit = steam_limit
                 display = {}
-                if settings["realFps"]:
+                if not settings["scalerOnly"] and settings["realFps"]:
                     if type(hz) in (float,int) and games.FPS["targetMin"] <= hz <= games.FPS["targetMax"]:
                         settings["refresh"] = round(hz)
                         display.update(refresh=round(hz))
                     display.update(outputLimit=limit)
+                smaa_changed = settings["smaa"] != old["smaa"]
+                sharpness_changed = settings["sharpness"] != old["sharpness"]
+                scaler_edit = settings["scaler"] and (smaa_changed or sharpness_changed)
+                fg_edit = not settings["scalerOnly"] and (
+                    factor != data.get("factor",DEFAULT_FACTOR) or mode != data.get("mode",DEFAULT_MODE)
+                    or any(settings[k] != old[k] for k in old if not k.startswith("shader") and k not in ("smaa","sharpness","refresh")))
                 data.update(factor=factor,mode=mode,settings=settings)
-                await asyncio.to_thread(save_profile,file,data,app,expected=prior_profile,legacy=legacy,output_limit=limit,reload=bool(session))
+                await asyncio.to_thread(save_profile,file,data,app,expected=prior_profile,legacy=legacy,
+                                        output_limit=limit,reload=bool(session),write_shaders=shader_edit)
                 if not session:
                     return {}
                 saved = games._identity(file)
@@ -826,7 +938,8 @@ class Plugin:
         # A saved profile stays saved even if the renderer disappears during confirmation.
         unconfirmed = dict(display,message="Réglage enregistré. Application en jeu non confirmée.")
         try:
-            for _ in range(12):
+            spatial_seen = False
+            for _ in range(25 if scaler_edit else 12):
                 await asyncio.sleep(0.12)
                 current = await asyncio.to_thread(games.live_session,HOME,app,hint=hint)
                 if not current or any(current.get(k)!=session.get(k) for k in ("pid","process_start_ticks","context")):
@@ -835,13 +948,35 @@ class Plugin:
                 if pending.get("process_restart"):
                     return dict(display,message="Réglage enregistré. Relance le jeu pour l’activer.")
                 revision = current.get("state_revision")
-                if revision is not None and revision != session.get("state_revision") and not pending.get("frame_generation_private"):
+                if revision is None or revision == session.get("state_revision"):
+                    continue
+                if scaler_edit:
+                    # A reload can publish the requested profile before the spatial pass is ready.
+                    spatial_seen = True
+                    display["spatial"] = diagnostics.spatial_status(current)
+                    spatial = current.get("spatial_scaling") or {}
+                    applied = current.get("applied",{})
+                    if pending.get("spatial_private") or pending.get("swapchain_recreation") or current.get("error"):
+                        continue
+                    # At native resolution or 1x MAKO can legitimately bypass scaling.
+                    if (smaa_changed or sharpness_changed) and not display["spatial"]["active"]:
+                        continue
+                    if smaa_changed and (spatial.get("anti_aliasing_active") is not settings["smaa"]
+                            or applied.get("scaling_anti_aliasing") is not settings["smaa"]):
+                        continue
+                    if sharpness_changed and abs(applied.get("scaling_sharpness",-1) - settings["sharpness"]/100) > 0.001:
+                        continue
+                if (scaler_edit and not fg_edit) or not pending.get("frame_generation_private"):
                     break
             else:
+                if spatial_seen:
+                    return dict(display,message=unconfirmed["message"])
                 return dict(display,message="Réglage enregistré. Aucune nouvelle confirmation de MAKO.")
             if saved != games._identity(file):
                 return unconfirmed
             applied = current.get("applied",{})
+            if scaler_edit and not fg_edit:
+                return display
             if settings["realFps"]:
                 display.update(appliedReal=applied.get("partitioned_real_fps"), appliedMultiplier=applied.get("multiplier"))
             if (current.get("error") or pending.get("swapchain_recreation") or pending.get("frame_generation_policy")
@@ -850,7 +985,6 @@ class Plugin:
                     or applied.get("frame_generation_enabled") != bool(factor)
                     or (factor and not games.matches(applied,factor,games.partition_settings(settings,limit)))):
                 return dict(display,message=unconfirmed["message"])
-            old = games.tuning(previous)
             for key,field in (("camera","fg_camera_input"),("movement","fg_movement_input"),("boost","fg_motion_boost")):
                 # Renderer 5.8 omits these fields. A fresh reload is enough unless
                 # the renderer explicitly reports a conflicting value.

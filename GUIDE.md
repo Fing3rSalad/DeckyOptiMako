@@ -6,9 +6,38 @@
 
 Quand une mise à jour est disponible, sélectionne le bouton de version en bas du panneau pour lire les notes en anglais avant de télécharger le ZIP. Les flèches permettent de parcourir les notes à la manette. Si le ZIP est déjà présent, OptiMako indique s’il correspond à la publication et conserve le fichier. L’installation reste manuelle dans les réglages développeur de Decky Loader.
 
+## MAKO Scaler
+
+Installe MAKO dans **Composants**. Jeu fermé, choisis **Upscaling → Moteur → MAKO Scaler**. Si tu remplaces OptiScaler, applique le profil pour retirer ses fichiers et modifier les options Steam. La génération d’images reste indépendante dans **Framegen**. Désactive **Génération MAKO** pour utiliser le scaler seul.
+
+Jeu fermé, règle **Suréchantillonnage** puis applique le profil. Pour un jeu en 1280 × 800 avec une cible Gamescope de 1920 × 1200, voici les résolutions attendues sur une surface compatible.
+
+| Suréchantillonnage | Comportement | Sortie |
+|---|---|---|
+| Désactivé par défaut | Jusqu’à 2× sans dépasser la cible Gamescope | 1920 × 1200 |
+| Activé | 2× même au-delà de la cible, avec une charge GPU accrue | 2560 × 1600 |
+
+Les anciens profils conservent leur facteur personnalisé. Modifier le suréchantillonnage remplace ce facteur par 2×. Le réglage **Utiliser FP16** est commun à MAKO Scaler et MAKO FG. Désactive-le pour forcer le FP32 sur ce jeu.
+
+En jeu, **Upscaling** affiche les résolutions source et effective rapportées par MAKO. Pour éviter les ralentissements pendant une bascule, les réglages de résolution restent verrouillés. La netteté et le SMAA restent modifiables quand le scaler est actif. Le SMAA nécessite MAKO Renderer 5.8 ou plus récent et lisse les contours avant agrandissement en SDR uniquement.
+
+## Shaders
+
+Jeu fermé, ouvre **Shaders**, active les shaders et choisis les effets avant d’appliquer le profil. MAKO Renderer fournit vkBasalt et les effets. Tu peux les utiliser seuls, sans activer la génération ni l’agrandissement. Évite les options de lancement MangoHud ou vkBasalt en parallèle.
+
+Les deux menus restent disponibles en jeu. **Anticrénelage final** lisse l’image après l’agrandissement et avant le préréglage. **Doux (FXAA)** adoucit aussi les petits détails. **Net (SMAA)** les préserve davantage. Si tu utilises déjà le SMAA avant agrandissement, commence avec l’anticrénelage final désactivé.
+
+Dans **Préréglage**, essaie **Naturel** pour une légère retouche, **Couleurs vives** pour un jeu terne ou **Image nette** pour une image floue. **HDR doux** et **HDR Look (SDR)** simulent deux intensités de HDR sur une image SDR. **Cinéma** renforce le contraste et atténue les couleurs. **Cel-shading** souligne les contours et ravive les couleurs, y compris sur les interfaces.
+
+**Cel-shading** reprend le principe du [MMJ Cel Shader de MMJuno](https://github.com/libretro/glsl-shaders/blob/master/cel/presets/MMJ_Cel_Shader_variant.glsl) avec les réglages du [port ReShade](https://pastebin.com/yW8RVTGX). Il lisse les textures et simplifie les dégradés. Pour un jeu PS1, essaie une résolution interne de 4× dans l’émulateur.
+
+Le curseur **Intensité** ajuste le rendu de 50 à 150 % par pas de 5 %. Chaque jeu mémorise une intensité par préréglage. Au premier essai, elle vaut 100 %. Si tu changes de préréglage ou choisis **Désactivé**, tu retrouveras ton réglage en revenant dessus. L’anticrénelage reste indépendant.
+
+Choisis **Désactivé** pour comparer avec l’image d’origine tout en conservant l’anticrénelage choisi. Un ancien profil **Personnalisé** conserve ses effets jusqu’à ce que tu choisisses un préréglage. Les changements sont enregistrés par jeu et peuvent provoquer une brève saccade.
+
 ## Elden Ring sur Steam
 
-Après l’installation Steam, lance une première fois le jeu sans mod jusqu’au menu pour qu’il crée sa configuration graphique. Quitte le jeu, ouvre **Elden Ring → Upscaling** et active le profil Elden Ring. La configuration testée sur Legion Go 2 associe OptiScaler Nightly, ERSS-FG 4.14.1 et FSR 4.1.2 Lite. Le profil cible uniquement le jeu Steam 1245620. Il ne concerne pas Nightreign.
+Après l’installation Steam, lance une première fois le jeu sans mod jusqu’au menu pour qu’il crée sa configuration graphique. Quitte le jeu, ouvre **Elden Ring → Upscaling** et sélectionne **OptiScaler** pour activer le profil Elden Ring. La configuration testée sur Legion Go 2 associe OptiScaler Nightly, ERSS-FG 4.14.1 et FSR 4.1.2 Lite. Le profil cible uniquement le jeu Steam 1245620. Il ne concerne pas Nightreign.
 
 1. Sélectionne **Créer le raccourci Patreon d’ERSS-FG**. Passe en mode Bureau, ouvre **Téléchargements** et clique sur **ERSS-FG Patreon.desktop**. Connecte-toi avec un compte Patreon gratuit et ouvre la dernière publication ERSS dans la [collection de huutaiii](https://www.patreon.com/collection/170306?view=expanded). Choisis le fichier **ERSS-FG** (`ERSS-FG-v*-Releases.7z` ou `ERSS-FG-v*-Release.7z`). Laisse l’archive dans **Téléchargements** sans l’extraire et reviens en mode Jeu. OptiMako fournit le mot de passe automatiquement lors de l’import.
 2. À la première installation, applique le profil pour importer la version la plus récente détectée. Pour une mise à jour ultérieure, choisis **Mettre à jour vers…** sur la page du jeu puis applique le profil. Le lanceur charge ERSS-FG via `D3D12.dll` et OptiScaler via `winmm.dll`. Le correctif 16/10 est actif par défaut. Désactive-le sur écran 16/9.
@@ -51,7 +80,11 @@ Pour une installation FSR4Lite, OptiMako vérifie le manifeste local, la DLL de 
 
 Avant de confirmer le nettoyage, vérifie la liste des fichiers et la ligne Steam proposées. Sans manifeste FSR4Lite, le nettoyage des fichiers nécessite une DLL de chargement reconnue. Si seuls des éléments ambigus subsistent, vérifie-les avec le gestionnaire d’origine.
 
-Le nettoyage conserve les fichiers retirés et la commande précédente dans `external-backups/APPID-…/` sous les données OptiMako. Si une restauration échoue, OptiMako poursuit les autres copies et indique les fichiers à vérifier. Pour une restauration manuelle, jeu fermé, consulte `restore.json` et recopie les fichiers de `files/` aux chemins relatifs indiqués, sans écraser un mod ou une mise à jour. Rétablis la ligne Steam seulement si elle est toujours adaptée. Garde ces copies privées. Elles peuvent contenir des options personnelles. Le moteur MAKO partagé et les réglages de l’autre gestionnaire sont conservés. Celui-ci peut réactiver son intégration.
+Le nettoyage enregistre les fichiers retirés et la commande précédente dans `external-backups/APPID-…/` sous les données OptiMako. Si une restauration échoue, OptiMako poursuit les autres copies et indique les fichiers à vérifier. Pour une restauration manuelle, jeu fermé, consulte `restore.json` et recopie les fichiers de `files/` aux chemins relatifs indiqués, sans écraser un mod ou une mise à jour. Rétablis la ligne Steam seulement si elle est toujours adaptée. Garde ces copies privées. Elles peuvent contenir des options personnelles. Le moteur MAKO partagé et les réglages de l’autre gestionnaire sont conservés. Celui-ci peut réactiver son intégration.
+
+Après le retrait d’une installation externe d’OptiScaler, les nouvelles copies complètes sont temporaires. Quand Steam confirme les options du même jeu et qu’OptiMako vérifie le remplacement d’OptiScaler dans le même dossier, les anciennes DLL et les journaux reconnus sont retirés. Les préférences INI externes restent dans `files/`, avec leur inventaire et l’ancienne commande dans `preferences.json`. Elles restent distinctes de la dernière sauvegarde de préférences gérée dans `recovery/`.
+
+Jeu fermé, **Composants → Nettoyer les sauvegardes…** calcule l’espace récupérable et présente les jeux concernés avant confirmation. Les copies antérieures à la beta19 nécessitent cette action manuelle. Une copie nettoyée ne permet plus de restaurer l’installation complète. Une archive incomplète, modifiée, contenant un fichier inconnu ou liée à un conflit reste protégée. Si les fichiers changent après l’aperçu, relance l’analyse. Les caches Stable et Nightly, les profils et les sauvegardes MAKO restent en place.
 
 Pour un raccourci hors Steam déjà supprimé, ouvre **Composants → Profils orphelins → À nettoyer**. Le retrait vérifie le dossier et l’inventaire d’origine avant de toucher aux fichiers gérés. En cas de disque inaccessible ou de dossier partagé, vérifie les autres profils et reconnecte les supports. Le nettoyage ne recrée pas le raccourci. Il conserve le profil, que tu peux ensuite supprimer séparément.
 
@@ -200,7 +233,7 @@ Depuis la 0.1.128, si une mise à jour du moteur MAKO a été interrompue après
 
 Quand tu désactives MAKO pour un jeu, OptiMako attend la confirmation des options Steam puis retire le profil `optimako-APPID` de la liste MAKO. Les réglages restent dans OptiMako pour recréer le profil à la réactivation. Au démarrage, OptiMako vérifie aussi les anciens profils désactivés.
 
-Le nettoyage automatique conserve les profils globaux, personnalisés ou impossibles à reproduire à partir des réglages enregistrés. Il est reporté si MAKO est en cours d’utilisation ou si la configuration ne peut pas être vérifiée. Le nettoyage nécessite un lecteur TOML complet et la validation par `mako-cli`. La configuration précédente reste dans `conf.toml.optimako.bak`.
+Lors d’une réinitialisation, OptiMako retire aussi l’ancien profil du jeu dans `conf.toml` après migration vers un TOML individuel, si les réglages enregistrés permettent de le reproduire. Le profil global sélectionné et les profils personnalisés restent en place. Le fichier de lancement `optimako-APPID.conf` est retiré après confirmation Steam si son empreinte correspond à la copie générée. Les anciens fichiers sans empreinte doivent correspondre exactement aux réglages de lancement enregistrés. Il est reporté si MAKO est en cours d’utilisation ou si la configuration ne peut pas être vérifiée. Le nettoyage nécessite un lecteur TOML complet et la validation par `mako-cli`. La configuration précédente reste dans `conf.toml.optimako.bak`.
 
 Si le retrait d’un profil orphelin échoue, conserve le dossier `.optimako-forget-…` indiqué dans `~/.config/mako-render/`. Compare les lanceurs de `old/` avec les fichiers en place avant de rétablir un original. Vérifie également `conf.toml` et sa copie `conf.toml.optimako.bak`. Un profil encore sélectionné comme profil global dans MAKO doit être désélectionné avant son retrait.
 

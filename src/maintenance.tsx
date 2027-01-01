@@ -5,7 +5,7 @@ import { disableBatch } from "./disableAll";
 import { Router, showModal } from "@decky/ui";
 import { PickerModal } from "./components/PickerModal";
 import { confirmation } from "./dialogs";
-import { cleanupShortcut, disableProfile, confirmLaunch, recoverMakoUpdate, forgetProfile } from "./backend";
+import { backupCleanup, cleanupShortcut, disableProfile, confirmLaunch, recoverMakoUpdate, forgetProfile } from "./backend";
 import { steamTitle } from "./steamTitle";
 import {
   activeProfiles,
@@ -19,7 +19,7 @@ import {
   runComponentAction,
 } from "./state/session";
 import { isShortcut, readLaunchOptions, writeLaunchOptions } from "./launchOptions";
-import { parts, timing, type Part, type Orphan } from "./model";
+import { backupSize, parts, timing, type Part, type Orphan } from "./model";
 import type { Panel } from "./state/panel";
 
 export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>, error: () => void) {
@@ -109,6 +109,38 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
+  async function cleanupBackups(token = ""): Promise<void> {
+    if (Router.MainRunningApp) return say(t("Ferme le jeu avant de continuer."));
+    wait(true);
+    say(token ? "" : t("Recherche des sauvegardes…"));
+    try {
+      const result = await backupCleanup(token);
+      say("");
+      if ("error" in result) {
+        if (result.error === "changed") return say(t("La liste a changé. Réessaie."));
+        return say(result.error === "busy" ? t("Nettoyage indisponible.") :
+          t("Nettoyage interrompu. Vérifie les fichiers et les sauvegardes."));
+      }
+      if (token) return success(t("Nettoyage terminé · environ {0} libérés.", backupSize(result.bytes)));
+      if (!ref.current?.isConnected || !viewed.read() || Router.MainRunningApp) return;
+      if (!result.count) return success(t("Aucune sauvegarde à nettoyer."));
+      confirm(
+        t("Libérer environ {0} ?", backupSize(result.bytes)),
+        <>
+          <div>{t("Copies externes d’OptiScaler · {0}", result.count)}</div>
+          <p>{result.apps.map(id => steamTitle(id) || id).join(", ")}</p>
+          {t("Les anciennes DLL et les journaux seront supprimés définitivement. La restauration complète de ces copies deviendra impossible. Les préférences INI, les jeux et les caches seront conservés.")}
+        </>,
+        t("Nettoyer"),
+        () => cleanupBackups(result.token)
+      );
+    } catch {
+      error();
+    } finally {
+      wait(false);
+    }
+  }
+
   async function cleanupProfiles() {
     wait(true);
     try {
@@ -216,6 +248,6 @@ export function maintenanceActions(panel: Panel, ref: RefObject<HTMLDivElement>,
       wait(false);
     }
   }
-  return { componentAction, recoverMako, cleanupProfiles, disableAll };
+  return { componentAction, recoverMako, cleanupProfiles, cleanupBackups, disableAll };
 }
 export type Maintenance = ReturnType<typeof maintenanceActions>;

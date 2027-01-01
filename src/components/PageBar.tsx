@@ -1,10 +1,10 @@
 import { t } from "../i18n.ts";
 import { Focusable } from "@decky/ui";
 import type { RefObject } from "react";
-import { LuBoxes, LuLayers, LuMaximize } from "react-icons/lu";
+import { LuBoxes, LuLayers, LuMaximize, LuPalette } from "react-icons/lu";
 import { adjacentPage, type Page } from "../model";
 
-const icons = { Framegen: LuLayers, Upscaling: LuMaximize, Composants: LuBoxes };
+const icons = { Framegen: LuLayers, Upscaling: LuMaximize, Shaders: LuPalette, Composants: LuBoxes };
 
 export function PageBar({
   page, profileName, currentPage, navigate, update,

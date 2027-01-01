@@ -56,12 +56,341 @@ class Reliability(unittest.TestCase):
     def apply(self,line="",opti=True,mako=False,hook="dxgi.dll"):
         return main.apply("45",line,opti,mako,2,"balanced",hook=hook)["launch"]
 
+    def test_shader_only_profile_live_and_removal(self):
+        plugin = main.Plugin()
+        self.runner.with_name("mako-cli").touch()
+        for lib in ("lib","lib32"):
+            vk = self.home/".local"/lib/"vkbasalt/libvkbasalt.so"
+            vk.parent.mkdir(parents=True)
+            vk.touch()
+        folder = self.home/".local/share/mako-render/vkbasalt-shaders"
+        folder.mkdir(parents=True)
+        for name in ("ReShade.fxh","FakeHDR.fx","Curves.fx"):
+            (folder/name).touch()
+        opts = games.tuning(dict(shaders=True,scalerOnly=True,shaderChain="makoHDRLook:makoCurves",
+                                 shaderAA="smaa",shaderSharpen="dls"))
+        shader_file = games.shaders.path(self.home,"45")
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            base = "FOO=1 %command% -windowed"
+            line = main.apply("45",base,False,True,2,"balanced",settings=opts)["launch"]
+            self.assertIn(games.shaders.prefix(shader_file),line)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertIn("effects = smaa:makoHDRLook:makoCurves:dls",shader_file.read_text())
+            self.assertIn("dlsDenoise = 0.20",shader_file.read_text())
+            conf = (self.conf/"optimako-45.toml").read_text()
+            self.assertIn("frame_generation_provisioned = false",conf)
+            self.assertIn("scaling_enabled = false",conf)
+            live = dict(opts,shaderChain="makoCurves:makoHDRLook",shaderPower=155,refresh=60)
+            with patch.object(games,"live_session",return_value={}):
+                self.assertEqual(asyncio.run(plugin.live_mako("45",2,"balanced",live)),{})
+                self.assertIn("error",asyncio.run(plugin.live_mako("45",2,"balanced",dict(live,shaders=False,scalerOnly=False))))
+            self.assertIn("effects = smaa:makoCurves:makoHDRLook:dls",shader_file.read_text())
+            self.assertIn("_484452506f776572_0 = 1.550",shader_file.read_text())
+            self.assertEqual(json.loads(self.file.read_text())["settings"]["shaderPower"],155)
+            with patch.object(games,"live_session",return_value={}):
+                self.assertEqual(asyncio.run(plugin.live_mako("45",2,"balanced",dict(live,shaderIntensity=50))),{})
+            self.assertIn("_484452506f776572_0 = 1.275",shader_file.read_text())
+            remembered = dict(live,shaderChain="optiMakoCel",shaderIntensity=150,shaderIntensity_hdr=50)
+            with patch.object(games,"live_session",return_value={}):
+                self.assertEqual(asyncio.run(plugin.live_mako("45",2,"balanced",remembered)),{})
+            saved = main.state("45")[1]["settings"]
+            self.assertEqual((saved["shaderIntensity_hdr"],saved["shaderIntensity"]),(50,150))
+            self.assertIn(f"_{b'Intensity'.hex()}_0 = 1.500",shader_file.read_text())
+            self.assertIn("effects = smaa:optiMakoCel:dls",shader_file.read_text())
+            self.assertEqual((self.conf/"optimako-45.toml").read_text(),conf)
+            self.assertEqual(games.original_options("45",line+" -extra",json.loads(self.file.read_text()),self.home),base+" -extra")
+            self.assertEqual(self.apply(line,opti=False),base)
+            self.assertTrue(shader_file.exists())
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+            self.assertFalse(shader_file.exists())
+
+    def shader_fixture(self):
+        self.runner.with_name("mako-cli").touch()
+        for lib in ("lib","lib32"):
+            vk = self.home/".local"/lib/"vkbasalt/libvkbasalt.so"
+            vk.parent.mkdir(parents=True,exist_ok=True)
+            vk.touch()
+        return games.shaders.path(self.home,"45")
+
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_reset_mako_after_steam_confirmation(self):
+        plugin = main.Plugin()
+        shader = self.shader_fixture()
+        other = games.shaders.path(self.home,"46")
+        other.write_bytes(b"personal")
+        conf = self.conf/"optimako-45.toml"
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            for scaler,shaders,only in [(True,False,True),(False,True,True),(True,True,False),(False,True,False)]:
+                with self.subTest(scaler=scaler,shaders=shaders,only=only):
+                    opts = games.tuning(dict(scaler=scaler,shaders=shaders,scalerOnly=only,
+                                             sharpness=42,shaderChain="optiMakoCel"))
+                    line = main.apply("45","-windowed",False,True,3,"quality",settings=opts)["launch"]
+                    self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+                    if only:  # Upgrade from beta11 without a stored file hash.
+                        old = main.state("45")[1]
+                        old.pop("shaderDigest",None)
+                        self.file.write_text(json.dumps(old))
+                    base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+                    self.assertEqual(base,"-windowed")
+                    self.assertFalse(asyncio.run(plugin.confirm_launch("45",line)))
+                    main.cleanup_disabled_mako()
+                    self.assertIn("optimako-45",conf.read_text())
+                    self.assertEqual(shader.exists(),shaders)
+                    self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+                    self.assertFalse(conf.exists())
+                    self.assertFalse(shader.exists())
+                    self.assertEqual(other.read_bytes(),b"personal")
+                    saved = main.state("45")[1]
+                    self.assertEqual(saved["settings"],games.tuning())
+                    self.assertNotIn("makoBeforeReset",saved)
+                    self.assertNotIn("shaderDigest",saved)
+
+    @unittest.skipUnless(games.tomllib,"requires TOML parser")
+    def test_reset_preserves_modified_shader_and_retries_protected_profile(self):
+        plugin = main.Plugin()
+        shader = self.shader_fixture()
+        opts = games.tuning(dict(shaders=True,scalerOnly=True))
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line = main.apply("45","",False,True,3,"quality",settings=opts)["launch"]
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            conf = self.conf/"optimako-45.toml"
+            before = conf.read_bytes()
+            base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+            conf.write_bytes(before+b"custom = true\n")
+            shader.write_bytes(shader.read_bytes()+b"# personal\n")
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+            self.assertIn("optimako-45",conf.read_text())
+            conf.write_bytes(before)
+            main.cleanup_disabled_mako()
+            self.assertFalse(conf.exists())
+            self.assertTrue(shader.read_bytes().endswith(b"# personal\n"))
+
+    def test_disable_shaders_keeps_framegen(self):
+        plugin = main.Plugin()
+        shader = self.shader_fixture()
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line = main.apply("45","",False,True,2,"balanced",settings={"shaders":True})["launch"]
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            base = self.apply(line,False,True)
+            self.assertTrue(shader.exists())
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+            self.assertFalse(shader.exists())
+            self.assertNotIn("shaderDigest",main.state("45")[1])
+            self.assertIn("optimako-45",(self.conf/"optimako-45.toml").read_text())
+
+    def test_shader_layer_matches_running_process(self):
+        host = self.home/"123"
+        host.mkdir()
+        (host/"maps").write_text("layer /usr/lib/vkbasalt/libvkbasalt.so\n")
+        session = dict(pid=123,process_start_ticks=456)
+        with patch.object(games,"process_ticks",return_value=456):
+            self.assertTrue(main.diagnostics.shader_layer_loaded(session,self.home))
+            self.assertIsNone(main.diagnostics.shader_layer_loaded(dict(session,process_start_ticks=457),self.home))
+            (host/"maps").write_text("layer /usr/lib/libother.so\n")
+            self.assertFalse(main.diagnostics.shader_layer_loaded(session,self.home))
+
+    def test_bundled_cel_shading(self):
+        opts = games.tuning(dict(shaderAA="smaa",shaderChain="optiMakoCel"))
+        config = games.shaders.render(self.home,opts).decode()
+        self.assertIn("effects = smaa:optiMakoCel\n",config)
+        path = Path(json.loads(config.split("optiMakoCel = ")[1].splitlines()[0]))
+        self.assertTrue(path.is_absolute() and path.is_file())
+        self.assertEqual(path.name,"OptiMakoCel.fx")
+        self.assertIn(f"_{b'Intensity'.hex()}_0 = 1.000",config)
+        strong = games.shaders.render(self.home,dict(opts,shaderIntensity=150)).decode()
+        self.assertIn(f"_{b'Intensity'.hex()}_0 = 1.500",strong)
+
+    def test_shader_intensity(self):
+        folder = self.home/".local/share/mako-render/vkbasalt-shaders"
+        folder.mkdir(parents=True)
+        for name in ("ReShade.fxh","Vibrance.fx","Curves.fx","Clarity.fx"):
+            (folder/name).touch()
+        opts = games.tuning(dict(shaderChain="makoCurves:makoVibrance:makoClarity",shaderIntensity=150,
+                                 shaderContrast=24,shaderVibrance=-12,shaderClarity=18,
+                                 shaderSharpen="cas",shaderSharpness=25))
+        config = games.shaders.render(self.home,opts).decode()
+        for uniform,value in [("Contrast","0.360"),("Vibrance","-0.180"),("Strength","0.270")]:
+            self.assertIn(f"_{uniform.encode().hex()}_0 = {value}",config)
+        self.assertIn("casSharpness = 0.38",config)
+
+    def test_legacy_cel_shading(self):
+        folder = self.home/".local/share/mako-render/vkbasalt-shaders"
+        folder.mkdir(parents=True)
+        for name in ("ReShade.fxh","Vibrance.fx","Cartoon.fx"):
+            (folder/name).touch()
+        opts = games.tuning(dict(shaderAA="fxaa",shaderChain="makoVibrance:makoCartoon",shaderVibrance=18))
+        config = games.shaders.render(self.home,opts).decode()
+        self.assertIn("effects = fxaa:makoVibrance:makoCartoon",config)
+        for uniform,value in [("Power","1.150"),("EdgeSlope","1.000")]:
+            self.assertIn(f"makoShader_{b'makoCartoon'.hex()}_{uniform.encode().hex()}_0 = {value}",config)
+
+    def test_shader_validation(self):
+        for invalid in [dict(shaderIntensity=49),dict(shaderIntensity=151),
+                        dict(shaderIntensity_hdr=151),dict(shaderIntensity_cel=True),
+                        dict(shaderPower=801),dict(shaderAA="cas"),dict(shaderSharpness=True),
+                        dict(shaderChain="makoCurves:makoCurves"),dict(shaderChain="../x.fx"),
+                        dict(shaderChain="makoClarity\neffects = cas"),dict(shaderContrast=-101)]:
+            with self.assertRaises(ValueError):
+                games.tuning(invalid)
+        for base in ("MANGOHUD=1 %command%","ENABLE_VKBASALT=1 %command%","mangohud %command%"):
+            with self.assertRaises(ValueError):
+                games.options(base,"45",self.runner,False,True,shader_config=self.conf/"test.conf")
+
+    def test_scaler_switch_and_cleanup(self):
+        plugin = main.Plugin()
+        self.runner.with_name("mako-cli").touch()
+        conf = self.conf/"optimako-45.toml"
+        settings = dict(scaler=True, scalerOnly=True, scaleTenths=12, sharpness=0, smaa=True,
+                        supersampling=True, realFps=48, cap=42, reserve=5)
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line = self.apply()
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertTrue((self.folder/"dxgi.dll").exists())
+            line = main.apply("45",line,False,True,3,"balanced",settings=settings)["launch"]
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertFalse((self.folder/"dxgi.dll").exists())
+            self.assertNotIn("WINEDLLOVERRIDES",line)
+            self.assertIn("MAKO_PROFILE=optimako-45 ",line)
+            def rendered():
+                return games.tomllib.loads(conf.read_text())["profile"][-1]
+            p = rendered()
+            for k,v in dict(scaling_enabled=True, scaling_method="mako", scaling_anti_aliasing=True,
+                    scaling_factor=1.2, scaling_sharpness=0.0, scaling_supersampling=True,
+                    frame_generation_provisioned=False, frame_generation_enabled=False,
+                    base_fps_cap=0, gpu_headroom_percent=0, partitioned_real_fps=0).items():
+                self.assertEqual(p[k],v,k)
+            self.assertEqual(main.state("45")[1]["settings"]["realFps"],48)
+            self.assertEqual(asyncio.run(plugin.sync_partition("45",60)),"skip")
+            with self.assertRaises(ValueError):
+                main.apply("45",line,True,True,3,"balanced",settings=settings)
+            self.assertEqual(rendered(),p)
+            settings.update(scalerOnly=False)
+            self.assertEqual(main.apply("45",line,False,True,3,"balanced",settings=settings)["launch"],line)
+            self.assertTrue(rendered()["frame_generation_provisioned"])
+            self.assertTrue(rendered()["frame_generation_enabled"])
+            self.assertTrue(rendered()["scaling_enabled"])
+            self.assertEqual(rendered()["partitioned_real_fps"],48)
+            base = self.apply(line,False,False)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+            self.assertFalse(conf.exists())
+
+    def test_live_scaler_without_frame_generation(self):
+        opts = games.tuning(dict(scaler=True,scalerOnly=True))
+        data = dict(mako=True,settings=opts)
+        base = dict(pid=42,state_revision=1,frame_generation_active=False)
+        current = dict(base,state_revision=2,spatial_scaling=dict(active=True,anti_aliasing_active=True),
+                       applied=dict(scaling_anti_aliasing=True,scaling_sharpness=0.55,frame_generation_enabled=False))
+        with (patch.object(main,"state",return_value=(self.file,data)), patch.object(main,"save_profile") as save,
+              patch.object(main.asyncio,"sleep"), patch.object(games,"live_session",side_effect=[base,base,current])):
+            plugin = main.Plugin()
+            refused = asyncio.run(plugin.live_mako("45",2,"balanced",dict(opts,scalerOnly=False)))
+            self.assertIn("error",refused)
+            save.assert_not_called()
+            result = asyncio.run(plugin.live_mako("45",2,"balanced",dict(opts,smaa=True,sharpness=55)))
+            self.assertTrue(result["spatial"]["smaa"])
+            self.assertNotIn("message",result)
+            save.assert_called_once()
+
+    def test_live_smaa_waits_for_actual_spatial_pass_with_framegen(self):
+        for enabled,settles in ((True,True),(False,True),(True,False)):
+            opts = games.tuning(dict(scaler=True,smaa=not enabled,realFps=72))
+            data = dict(mako=True,settings=opts,factor=2,mode="balanced")
+            base = dict(pid=42,state_revision=1,frame_generation_active=True)
+            early = dict(base,state_revision=2,pending=dict(spatial_private=True),
+                         spatial_scaling=dict(active=True,anti_aliasing_active=not enabled),
+                         applied=dict(scaling_anti_aliasing=enabled,scaling_sharpness=0.800000012))
+            waiting = dict(early,pending={})
+            final = dict(waiting,spatial_scaling=dict(active=True,anti_aliasing_active=enabled))
+            reports = [base,early,waiting]+[final if settles else waiting]*25
+            with (patch.object(main,"state",return_value=(self.file,data)), patch.object(main,"save_profile"),
+                  patch.object(main.asyncio,"sleep"), patch.object(games,"live_session",side_effect=reports)):
+                result=asyncio.run(main.Plugin().live_mako("45",2,"balanced",dict(opts,smaa=enabled)))
+                self.assertEqual(result["spatial"]["smaa"],enabled if settles else not enabled)
+                self.assertEqual("message" in result,not settles)
+
+    def test_closed_game_scaling_defaults_and_legacy_profiles(self):
+        for values, expected in [
+                ({},(2.0,False)), (dict(supersampling=True),(2.0,True)),
+                (dict(autoScale=True,scaleTenths=15,supersampling=True),(2.0,False)),
+                (dict(scaleTenths=13,supersampling=True),(1.3,True)),
+                (dict(autoScale=False,scaleTenths=10),(1.0,False))]:
+            opts = games.tuning(dict(scaler=True,**values))
+            self.assertEqual(games.scaling_options(opts),expected)
+            section = games.profile_section("optimako-45",2,"balanced",opts)
+            self.assertIn(f"scaling_factor = {expected[0]:.1f}",section)
+            self.assertIn(f"scaling_supersampling = {str(expected[1]).lower()}",section)
+            for k,v in values.items():
+                self.assertEqual(opts[k],v)
+
+    def test_live_resolution_locked_even_without_session_requirement(self):
+        for solo in (False,True):
+            opts = games.tuning(dict(scaler=True,scalerOnly=solo,fp16=False))
+            data = dict(mako=True,settings=opts,factor=2,mode="balanced")
+            session = dict(pid=42,process_start_ticks=12,frame_generation_active=not solo)
+            with (patch.object(main,"state",return_value=(self.file,data)), patch.object(main,"save_profile") as save,
+                  patch.object(games,"live_session",return_value=session), patch.object(games,"profile") as write):
+                for delta in (dict(autoScale=True),dict(scaleTenths=10),dict(supersampling=True),
+                              dict(scaler=False,scalerOnly=False),dict(scalerOnly=not solo)):
+                    for require in (True,False):
+                        result = asyncio.run(main.Plugin().live_mako("45",2,"balanced",dict(opts,**delta),require))
+                        self.assertIn("error",result)
+                save.assert_not_called()
+                write.assert_not_called()
+
+    def test_legacy_scaler_live_edit_preserves_factor_and_fg(self):
+        self.runner.with_name("mako-cli").touch()
+        with (patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)),
+              patch.object(main.asyncio,"sleep")):
+            for auto in (False,True):
+                self.check_legacy_scaler(auto)
+
+    def check_legacy_scaler(self,auto):
+        conf = games.game_config(self.home,"45")
+        conf.unlink(missing_ok=True)
+        opts = games.tuning(dict(scaler=True,fp16=False,autoScale=auto,scaleTenths=13,
+                                 supersampling=True,realFps=72))
+        data = dict(mako=True,original="",written="",privateToml=True,settings=opts,factor=2,mode="balanced")
+        main.save_profile(self.file,data,"45",expected=games._identity(self.file))
+        before = conf.read_text()
+        base = dict(pid=42,context=1,process_start_ticks=10,state_revision=1,frame_generation_active=True)
+        current = dict(base,state_revision=2,spatial_scaling=dict(active=True,anti_aliasing_active=True),
+                       applied=dict(scaling_anti_aliasing=True,scaling_sharpness=0.55,frame_generation_enabled=True))
+        new = dict(opts,smaa=True,sharpness=55)
+        with (patch.object(games,"live_session",side_effect=[base,current]),
+              patch.object(games,"profile",wraps=games.profile) as write):
+            result = asyncio.run(main.Plugin().live_mako("45",2,"balanced",new))
+            self.assertTrue(result["spatial"]["smaa"])
+            write.assert_called_once()
+            self.assertEqual(write.call_args.args[2],2)
+        self.assertEqual(conf.read_text(),before.replace("scaling_sharpness = 0.80","scaling_sharpness = 0.55")
+                         .replace("scaling_anti_aliasing = false","scaling_anti_aliasing = true"))
+        saved = json.loads(self.file.read_text())
+        self.assertEqual(saved["settings"],new)
+        self.assertEqual(saved["tomlDigest"],games.amd.sha256_file(conf))
+
+    def test_scaler_settings_and_runtime(self):
+        for invalid in [dict(autoScale=1),dict(scaleTenths=9),dict(scaleTenths=21),dict(scaleTenths=15.0),
+                        dict(sharpness=-1),dict(sharpness=101),dict(smaa=1),dict(scalerOnly=True)]:
+            with self.assertRaises(ValueError):
+                games.tuning(invalid)
+        data = dict(mako=True,settings=dict(scaler=True,scalerOnly=True,smaa=True))
+        spatial = dict(active=True,source_width=1280,source_height=800,presentation_width=1920,
+                       presentation_height=1200,anti_aliasing_active=False)
+        session = dict(spatial_scaling=spatial,frame_generation_unavailable=True)
+        with patch.object(games,"live_session",return_value=session):
+            check = main.diagnostics.inspect(self.home,self.home,"45",data,True)
+            self.assertIn("MAKO",check["loaded"])
+            self.assertEqual(check["spatial"],dict(active=True,resolution="1280×800 → 1920×1200",smaa=False))
+
     def test_mako_display_name_and_existing_profiles(self):
         self.game["name"]="Étoile 'Ω'"
         self.runner.with_name("mako-cli").touch()
         with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
             line=self.apply(opti=False,mako=True)
         self.assertIn("MAKO_PROFILE=optimako-45 ",line)
+        # Legacy global profiles still receive labels on startup.
+        (self.conf/"conf.toml").write_bytes((self.conf/"optimako-45.toml").read_bytes())
+        main.sync_mako_labels()
         meta=self.conf/"profile-metadata.json"
         label="OptiMako - Étoile 'Ω' (45)"
         self.assertEqual(json.loads(meta.read_bytes())["profiles"]["optimako-45"]["display_name"],label)
@@ -106,7 +435,7 @@ class Reliability(unittest.TestCase):
     def test_prune_mako_after_confirmation_and_recreate(self):
         self.runner.with_name("mako-cli").touch()
         plugin=main.Plugin()
-        conf=self.conf/"conf.toml"
+        conf=self.conf/"optimako-45.toml"
         meta=self.conf/"profile-metadata.json"
         with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
             line=self.apply(opti=False,mako=True)
@@ -117,13 +446,114 @@ class Reliability(unittest.TestCase):
             self.assertFalse(asyncio.run(plugin.confirm_launch("45",line)))
             self.assertEqual(conf.read_bytes(),original)
             self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
-            self.assertNotIn("optimako-45",conf.read_text())
-            self.assertNotIn("optimako-45",json.loads(meta.read_bytes())["profiles"])
-            self.assertEqual((self.conf/"conf.toml.optimako.bak").read_bytes(),original)
+            self.assertFalse(conf.exists())
+            self.assertFalse(meta.exists())
+            self.assertFalse((self.conf/"conf.toml.optimako.bak").exists())
             self.assertFalse(main.state("45")[1]["mako"])
             self.assertEqual(self.apply(base,False,True),line)
             self.assertEqual(conf.read_bytes(),original)
-            self.assertIn("optimako-45",json.loads(meta.read_bytes())["profiles"])
+            self.assertFalse(meta.exists())
+
+    def beta17_fixture(self):
+        self.runner.with_name("mako-cli").touch()
+        opts = games.tuning(dict(scaler=True,scalerOnly=True))
+        line = main.apply("45","--launcher-skip",False,True,2,"balanced",settings=opts)["launch"]
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+        data = main.state("45")[1]
+        launcher = self.conf/"optimako-45.conf"
+        self.assertEqual(data.pop("launcherDigest"),games.amd.sha256_file(launcher))
+        self.file.write_text(json.dumps(data))
+        conf = self.conf/"conf.toml"
+        conf.write_text('version = 2\ncurrent_profile = "mako"\n[[profile]]\nname = "mako"\n'
+                        +games.profile_section("optimako-45",2,"balanced",opts)
+                        +games.profile_section("optimako-46",2,"balanced",opts))
+        return line,launcher,conf
+
+    @patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0))
+    def test_beta17_reset_after_reapply_preserves_witness(self,_):
+        line,launcher,conf = self.beta17_fixture()
+        meta = self.conf/"profile-metadata.json"
+        witness = {"display_name":"Personal"}
+        meta.write_text(json.dumps({"version":1,"profiles":{"optimako-45":{"display_name":"OptiMako - Game (45)"},
+                                                            "optimako-46":witness}}))
+        other = self.conf/"optimako-46.conf"
+        other.write_bytes(launcher.read_bytes())
+        expected = games.without_profile(conf.read_text(),"optimako-45")
+        plugin = main.Plugin()
+        line = main.apply("45",line,False,True,3,"quality",hdr=True)["launch"]
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+        base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+        self.assertEqual(base,"--launcher-skip")
+        self.assertFalse(asyncio.run(plugin.confirm_launch("45",line)))
+        main.cleanup_disabled_mako()
+        self.assertTrue(launcher.exists())
+        self.assertIn("optimako-45",conf.read_text())
+        with patch.object(games,"live_session",return_value={"pid":1}):
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+        self.assertTrue(launcher.exists())
+        self.assertIn("optimako-45",conf.read_text())
+        main.cleanup_disabled_mako()
+        self.assertFalse(launcher.exists())
+        self.assertFalse((self.conf/"optimako-45.toml").exists())
+        self.assertEqual(conf.read_text(),expected)
+        self.assertEqual(json.loads(meta.read_bytes())["profiles"],{"optimako-46":witness})
+        self.assertTrue(other.is_file())
+        self.assertNotIn("launcherDigest",main.state("45")[1])
+        self.assertNotIn("makoBeforeReset",main.state("45")[1])
+        self.apply(base,False,True)
+        self.assertTrue(launcher.exists())
+
+    @patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0))
+    def test_beta17_direct_reset_and_custom_global(self,_):
+        line,launcher,conf = self.beta17_fixture()
+        custom = conf.read_text().replace("scaling_sharpness = 0.80","scaling_sharpness = 0.31",1)
+        conf.write_text(custom)
+        base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",base)))
+        self.assertFalse(launcher.exists())
+        self.assertEqual(conf.read_text(),custom)
+
+    @patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0))
+    def test_beta17_custom_launcher_not_adopted(self,_):
+        line,launcher,conf = self.beta17_fixture()
+        custom = launcher.read_bytes()+b"# personal\n"
+        launcher.write_bytes(custom)
+        with self.assertRaises(ValueError):
+            self.apply(line,False,True)
+        base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",base)))
+        self.assertEqual(launcher.read_bytes(),custom)
+        self.assertNotIn("optimako-45",conf.read_text())
+
+    @patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0))
+    def test_launcher_edit_while_waiting_for_steam(self,_):
+        self.runner.with_name("mako-cli").touch()
+        line = self.apply("",False,True)
+        plugin = main.Plugin()
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+        launcher = self.conf/"optimako-45.conf"
+        base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+        launcher.write_bytes(b"version=1\ndisable_hdr_exposure=0\n")
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+        main.cleanup_disabled_mako()
+        with self.assertRaises(ValueError):
+            self.apply(base,False,True)
+        self.assertEqual(launcher.read_bytes(),b"version=1\ndisable_hdr_exposure=0\n")
+
+    @patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0))
+    def test_beta17_direct_reset_and_metadata_protection(self,_):
+        line,launcher,conf = self.beta17_fixture()
+        meta = self.conf/"profile-metadata.json"
+        meta.write_text(json.dumps({"version":1,"profiles":{"optimako-45":{"display_name":"Personal"}}}))
+        base = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",base)))
+        self.assertFalse(launcher.exists())
+        self.assertIn("optimako-45",conf.read_text())
+        self.assertIn("Personal",meta.read_text())
+        meta.unlink()
+        main.cleanup_disabled_mako()
+        self.assertNotIn("optimako-45",conf.read_text())
+        self.assertIn("optimako-46",conf.read_text())
 
     def disabled_mako_fixture(self):
         self.runner.with_name("mako-cli").touch()
@@ -297,7 +727,8 @@ class Reliability(unittest.TestCase):
             self.assertEqual(main.apply(app,line,False,False,2,"balanced",reset=True)["launch"],base)
             self.assertFalse(any(path.exists() for path in targets))
             self.assertTrue(all(path.exists() for path in keep))
-            self.assertFalse(any(p.exists() for p in (launcher,recovery,prefs.parent,base_dir/"ERSS/nested-ERSS.log",
+            self.assertTrue(launcher.exists())  # Untracked launcher is not ours to delete.
+            self.assertFalse(any(p.exists() for p in (recovery,prefs.parent,base_dir/"ERSS/nested-ERSS.log",
                 self.folder/"OptiScaler",self.folder/"OptiScaler.ini",self.folder/"dxgi.dll")))
             self.assertTrue((base_dir/"ERSS/personal.txt").exists())
             self.assertTrue((base_dir/"pre-vc-x64-abcd").exists())
@@ -305,6 +736,7 @@ class Reliability(unittest.TestCase):
             self.assertIn("other",conf.read_text())
             self.assertTrue(asyncio.run(main.Plugin().confirm_launch(app,base)))
             self.assertFalse(file.exists())
+            self.assertTrue(launcher.exists())
             self.assertFalse((self.folder/elden.DIR).exists())
             self.assertTrue((self.folder/"eldenring.exe").exists())
 
@@ -1060,7 +1492,7 @@ class Reliability(unittest.TestCase):
         self.assertEqual(games.Target()._guess_patch_target(self.game)[1],real)
 
     def test_rollback_new_install_and_mako(self):
-        conf=self.conf/"conf.toml"
+        conf=self.conf/"optimako-45.toml"
         conf.write_bytes(b"prior")
         def update(*args,**kwargs):
             conf.write_bytes(b"new")
@@ -1301,17 +1733,17 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         self.assertTrue((self.folder/"dxgi.dll").exists())
 
     def test_missing_mako_launcher_or_config_and_recovery(self):
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").write_text('[[profile]]\nname="optimako-45"\n')):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").write_text('[[profile]]\nname="optimako-45"\n')):
             line=self.apply("--skip",False,True)
             status=lambda:asyncio.run(main.Plugin().game("45"))
             self.assertFalse(status()["repair"])
-            conf=self.conf/"conf.toml"
+            conf=self.conf/"optimako-45.toml"
             conf.unlink()
-            self.assertIn("conf.toml",status()["note"])
+            self.assertIn("absent",status()["note"])
             conf.write_text('[[profile]]\nname="other"\n')
             self.assertTrue(status()["repair"])
             conf.write_text('[[profile]]\nname="optimako-45"\n'*2)
-            self.assertIn("double",status()["note"])
+            self.assertIn("invalide",status()["note"])
             conf.write_text('[[profile]]\nname="legion-45"\n')
             self.assertFalse(main.diagnostics.mako_health(self.home,"45",line.replace("MAKO_PROFILE=optimako","MAKO_PROFILE=legion")))
             (self.conf/"optimako-45.conf").unlink()
@@ -1323,12 +1755,12 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             self.assertEqual(self.apply(line,False,False),"--skip")
 
     def test_manual_prefix_and_suffix_around_both_components(self):
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=self.apply("--skip",mako=True)
         self.assertEqual(self.apply("MANGOHUD=1 "+line+" --v",False),"MANGOHUD=1 %command% --skip --v")
 
     def test_manual_launch_edits_must_not_leave_mako_fragments(self):
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=self.apply("--skip",mako=True)
         before=self.file.read_bytes()
         for edit in (line.replace("%command%",""),"MAKO_PROFILE=optimako-45 "+line,
@@ -1346,7 +1778,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
     def test_flatpak_already_restored_can_be_disabled(self):
         self.game.update(native=True,_shortcut_exe="/usr/bin/flatpak")
         base="run org.example.Game --fullscreen"
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=self.apply(base,False,True)
         self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
         self.assertEqual(self.apply(base,False),base)
@@ -1385,7 +1817,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         exe.write_text('#!/bin/sh\nexec /usr/bin/flatpak run --branch=stable --arch=x86_64 org.example.Game "$@"\n')
         self.game.update(native=True,_shortcut_exe=str(exe))
         base='--launch "Game 2"'
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=main.apply("45",base,False,True,2,"balanced")["launch"]
         self.assertIn('org.example.Game "$@"',line)
         self.assertTrue(line.endswith("%command% "+base))
@@ -1400,17 +1832,18 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         base='"run" "--branch=stable" "--command=prismlauncher" "--file-forwarding" "org.prismlauncher.PrismLauncher" "@@u" "@@" "--launch" "jp"'
         self.assertFalse(games.flatpak_run(base.replace("org.prismlauncher.PrismLauncher","other.app")))
         self.assertTrue(games.flatpak_run("%command% "+base))
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             with patch.object(games,"flatpak_options",return_value=(base,"")):
                 previous=main.apply("45",base,False,True,2,"balanced")["launch"]
         plugin=main.Plugin()
         self.assertTrue(asyncio.run(plugin.confirm_launch("45",previous)))
         self.assertTrue(asyncio.run(plugin.game("45",False,previous))["repair"])
         self.runner.write_text("enable_zink)")
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").write_text('[[profile]]\nname="optimako-45"\n')):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").write_text('[[profile]]\nname="optimako-45"\n')):
             line=main.apply("45",previous,False,True,2,"balanced",zink=True)["launch"]
         self.assertIn('%command% "run" --filesystem=~/.local/share/mako-render/vulkan:ro',line)
         self.assertIn("--env=MAKO_CONFIG=",line)
+        self.assertEqual(line.count("optimako-45.toml"),2)
         self.assertFalse(main.diagnostics.mako_health(main.HOME,"45",line))
         self.runner.unlink()
         wrapped=line.replace("%command%","/bin/sh -c 'exec flatpak run' %command%")
@@ -1432,7 +1865,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             path.touch()
         with self.assertRaisesRegex(ValueError,"Zink"):
             main.apply("45","install org.example.Game",False,True,2,"balanced",zink=True)
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=main.apply("45",base,False,True,2,"balanced",zink=True)["launch"]
             self.assertIn('mako-run',line)
             self.assertIn('%command% "run" --filesystem=',line)
@@ -1447,12 +1880,170 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             self.assertNotIn("zink",off)
             self.assertEqual(games.original_options("45",off,main.state("45")[1],main.HOME),base)
 
+    @patch.object(main.maintenance,"refresh_rate",new=lambda:144)
+    def test_beta13_migration_preserves_global_and_live_updates(self):
+        self.runner.with_name("mako-cli").touch()
+        plugin = main.Plugin()
+        opts = games.tuning(dict(scaler=True,fp16=False,realFps=72,refresh=144))
+        shared = self.conf/"conf.toml"
+        original = ('version = 2\ncurrent_profile = "personal"\n[global]\nallow_fp16 = true\n'
+                    '[[profile]]\nname = "personal"\n'+games.profile_section("optimako-45",2,"balanced",opts)).encode()
+        shared.write_bytes(original)
+        private = games.game_config(self.home,"45")
+        base = "FOO=1 %command% -windowed"
+        import shlex
+        previous = ("MAKO_PROFILE=optimako-45 MAKO_LAUNCH_CONFIG="+shlex.quote(str(self.conf/"optimako-45.conf"))
+                    +" MAKO_NO_FP16=1 FOO=1 "+shlex.quote(str(self.runner))+" %command% -windowed")
+        self.file.parent.mkdir(exist_ok=True)
+        self.file.write_text(json.dumps(dict(name="Game",mako=True,settings=opts,factor=2,mode="balanced",
+                                             written=previous,original=base)))
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            self.assertTrue(asyncio.run(plugin.game("45"))["needsToml"])
+            self.assertFalse(private.exists())
+            line = main.apply("45",previous+" -extra",False,True,2,"balanced",settings=opts)["launch"]
+            self.assertNotIn("MAKO_NO_FP16",line)
+            self.assertIn("MAKO_CONFIG="+shlex.quote(str(private)),line)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertFalse(asyncio.run(plugin.game("45"))["needsToml"])
+            self.assertEqual(main.state("45")[1]["settings"],opts)
+            self.assertNotIn("personal",private.read_text())
+            self.assertIn("allow_fp16 = false",private.read_text())
+            with patch.object(games,"live_session",return_value={}):
+                self.assertEqual(asyncio.run(plugin.live_mako("45",2,"quality",dict(opts,sharpness=52),False)),{})
+            self.assertIn("scaling_sharpness = 0.52",private.read_text())
+            with patch.object(games,"live_session",return_value=dict(display_refresh_hz=144,
+                              applied=dict(frame_generation_enabled=True,partitioned_real_fps=72,multiplier=2))):
+                self.assertEqual(asyncio.run(plugin.sync_partition("45",48)),"written")
+            self.assertIn("partitioned_real_fps = 47",private.read_text())
+            self.assertIn("allow_fp16 = false",private.read_text())
+            restored = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+            self.assertEqual(restored,base+" -extra")
+            self.assertEqual(shared.read_bytes(),original)
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",restored)))
+            self.assertFalse(private.exists())
+            self.assertEqual(shared.read_text(),games.without_profile(original.decode(),"optimako-45"))
+            self.assertEqual((self.conf/"conf.toml.optimako.bak").read_bytes(),original)
+
+    def test_private_toml_protects_manual_changes(self):
+        self.runner.with_name("mako-cli").touch()
+        private = games.game_config(self.home,"45")
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            private.write_bytes(b"personal")
+            with self.assertRaises(ValueError):
+                self.apply("",False,True)
+            self.assertEqual(private.read_bytes(),b"personal")
+            private.unlink()
+            line = self.apply("",False,True)
+            self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+            private.write_bytes(b"# manual edit")
+            with self.assertRaises(ValueError):
+                self.apply(line,False,True)
+            self.assertEqual(private.read_bytes(),b"# manual edit")
+
+    def test_mako_run_private_native(self):
+        self.runner.rename(self.runner.with_name("mako-run"))
+        self.runner.with_name("mako-cli").touch()
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            line = self.apply("%command%",False,True)
+            self.assertIn("env MAKO_CONFIG=",line)
+            self.assertEqual(games.original_options("45",line+" -extra",main.state("45")[1],self.home),"%command% -extra")
+
+    def test_beta15_diagnostics_removed_on_reapply_and_reset(self):
+        self.shader_fixture()
+        plugin = main.Plugin()
+        self.assertFalse(games.tuning({"fp16":False})["presentDiagnostics"])
+        with self.assertRaises(ValueError):
+            games.tuning({"presentDiagnostics":1})
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            for flatpak in (False,True):
+                self.game.update(native=True,_shortcut_exe="flatpak" if flatpak else "")
+                base = "%command% run org.example.Game" if flatpak else "FOO=1 %command% -windowed"
+                opts = games.tuning(dict(scaler=True,fp16=False,presentDiagnostics=True,shaders=not flatpak))
+                def apply_options(current,options):
+                    line = main.apply("45",current,False,True,2,"balanced",settings=options)["launch"]
+                    self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+                    return line
+                clean = apply_options(base,opts)
+                self.assertNotIn("MAKO_PRESENT_DIAGNOSTICS",clean)
+                # Reconstruct a beta15 manifest without enabling diagnostics in new profiles.
+                old = main.state("45")[1]
+                flags = games.flatpak_flags(self.home,app="45")
+                line = clean.replace(flags,games.flatpak_flags(self.home,app="45",diagnostics=True)) if flatpak else clean
+                import shlex
+                token = "MAKO_CONFIG="+shlex.quote(str(games.game_config(self.home,"45")))+" "
+                line = line.replace(token,token+games.DIAGNOSTICS+" ",1)
+                self.assertEqual(line.count(games.DIAGNOSTICS),2 if flatpak else 1)
+                old.update(written=line,settings=opts)
+                self.file.write_text(json.dumps(old))
+                self.assertEqual(games.original_options("45",line+" -extra",old,self.home),base+" -extra")
+                with self.assertRaises(ValueError):
+                    games.original_options("45",line.replace(games.DIAGNOSTICS,"MAKO_PRESENT_DIAGNOSTICS=0"),old,self.home)
+                disabled = dict(opts,presentDiagnostics=False)
+                self.assertIn("error",asyncio.run(plugin.live_mako("45",2,"balanced",disabled,False)))
+                self.assertEqual(main.state("45")[1],old)
+                off = apply_options(line,disabled)
+                self.assertNotIn("MAKO_PRESENT_DIAGNOSTICS",off)
+                self.assertIn("allow_fp16 = false",games.game_config(self.home,"45").read_text())
+                self.assertEqual(off,clean)
+                self.file.write_text(json.dumps(old))
+                self.assertEqual(main.apply("45",line,False,False,2,"balanced",reset=True)["launch"],base)
+                self.assertTrue(asyncio.run(plugin.confirm_launch("45",base)))
+                self.assertFalse(main.state("45")[1]["settings"]["presentDiagnostics"])
+            with self.assertRaises(ValueError):
+                self.apply("MAKO_PRESENT_DIAGNOSTICS=0 %command%",False,True)
+
+    def test_native_fallback_status(self):
+        scaling = dict(active=True,requested_method="mako",active_method="native",fallback_reason="shaderFloat16 unavailable")
+        status = main.diagnostics.spatial_status(dict(spatial_scaling=scaling))
+        self.assertTrue(status["nativeFallback"] and status["fp16Unavailable"])
+        scaling.update(active_method="mako",fallback_reason=None)
+        self.assertNotIn("nativeFallback",main.diagnostics.spatial_status(dict(spatial_scaling=scaling)))
+
+    def test_fp16_per_game_roundtrip(self):
+        plugin = main.Plugin()
+        self.shader_fixture()
+        base = "FOO=1 %command% -windowed"
+        self.assertTrue(games.tuning({"scaler":True})["fp16"])
+        with self.assertRaises(ValueError):
+            games.tuning({"fp16":1})
+        with patch.object(games.subprocess,"run",return_value=types.SimpleNamespace(returncode=0)):
+            for fg,scale in [(True,False),(False,True),(True,True)]:
+                opts = games.tuning(dict(scaler=scale,scalerOnly=not fg,fp16=False,
+                                         shaders=True,shaderChain="optiMakoCel"))
+                def apply_fp(line, settings):
+                    result = main.apply("45",line,False,True,2,"balanced",settings=settings)["launch"]
+                    self.assertTrue(asyncio.run(plugin.confirm_launch("45",result)))
+                    return result
+                line = apply_fp(base,opts)
+                self.assertEqual(line.count("MAKO_CONFIG="),1)
+                self.assertNotIn("MAKO_NO_FP16",line)
+                self.assertEqual(apply_fp(line,opts),line)
+                with patch.object(main.maintenance,"refresh_rate",return_value=144):
+                    self.assertFalse(asyncio.run(plugin.game("45"))["settings"]["fp16"])
+                self.assertIn("allow_fp16 = false",(self.conf/"optimako-45.toml").read_text())
+                old = main.state("45")[1]
+                self.assertEqual(games.original_options("45",line+" -extra",old,self.home),base+" -extra")
+                with self.assertRaises(ValueError):
+                    games.original_options("45",line.replace("optimako-45.toml","custom.toml"),old,self.home)
+                enabled = dict(opts,fp16=True)
+                with patch.object(games,"live_session",return_value={}):
+                    self.assertIn("error",asyncio.run(plugin.live_mako("45",2,"balanced",enabled)))
+                self.assertEqual(main.state("45")[1],old)
+                default = apply_fp(line,enabled)
+                self.assertNotIn("MAKO_NO_FP16",default)
+                self.assertIn("allow_fp16 = true",(self.conf/"optimako-45.toml").read_text())
+                self.assertEqual(apply_fp(default,opts),line)
+                restored = main.apply("45",line,False,False,2,"balanced",reset=True)["launch"]
+                self.assertEqual(restored,base)
+                self.assertTrue(asyncio.run(plugin.confirm_launch("45",restored)))
+                self.assertTrue(main.state("45")[1]["settings"]["fp16"])
+
     def test_zink_requires_support_and_roundtrips(self):
         plugin=main.Plugin()
         with self.assertRaisesRegex(ValueError,"Zink"):
             main.apply("45","",False,True,2,"balanced",zink=True)
         self.runner.write_text("enable_zink)")
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             result=asyncio.run(plugin.configure("45","",False,True,2,"balanced",zink=True))
         self.assertIn("MAKO_LAUNCH_CONFIG=",result["launch"])
         self.assertIn("enable_zink=1",(self.conf/"optimako-45.conf").read_text())
@@ -1469,7 +2060,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
 
     def test_bulk_removal_snapshot_retry_and_preferences(self):
         plugin=main.Plugin()
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             launch=main.apply("45","--skip",True,True,4,"balanced",True,{"cap":45})["launch"]
         self.assertTrue(asyncio.run(plugin.confirm_launch("45",launch)))
         def items():
@@ -1592,6 +2183,112 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
         path=self.folder/"FRAMEGEN_PATCH"
         path.write_text(json.dumps(meta))
         return path
+
+    def external_backup_fixture(self,legacy=False):
+        self.fsr_manifest()
+        (self.folder/"OptiScaler.log").write_text("OptiScaler v10")
+        line = "WINEDLLOVERRIDES=winmm=n,b %command% --launcher-skip"
+        preview = main.external_action("45",line,"opti","")
+        main.external_action("45",line,"opti",preview["token"])
+        root, = (self.home/"external-backups").iterdir()
+        if legacy:
+            old = json.loads((root/"restore.json").read_bytes())
+            del old["retention"]
+            (root/"restore.json").write_text(json.dumps(old))
+            (root/"complete").unlink()
+        return root
+
+    def backups(self,token=""):
+        return asyncio.run(main.Plugin().cleanup_backups(token))
+
+    def test_external_backup_legacy_preview_confirm_and_preferences(self):
+        root = self.external_backup_fixture(legacy=True)
+        ini = root/"files/OptiScaler.ini"
+        prefs = ini.read_bytes()
+        before = games.cleanup.tree_stamp(root)
+        report = self.backups()
+        self.assertEqual(report["count"],1)
+        self.assertEqual(report["apps"],["45"])
+        self.assertGreater(report["bytes"],0)
+        self.assertEqual(before,games.cleanup.tree_stamp(root))
+        self.assertEqual(self.backups("wrong"),dict(error="changed"))
+        self.assertEqual(before,games.cleanup.tree_stamp(root))
+        self.assertEqual(self.backups(report["token"]),report)
+        self.assertEqual(ini.read_bytes(),prefs)
+        self.assertTrue((root/"preferences.json").exists())
+        self.assertFalse((root/"files/OptiScaler.log").exists())
+        self.assertFalse((root/"files/winmm.dll").exists())
+        self.assertFalse((root/"restore.json").exists())
+        self.assertEqual(self.backups()["count"],0)
+        self.assertEqual(self.backups(report["token"]),dict(error="changed"))
+        self.assertTrue(self.dll.exists())
+
+    def test_external_backup_waits_for_verified_replacement(self):
+        root = self.external_backup_fixture()
+        plugin = main.Plugin()
+        line = self.apply("--launcher-skip")
+        self.assertFalse(asyncio.run(plugin.confirm_launch("45","--launcher-skip")))
+        self.assertEqual(self.backups()["count"],0)
+        self.assertTrue((root/"restore.json").exists())
+        with patch.object(main.diagnostics,"health",return_value=("missing",True)):
+            self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+            self.assertEqual(self.backups()["count"],0)
+        self.assertTrue((root/"restore.json").exists())
+        self.assertTrue(asyncio.run(plugin.confirm_launch("45",line)))
+        self.assertFalse((root/"restore.json").exists())
+        self.assertTrue((root/"files/OptiScaler.ini").exists())
+        self.assertTrue((self.folder/"dxgi.dll").exists())
+        self.assertEqual(main.diagnostics.health(self.home,main.state("45")[1]["opti"]),("",False))
+
+    def test_external_backup_legacy_never_automatic(self):
+        root = self.external_backup_fixture(legacy=True)
+        line = self.apply("--launcher-skip")
+        self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
+        self.assertTrue((root/"restore.json").exists())
+        self.assertEqual(self.backups()["count"],1)
+
+    def test_external_backup_pending_conflict_modified_and_unknown(self):
+        root = self.external_backup_fixture()
+        report = self.backups()
+        self.assertEqual(report["count"],1)
+        self.file.parent.mkdir(exist_ok=True)
+        for file in (self.file.parent/"external-45.json",self.file.parent/"external-45-conflict-abcdef.json",
+                     root/"files/custom.dll",root/"user.txt"):
+            file.write_bytes(b"personal")
+            self.assertEqual(self.backups()["count"],0)
+            self.assertEqual(self.backups(report["token"]),dict(error="changed"))
+            self.assertEqual(file.read_bytes(),b"personal")
+            file.unlink()
+        self.assertEqual(self.backups()["count"],1)
+        proxy = root/"files/winmm.dll"
+        proxy.write_bytes(proxy.read_bytes()+b"changed")
+        self.assertEqual(self.backups(report["token"]),dict(error="changed"))
+        self.assertEqual(self.backups()["count"],0)
+        self.assertTrue(proxy.exists())
+
+    def test_external_backup_incomplete_and_malformed(self):
+        root = self.external_backup_fixture()
+        (root/"complete").unlink()
+        self.assertEqual(self.backups()["count"],0)
+        for raw in [b"{}",b"[1]",b"broken",b'{"folder":"x","launch":"","files":{"../personal.dll":"x"}}']:
+            (root/"restore.json").write_bytes(raw)
+            self.assertEqual(self.backups()["count"],0)
+        self.assertTrue((root/"files/winmm.dll").exists())
+
+    def test_external_backup_rollback(self):
+        root = self.external_backup_fixture()
+        files = {f.relative_to(root):f.read_bytes() for f in root.rglob("*") if f.is_file()}
+        report = self.backups()
+        with patch.object(games.cleanup.FileSwap,"publish",side_effect=OSError):
+            self.assertEqual(self.backups(report["token"]),dict(error="failed"))
+        self.assertEqual({f.relative_to(root):f.read_bytes() for f in root.rglob("*") if f.is_file()},files)
+
+    def test_external_backup_hardlink_protected(self):
+        root = self.external_backup_fixture()
+        link = self.home/"personal.dll"
+        link.hardlink_to(root/"files/winmm.dll")
+        self.assertEqual(self.backups()["count"],0)
+        self.assertTrue(link.exists())
 
     def test_legacy_marker_only(self):
         marker=self.legacy_marker()
@@ -1879,7 +2576,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
     def test_foreign_opti_and_managed_mako(self):
         proxy=self.third_party()
         original='WINEDLLOVERRIDES=winmm=n,b SteamDeck=0 %command% --skip'
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=self.apply(original,False,True)
         self.assertTrue(asyncio.run(main.Plugin().confirm_launch("45",line)))
         self.assertTrue(proxy.exists())
@@ -1963,7 +2660,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             self.assertFalse(asyncio.run(plugin.orphan_profiles())[0]["shortcutCleanup"])
 
     def test_keep_manual_changes(self):
-        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"conf.toml").touch()):
+        with patch.object(games,"profile",side_effect=lambda *a,**kw:(self.conf/"optimako-45.toml").touch()):
             line=self.apply("env FLAG=1 %command% --a",mako=True)
         self.assertEqual(self.apply(line+" --b",False),"env FLAG=1 %command% --a --b")
 
@@ -1991,7 +2688,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
             shortcuts.read_binary_vdf(b"\0a\0"*50)
 
     def test_concurrent_mako_edit_is_preserved(self):
-        conf=self.conf/"conf.toml"
+        conf=self.conf/"optimako-45.toml"
         conf.write_bytes(b"prior")
         def concurrent(*args,**kwargs):
             conf.write_bytes(b"external")
@@ -2227,7 +2924,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
                 self.assertEqual(result,dict(outputLimit=limit,refresh=90,appliedReal=real,appliedMultiplier=2))
                 saved=main.state("45")[1]["settings"]
                 self.assertEqual((saved["realFps"],saved["refresh"]),(60,90))
-                self.assertIn(f"partitioned_real_fps = {real}\n",(self.conf/"conf.toml").read_text())
+                self.assertIn(f"partitioned_real_fps = {real}\n",(self.conf/"optimako-45.toml").read_text())
 
     def test_steam_event_only_writes_changed_active_partition(self):
         plugin = main.Plugin()
@@ -2322,7 +3019,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
                     result=asyncio.run(plugin.live_mako("45",factor,"balanced",None,steam_limit=limit))
                 self.assertEqual(result["appliedReal"],real)
                 self.assertEqual(main.state("45")[1]["settings"]["realFps"],72)
-                self.assertIn(f"partitioned_real_fps = {real}\n",(self.conf/"conf.toml").read_text())
+                self.assertIn(f"partitioned_real_fps = {real}\n",(self.conf/"optimako-45.toml").read_text())
 
     def test_refresh_unavailable_keeps_saved_rate(self):
         main.apply("45","",False,False,2,"balanced",settings={"refresh":90,"target":75})
@@ -2344,7 +3041,7 @@ games.deploy(game,home/'opti',patch,False,commit=lambda _:os._exit(73))
                     patch.object(main.maintenance,"refresh_rate",side_effect=[None,120]):
                 result=asyncio.run(plugin.live_mako("45",2,"balanced",dict(opts,refresh=60),False))
                 self.assertEqual(result,{})
-                self.assertIn("partitioned_real_fps = 59\n",(self.conf/"conf.toml").read_text())
+                self.assertIn("partitioned_real_fps = 59\n",(self.conf/"optimako-45.toml").read_text())
                 for hz,estimated in [(60,True),(120,False)]:
                     profile=asyncio.run(plugin.game("45"))
                     self.assertEqual(profile["settings"]["refresh"],hz)

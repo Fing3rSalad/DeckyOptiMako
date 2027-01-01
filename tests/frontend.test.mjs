@@ -5,6 +5,7 @@ import { listStatus } from "../src/state/listStatus.ts";
 import { liveQueue } from "../src/state/liveQueue.ts";
 import { steamLimit, watchSteamLimit } from "../src/state/steamLimit.ts";
 import {
+  hasFramegen, selectShaders, selectUpscaler, needsApply, currentLook, shaderPresets, switchLook,
   adjacentPage,
   unityHint,
   panelGame,
@@ -108,11 +109,69 @@ test("Recalculation stays available until MAKO recovers after a Steam cap", () =
   assert.equal(partitionNeedsUpdate({ ...normal, appliedMultiplier: 3 }), true);
 });
 
-test("R1 and L1 cycle through all three panels in opposite directions", () => {
+test("Each game remembers each preset across switches, off and reload, including beta10 intensity", () => {
+  const preset = id => shaderPresets.find(p => p.data === id);
+  const choose = (s, id) => ({ ...s, ...switchLook(s, preset(id)) });
+  const original = { ...preset("hdr").values, shaderIntensity: 75, shaderAA: "smaa" };
+  for (const intensity of [50, 150]) {
+    let s = { ...original, shaderIntensity: intensity };
+    const saved = new Map([["hdr", intensity]]);
+    for (const { data } of shaderPresets) {
+      if (data === "hdr" || data === "off") continue;
+      s = choose(s, data);
+      assert.equal(s.shaderIntensity, 100);
+      s.shaderIntensity = 80 + saved.size * 5;
+      saved.set(data, s.shaderIntensity);
+    }
+    s = JSON.parse(JSON.stringify(choose(s, "off")));
+    for (const [id, value] of saved) {
+      s = choose(s, id);
+      assert.equal(currentLook(s), id);
+      assert.equal(s.shaderIntensity, value);
+      assert.equal(s.shaderAA, "smaa");
+    }
+  }
+});
+
+test("Shader presets replace the look independently of AA and recognize beta6 profiles", () => {
+  const old = { shaderChain: "makoHDRLook", shaderPower: 130, shaderRadius1: 793, shaderRadius2: 870,
+    shaderSharpen: "none", shaderVibrance: 50, shaderAA: "smaa", shaders: true };
+  assert.equal(currentLook(old), "hdr");
+  assert.equal(currentLook({ ...old, shaderPower: 131 }), "custom");
+  assert.equal(currentLook({ ...old, shaderSharpen: "dls" }), "custom");
+  for (const previous of shaderPresets) for (const next of shaderPresets) {
+    const updated = { ...old, ...previous.values, ...next.values };
+    assert.equal(updated.shaderAA, "smaa");
+    assert.equal(updated.shaders, true);
+    assert.equal(currentLook(updated), next.data);
+    assert.equal(currentLook({ ...updated, shaderIntensity: 145 }), next.data);
+    assert.equal(currentLook({ ...updated, shaderAA: "none" }), next.data);
+    if (next.data === "off") {
+      assert.equal(updated.shaderChain, "");
+      assert.equal(updated.shaderSharpen, "none");
+    }
+  }
+});
+
+test("Shaders can run alone and survive scaler and framegen changes", () => {
+  const initial = { mako: false, opti: false, settings: { scaler: false, scalerOnly: false, shaders: false } };
+  const solo = { ...initial, ...selectShaders(initial, true) };
+  assert.ok(solo.mako && !hasFramegen(solo));
+  assert.ok(needsApply(initial, solo));
+  assert.ok(needsApply(solo, { ...solo, settings: { ...solo.settings, shaderChain: "makoCurves" } }));
+  assert.equal(selectShaders(solo, false).mako, false);
+  const both = { ...solo, ...selectUpscaler(solo, "mako") };
+  assert.ok(selectShaders(both, false).mako);
+  assert.deepEqual(selectUpscaler(both, "off"), solo);
+  assert.ok(selectShaders({ ...initial, mako: true }, false).mako);
+});
+
+test("R1 and L1 cycle through all four panels in opposite directions", () => {
   for (const [page, previous, next] of [
     ["Framegen", "Composants", "Upscaling"],
-    ["Upscaling", "Framegen", "Composants"],
-    ["Composants", "Upscaling", "Framegen"],
+    ["Upscaling", "Framegen", "Shaders"],
+    ["Shaders", "Upscaling", "Composants"],
+    ["Composants", "Shaders", "Framegen"],
   ]) {
     assert.equal(adjacentPage(page, -1), previous);
     assert.equal(adjacentPage(page, 1), next);
@@ -216,6 +275,32 @@ const profile = {
   refMode: "",
   settings: { adaptive: false, cap: 0, target: 144, reserve: 0 },
 };
+
+test("MAKO Scaler can replace OptiScaler without starting frame generation", () => {
+  const saved = { ...profile, mako: false, settings: { ...profile.settings, scaler: false, scalerOnly: false } };
+  const solo = { ...saved, ...selectUpscaler(saved, "mako") };
+  assert.equal(solo.opti, false);
+  assert.equal(solo.mako, true);
+  assert.equal(hasFramegen(solo), false);
+  assert.equal(selectUpscaler(solo, "off").mako, false);
+  assert.deepEqual(selectUpscaler(solo, "opti"), { mako: false, opti: true, settings: saved.settings });
+  const combined = { ...solo, settings: { ...solo.settings, scalerOnly: false } };
+  assert.ok(needsApply(solo, combined));
+  assert.ok(hasFramegen(combined));
+  assert.ok(selectUpscaler(combined, "off").mako);
+  assert.ok(selectUpscaler(combined, "opti").mako);
+  assert.equal(needsApply(combined, combined), false);
+  assert.ok(needsApply({ ...combined, needsToml: true }, combined));
+  for (const [k,v] of Object.entries({ autoScale: true, sharpness: 50, scaleTenths: 15, smaa: true, supersampling: true }))
+    assert.ok(needsApply(combined, { ...combined, settings: { ...combined.settings, [k]: v } }));
+  const spatial = { active: true, resolution: "1280×800 → 1920×1200", smaa: true };
+  assert.deepEqual(appliedConfig({ ...solo, spatial }, true, "Upscaling"),
+    [["MAKO Scaler", "1280×800 → 1920×1200 · SMAA"]]);
+  const fallback = { ...solo, spatial: { ...spatial, nativeFallback: true } };
+  assert.equal(appliedConfig(fallback, true, "Upscaling")[0][0], "Native");
+  const capped = { ...solo, spatial: { ...spatial, effectiveFactor: 1.5 } };
+  assert.deepEqual(appliedConfig(capped, true, "Upscaling")[1], ["Facteur effectif", "1,5×"]);
+});
 
 test("A late intersection cannot reopen a closed panel or activate its replacement", () => {
   const callbacks = [];
@@ -334,6 +419,7 @@ test("Native games, Rise and the home page expose the appropriate components", (
   assert.deepEqual(visibleParts(false, "rise", "1446780"), ["opti", "mako", "ref"]);
   assert.deepEqual(visibleParts(false, "", undefined, "v1"), ["opti", "mako", "ref"]);
   assert.equal(sections(profile, false, true).showOptiSection, false);
+  assert.equal(sections({ ...profile, opti: false }, false, true).showOptiSection, true);
 });
 
 test("Menu shortcuts use one row per installed component", () => {

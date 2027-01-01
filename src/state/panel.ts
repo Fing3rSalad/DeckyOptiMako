@@ -1,7 +1,7 @@
 import { t } from "../i18n.ts";
 import { useSyncExternalStore } from "react";
 import { Router } from "@decky/ui";
-import { timing, partitionNeedsUpdate, type LiveProfile, type Profile, type Tuning } from "../model";
+import { shaderKeys, scalerChanged, timing, partitionNeedsUpdate, type LiveProfile, type Profile, type Tuning } from "../model";
 import { store } from "./store";
 import { liveQueue } from "./liveQueue";
 import { scaleQueue } from "./scaleQueue";
@@ -55,7 +55,16 @@ function createPanel(key: string, id: string, running: boolean) {
       const profile = state.read().profile;
       if (profile && restore)
         patch({
-          profile: { ...profile, factor: restore.factor, mode: restore.mode, settings: restore.settings },
+          profile: {
+            ...profile, factor: restore.factor, mode: restore.mode,
+            settings: running ? restore.settings : {
+              ...restore.settings,
+              ...Object.fromEntries(shaderKeys.map(k => [k, profile.settings[k]])),
+              presentDiagnostics: profile.settings.presentDiagnostics, fp16: profile.settings.fp16, scaler: profile.settings.scaler, scalerOnly: profile.settings.scalerOnly,
+              autoScale: profile.settings.autoScale, scaleTenths: profile.settings.scaleTenths, sharpness: profile.settings.sharpness,
+              smaa: profile.settings.smaa, supersampling: profile.settings.supersampling,
+            },
+          },
         });
       patch({ saving: false, msg, saveFailure: restore ? (retry ? "retry" : "failed") : undefined });
       release();
@@ -65,12 +74,19 @@ function createPanel(key: string, id: string, running: boolean) {
         ...profile, outputLimit, appliedReal, appliedMultiplier,
         ...(refresh ? { refreshEstimated: false, settings: { ...profile.settings, refresh } } : {}),
       } });
+    }, spatial => {
+      const { profile } = state.read();
+      if (profile) patch({ profile: { ...profile, spatial } });
     });
-    patch({ profile: saved, baseline: saved });
+    // Retire beta15 logging on the next explicit Apply. Keep the saved launch
+    // options intact until Steam confirms the change.
+    const profile = !running && saved.settings.presentDiagnostics
+      ? { ...saved, settings: { ...saved.settings, presentDiagnostics: false } } : saved;
+    patch({ profile, baseline: saved });
   }
   function syncLimit(limit: number) {
     const { profile, saving, pending } = state.read();
-    if (!running || !profile?.mako || !profile.settings.realFps || profile.unconfirmed || pending || saving) return;
+    if (!running || !profile?.mako || profile.settings.scalerOnly || !profile.settings.realFps || profile.unconfirmed || pending || saving) return;
     const next = { ...profile, outputLimit: limit };
     patch({ profile: next });
     if (profile.factor && enqueue && partitionNeedsUpdate(next)) {
@@ -153,12 +169,22 @@ function createPanel(key: string, id: string, running: boolean) {
     },
     edit(changes: Partial<Profile>, settings: Partial<Tuning> = {}, auto = false) {
       const { profile, baseline, pending } = state.read();
-      if (!profile || pending) return;
-      const next = { ...profile, ...changes, settings: { ...profile.settings, ...settings } };
-      if (auto && baseline?.mako && !baseline.unconfirmed && enqueue) {
-        patch({ profile: next, msg: "", saving: true });
+      // Ignore late control events as well as clicks while Steam confirmation is pending.
+      if (!profile || pending || (running && baseline?.unconfirmed)) return;
+      const next = { ...profile, ...changes, settings: { ...(changes.settings ?? profile.settings), ...settings } };
+      if (next.settings.presentDiagnostics !== profile.settings.presentDiagnostics ||
+          (running && (["fp16", "scaler", "scalerOnly", "autoScale", "scaleTenths", "supersampling"] as const)
+            .some(key => next.settings[key] !== profile.settings[key]))) return;
+      if (auto && baseline?.mako && !baseline.unconfirmed && (running || !baseline.needsToml) && enqueue &&
+          (running || !scalerChanged(baseline.settings, next.settings))) {
+        patch({ profile: { ...next, deferredFramegen: false }, msg: "", saving: true });
         enqueue(next);
-      } else patch({ profile: next, msg: "" });
+      } else {
+        // A pending scaler switch must not leak into live_mako. Keep the FG edit
+        // applicable even if the user reverts the scaler switch before applying.
+        if (auto && !running) next.deferredFramegen = true;
+        patch({ profile: next, msg: "" });
+      }
     },
   };
 }
@@ -183,7 +209,7 @@ export async function syncRunningLimit(app: string, limit: number): ReturnType<t
     // Let the watcher re-read the current game and Steam value after a draft save.
     if (deferred) return "retry";
     const p = panel.read().profile;
-    if (!p?.mako || !p.factor || !p.settings.realFps || p.unconfirmed) return "skip";
+    if (!p?.mako || p.settings.scalerOnly || !p.factor || !p.settings.realFps || p.unconfirmed) return "skip";
     return p.outputLimit === limit && !partitionNeedsUpdate(p) ? "ok" : "failed";
   }
   return syncPartition(app, limit);

@@ -7,7 +7,8 @@ export function liveQueue(
   saved: LiveProfile,
   running: boolean,
   report: (text: string, restore?: LiveProfile, retry?: boolean) => void,
-  display?: (limit: number | null, refresh?: number, real?: number | null, multiplier?: number | null) => void
+  display?: (limit: number | null, refresh?: number, real?: number | null, multiplier?: number | null) => void,
+  spatialStatus?: (value: LiveProfile["spatial"]) => void
 ) {
   let pending: LiveProfile | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -19,10 +20,11 @@ export function liveQueue(
     pending = undefined;
     sending = true;
     try {
-      const limit = running && next.settings.realFps ? steamLimit() : null;
+      const limit = running && !next.settings.scalerOnly && next.settings.realFps ? steamLimit() : null;
       const result = await liveMako(next.id, next.factor, next.mode, next.settings, running, limit);
       if (!result.error) {
         saved = next;
+        if (result.spatial) spatialStatus?.(result.spatial);
         if (result.outputLimit !== undefined) {
           if (result.refresh) saved = { ...next, settings: { ...next.settings, refresh: result.refresh } };
           display?.(result.outputLimit, result.refresh, result.appliedReal, result.appliedMultiplier);

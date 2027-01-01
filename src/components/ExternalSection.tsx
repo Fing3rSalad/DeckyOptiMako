@@ -31,6 +31,9 @@ export function ExternalSection({ kind, panel, busy }: { kind: ExternalKind; pan
         t("Nettoyer {0} ?", title),
         <>
           {summary}{options}{t(" Le gestionnaire d’origine peut réactiver cette installation.")}
+          {kind === "opti" && files.length > 0 && (
+            <p>{t("Après vérification du remplacement par OptiMako et confirmation Steam, les DLL et journaux sauvegardés seront supprimés. Les préférences INI seront conservées.")}</p>
+          )}
           {files.length > 0 && (
             <Focusable flow-children="column" style={{ marginTop: 10, maxHeight: "29vh", overflowY: "auto", overflowWrap: "anywhere" }}>
               {files.map((name) => <Focusable tabIndex={0} key={name}>{name}</Focusable>)}

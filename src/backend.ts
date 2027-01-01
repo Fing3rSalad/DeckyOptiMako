@@ -17,6 +17,9 @@ type PluginRelease =
   | { status: "error"; message: string };
 export const pluginRelease = callable<[string], PluginRelease>("plugin_release");
 import { parts, type Part, type Orphan, type Status, type Profile, type Game, type Tuning } from "./model";
+type BackupReport = { error: "changed" | "busy" | "failed" } |
+  { token: string; bytes: number; count: number; apps: string[] };
+export const backupCleanup = callable<[string], BackupReport>("cleanup_backups");
 export const recoverMakoUpdate = callable<[string], string>("recover_mako");
 export const integrations = callable<[], { id: string; name: string; token: string }[]>("integrations");
 export const disableProfile = callable<[string, string, string], { launch?: string; error?: string }>(
@@ -57,7 +60,7 @@ export const syncPartition = callable<[string, number], "skip" | "retry" | "ok" 
 export const preflight = callable<[string, string, boolean, boolean, string], string>("preflight");
 export const liveMako = callable<
   [string, number, string, Tuning, boolean, number | null],
-  { error?: string; message?: string; refresh?: number; retry?: boolean } & Pick<Profile, "outputLimit" | "appliedReal" | "appliedMultiplier">
+  { error?: string; message?: string; refresh?: number; retry?: boolean } & Pick<Profile, "outputLimit" | "appliedReal" | "appliedMultiplier" | "spatial">
 >("live_mako");
 export const confirmLaunch = callable<[string, string], boolean>("confirm_launch");
 export const liveScale = callable<[string, number], { error?: string; confirmed?: boolean }>("live_scale");

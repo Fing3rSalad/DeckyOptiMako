@@ -4,7 +4,16 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import catalog from "../src/translations.json" with { type: "json" };
 import { followSteam, language, localeFor, message, subscribeLanguage, t } from "../src/i18n.ts";
-import { partitionHint, generationTypes, pages, menuShortcuts } from "../src/model.ts";
+import { backupSize, partitionHint, generationTypes, pages, menuShortcuts } from "../src/model.ts";
+
+test("Backup preview formats sizes in each supported language", async () => {
+  for (const [locale,unit] of [["french","Mio"],["english","MiB"],["spanish","MiB"],["german","MiB"]]) {
+    await select(locale);
+    assert.equal(backupSize(446236 * 1024), (locale === "english" ? "435.8 " : "435,8 ") + unit);
+    assert.ok(t("Libérer environ {0} ?", backupSize(1024)).includes(backupSize(1024)));
+  }
+  await select("french");
+});
 
 const select = async value => {
   followSteam({ GetCurrentLanguage: async () => value });
@@ -27,10 +36,11 @@ test("Switching Steam language refreshes labels without changing profile values 
   ]) {
     await select(name);
     await select(name);
-    assert.equal(t(pages[2]), component);
+    assert.equal(t(pages[3]), component);
     assert.equal(t(generationTypes[0].label), fixed);
     assert.equal(generationTypes[0].data, "fixed");
-    assert.equal(pages[2], "Composants");
+    assert.equal(pages[2], "Shaders");
+    assert.equal(pages[3], "Composants");
     assert.equal(menuShortcuts()[0][1], shortcut);
   }
   unsubscribe();
